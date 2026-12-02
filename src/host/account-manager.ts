@@ -118,6 +118,9 @@ export class AccountManager {
         try { const status = await this.deps.read(provider, abort.signal); if (!abort.signal.aborted) { this.desktopCurrent.set(provider, status); this.quotaRefresh.complete(provider, status.status === 'error', status.quota?.retryAfterAt); } }
         catch (error) { if (!abort.signal.aborted) { this.desktopCurrent.delete(provider); this.quotaRefresh.complete(provider, true, quotaRetryAfter(error)); } }
       }
+      // One disk (or macOS Keychain) read per refresh, not per saved account.
+      let nativeIdentity: Promise<AccountIdentity | undefined> | undefined;
+      const nativeClaude = () => nativeIdentity ??= this.store.nativeClaudeIdentity().catch(() => undefined);
       if (!signedInProfile) for (const id of this.statuses.keys()) if (!profiles.some(row => row.id === id)) { this.statuses.delete(id); this.authRevisions.delete(id); }
       // Read saved accounts sequentially to avoid a burst of subscription queries.
       for (const row of profiles) {
@@ -126,7 +129,11 @@ export class AccountManager {
         const authChanged = !!revision && this.authRevisions.has(row.id) && revision !== this.authRevisions.get(row.id);
         if (!this.authRevisions.has(row.id)) this.authRevisions.set(row.id, revision);
         const native = this.current(row.provider), id = profileIdentityKey(row.provider, row.identity);
-        const active = !row.needsActivation && !signedInProfile && !this.logins.has(row.id) && !!id && id === profileIdentityKey(row.provider, native?.account);
+        const owned = !row.needsActivation && !signedInProfile && !this.logins.has(row.id);
+        const active = owned && !!id && id === profileIdentityKey(row.provider, native?.account);
+        // This window's native status can be stale. If the native config on disk is this account,
+        // the native CLI owns its token rotation: read and mirror native, never refresh the profile copy.
+        const mirrored = !active && owned && row.provider === 'Claude' && sameAccountIdentity(row.identity, await nativeClaude());
         const refreshKey = id ?? row.id;
         const saved = this.statuses.get(row.id) ?? this.quotaCache.restore(row.provider, { status: 'ready', account: row.identity });
         if (!active && !signedInProfile && !authChanged && !this.quotaRefresh.due(refreshKey, background, saved.updatedAt)) continue;
@@ -145,7 +152,7 @@ export class AccountManager {
         }
         try {
           if (!active) { markRefreshing(); this.quotaRefresh.start(refreshKey); }
-          const status = active && native ? native : await this.deps.read(row, abort.signal);
+          const status = active && native ? native : await this.deps.read(mirrored ? row.provider : row, abort.signal);
           if (abort.signal.aborted) return;
           if ((signedInProfile || this.logins.has(row.id)) && revision !== await this.store.authRevision(row)) {
             // Login can replace both credentials and account metadata while an
@@ -154,7 +161,8 @@ export class AccountManager {
           }
           // The default CLI owns token rotation while this account is active.
           // Mirror its latest auth instead of independently refreshing the same grant in a copy.
-          if (active && status.status === 'ready' && status.account) await this.store.importCurrent(row.provider, status.account);
+          // A mismatch means native changed account since this status was read; skip the copy, never mislabel it.
+          if ((active || mirrored) && status.status === 'ready' && status.account?.signedIn) await this.store.importCurrent(row.provider, status.account).catch(error => { if (!(error instanceof AccountIdentityMismatchError)) throw error; });
           assertAccountIdentity(row.identity, status.account);
           if (status.status === 'ready' && status.account) await this.store.identify(row.id, status.account);
           if (!active) this.quotaRefresh.complete(refreshKey, status.status === 'error' || status.quota?.status === 'error', status.quota?.retryAfterAt);
@@ -236,6 +244,7 @@ export class AccountManager {
       } else if (request.action === 'add' || request.action === 'login') {
         const row = request.id ? await this.store.get(request.id) : await this.store.create(provider);
         const executable = await this.deps.executable(provider);
+        await this.store.clearForeignClaude(row);
         const revision = await this.store.authRevision(row);
         const env = Object.fromEntries(Object.entries(this.store.environment(row)).map(([key, value]) => [key, value === undefined ? null : value]));
         const terminal = vscode.window.createTerminal({ name: `${provider} account sign-in`, shellPath: executable, shellArgs: provider === 'Codex' ? ['login'] : ['auth', 'login'], env, cwd: this.deps.project() });
@@ -274,7 +283,7 @@ export class AccountManager {
             if (!actual.account?.signedIn || (target && profileIdentityKey(provider, actual.account) !== target)) throw new Error('Native CLI did not verify the selected sign-in.');
             // Native verification/quota queries can rotate tokens too. Keep the
             // saved copy current so a later switch never reuses a spent grant.
-            if (provider === 'Codex') await this.store.importCurrent(provider, actual.account);
+            if (isChatAccount(provider)) await this.store.importCurrent(provider, actual.account);
             await this.store.identify(row.id, actual.account, false); this.statuses.set(row.id, await this.rememberQuota(provider, actual));
             if (!isChatAccount(provider)) this.desktopCurrent.set(provider, actual);
             this.state.accountSwitch!.outcome = 'switched'; this.switchLog('Selected sign-in verified.', 'success');

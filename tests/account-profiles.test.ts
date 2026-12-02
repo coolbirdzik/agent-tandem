@@ -14,6 +14,7 @@ async function setup() {
 afterEach(async () => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 const identity = (email: string) => ({ signedIn: true, method: 'ChatGPT', email, plan: 'plus' });
 const codex = (secret: string) => JSON.stringify({ tokens: { access_token: secret, refresh_token: `${secret}-refresh` } });
+const grant = (access: string, refresh: string, expiresAt: number) => JSON.stringify({ claudeAiOauth: { accessToken: access, refreshToken: refresh, expiresAt } });
 const credential = (email: string, id: string, plan = 'plus') => JSON.stringify({ tokens: { account_id: id,
   id_token: `header.${Buffer.from(JSON.stringify({ email, 'https://api.openai.com/auth': { chatgpt_account_id: id, chatgpt_plan_type: plan } })).toString('base64url')}.signature`, access_token: 'private-access' } });
 
@@ -135,6 +136,34 @@ describe('Native account profiles', () => {
     await store.import('Claude', JSON.stringify({ claudeAiOauth: { accessToken: 'rotated-secret' } }), { signedIn: true, method: 'Claude account', email: 'new@test' });
     expect(items.get(claudeKeychainService(store.home(added.id)))).toEqual({ account: 'me', content: JSON.stringify({ claudeAiOauth: { accessToken: 'rotated-secret' } }) });
     await store.remove(added.id); expect(items.has(claudeKeychainService(store.home(added.id)))).toBe(false);
+  });
+  it('never copies the native Claude grant into a profile of a different account', async () => {
+    const { home, store } = await setup(), claude = (email: string) => ({ signedIn: true, method: 'Claude account', email });
+    const other = await store.import('Claude', grant('other', 'other-rt', 1000), claude('other@test'), JSON.stringify({ oauthAccount: { emailAddress: 'other@test' } }));
+    await writeFile(path.join(home, '.credentials.json'), grant('native', 'native-rt', 2000));
+    await writeFile(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'native@test', organizationName: 'Org' } }));
+    // A stale status from another window still names the previous native account.
+    await expect(store.importCurrent('Claude', claude('other@test'))).rejects.toThrow('different account');
+    expect(await readFile(path.join(store.home(other.id), '.credentials.json'), 'utf8')).toBe(grant('other', 'other-rt', 1000));
+    expect(await store.nativeClaudeIdentity()).toEqual({ ...claude('native@test'), organization: 'Org' });
+    // A profile already holding another account's grant must not be read: that would rotate the owner's tokens.
+    await writeFile(path.join(store.home(other.id), '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'native@test' } }));
+    await expect(store.assertClaudeOwner(await store.get(other.id))).rejects.toThrow('different account');
+  });
+  it('keeps the newest Claude grant when mirroring native credentials, like rotating refresh tokens require', async () => {
+    const { home, store } = await setup(), me = { signedIn: true, method: 'Claude account', email: 'me@test' };
+    await writeFile(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'me@test' } }));
+    const saved = () => readFile(path.join(store.home(row.id), '.credentials.json'), 'utf8');
+    await writeFile(path.join(home, '.credentials.json'), grant('a1', 'r1', 1000));
+    const row = await store.importCurrent('Claude', me);
+    expect(await saved()).toBe(grant('a1', 'r1', 1000));
+    await writeFile(path.join(home, '.credentials.json'), grant('a2', 'r2', 2000));
+    await store.importCurrent('Claude', me); expect(await saved()).toBe(grant('a2', 'r2', 2000));
+    // An older copy, a different token with the same expiry, or a grant without a refresh token is not a rotation.
+    for (const stale of [grant('a1', 'r1', 1000), grant('ax', 'rx', 2000), JSON.stringify({ claudeAiOauth: { accessToken: 'a3', expiresAt: 3000 } })]) {
+      await writeFile(path.join(home, '.credentials.json'), stale);
+      await store.importCurrent('Claude', me); expect(await saved()).toBe(grant('a2', 'r2', 2000));
+    }
   });
   it('names Claude Keychain items the way the CLI does', () => {
     expect(claudeKeychainService()).toBe('Claude Code-credentials');

@@ -360,6 +360,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         if (typeof profile !== 'string') return accountProfiles.desktopStatus(profile);
         try { return await accountProfiles.desktopStatus(provider); } catch { return { status: 'ready', account: { signedIn: false, method: `${provider} account` }, updatedAt: Date.now() }; }
       }
+      if (typeof profile !== 'string') await accountProfiles.assertClaudeOwner(profile);
       const cli = await managedCLI(provider, state.project, signal), env = typeof profile === 'string' ? undefined : accountProfiles.environment(profile);
       const read = async () => {
         signal?.throwIfAborted();

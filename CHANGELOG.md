@@ -38,6 +38,7 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Fixed
 
+- Saved Claude Code accounts no longer expire unexpectedly when you manage several of them. Claude refresh tokens are single-use, and two copies of one sign-in could revoke each other. Now the account the default CLI is signed in to is always read and refreshed through the CLI, and its saved copy only takes newer tokens. A saved account is never overwritten with another account's sign-in after a switch in another window or a terminal login. A saved account that already holds another account's sign-in shows "belongs to a different account" and is not refreshed; select **Sign in** on that account to fix it.
 - Saved accounts survive a power loss or system crash. Before, a crash shortly after an account refresh could leave the account list and saved sign-ins unreadable, so every account action failed with "Invalid native account JSON". If the account list itself is damaged, the error now names `accounts.json` and its location.
 - Codex and Claude Code quota hovers restore direct account switching and Quick Accounts, with a compact layout and a **Use 1 reset** action for available Codex banked resets.
 - Conversation cleanup reaches confirmation sooner and deletes batches of Codex chats faster. The Dashboard stays responsive during deletion and keeps token counts for deleted conversations.

@@ -100,7 +100,42 @@ describe('Account switching controller', () => {
       expect(await readFile(path.join(home, '.credentials.json'), 'utf8')).toBe(auth('renewed'));
       expect((await store.get(row.id)).needsActivation).toBeUndefined();
       expect(manager.state.managedAccounts?.[0]?.active).toBe(true);
-      expect(nativeBackup).not.toHaveBeenCalled();
+      // No outgoing backup of the old grant; only the verified native grant is mirrored back.
+      expect(nativeBackup).toHaveBeenCalledOnce();
+      expect(await readFile(path.join(store.home(row.id), '.credentials.json'), 'utf8')).toBe(auth('renewed'));
+    } finally { manager?.dispose(); await rm(root, { recursive: true, force: true }); }
+  });
+  it('reads and mirrors native when the native config on disk is the saved Claude account, even if this window has no native status', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-native-owner-')), home = path.join(root, 'native'); await mkdir(home);
+    try {
+      const store = new AccountProfiles(path.join(root, 'accounts'), () => home), me = { signedIn: true, method: 'Claude account', email: 'me@example.test' };
+      const grant = (token: string, expiresAt: number) => JSON.stringify({ claudeAiOauth: { accessToken: token, refreshToken: `${token}-rt`, expiresAt } });
+      const row = await store.import('Claude', grant('saved', 1000), me, JSON.stringify({ oauthAccount: { emailAddress: 'me@example.test' } }));
+      await writeFile(path.join(home, '.credentials.json'), grant('rotated', 2000));
+      await writeFile(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'me@example.test' } }));
+      const read = vi.fn(async (_profile: AccountProfile | ConversationProvider): Promise<ProviderAccountStatus> => ({ status: 'ready', account: me, updatedAt: Date.now() }));
+      const manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => undefined, read, executable: vi.fn(), changed: vi.fn(), update: vi.fn() });
+      await manager.refresh();
+      // A CLI started in the profile home would refresh the copied grant and revoke the native one.
+      expect(read.mock.calls.map(call => call[0])).toEqual(['Claude']);
+      expect(await readFile(path.join(store.home(row.id), '.credentials.json'), 'utf8')).toBe(grant('rotated', 2000));
+      expect(manager.state.managedAccounts?.[0]?.status?.status).toBe('ready');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('clears another account\'s grant from a damaged profile before its terminal login, leaving native untouched', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-foreign-grant-')), home = path.join(root, 'native'); await mkdir(home);
+    let manager: AccountManager | undefined;
+    try {
+      const store = new AccountProfiles(path.join(root, 'accounts'), () => home), shared = JSON.stringify({ claudeAiOauth: { accessToken: 'native-access', refreshToken: 'native-rt', expiresAt: 1 } });
+      const row = await store.import('Claude', shared, { signedIn: true, method: 'Claude account', email: 'other@example.test' }, JSON.stringify({ oauthAccount: { emailAddress: 'native@example.test' }, hasCompletedOnboarding: true }));
+      await writeFile(path.join(home, '.credentials.json'), shared);
+      const read = vi.fn(async (): Promise<ProviderAccountStatus> => ({ status: 'ready', account: { signedIn: false, method: 'Not signed in' } }));
+      manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => undefined, read, executable: async () => 'claude.exe', changed: vi.fn(), update: vi.fn() });
+      await manager.action({ action: 'login', id: row.id });
+      expect(manager.state.accountsError).toBeUndefined();
+      await expect(readFile(path.join(store.home(row.id), '.credentials.json'))).rejects.toThrow();
+      expect(JSON.parse(await readFile(path.join(store.home(row.id), '.claude.json'), 'utf8'))).toEqual({ hasCompletedOnboarding: true });
+      expect(await readFile(path.join(home, '.credentials.json'), 'utf8')).toBe(shared);
     } finally { manager?.dispose(); await rm(root, { recursive: true, force: true }); }
   });
   it('verifies a terminal login against its saved identity and stops monitoring removed profiles', async () => {

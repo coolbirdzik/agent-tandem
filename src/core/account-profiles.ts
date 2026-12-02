@@ -7,7 +7,7 @@ import { DesktopAccounts, desktopHome, validateDesktopSignIn, readDesktopSignIn 
 import type { AccountIdentity } from '../providers/account-status';
 import { withStorageLock } from './storage-lock';
 import type { RollbackProgress } from './account-switch';
-import { assertAccountIdentity, codexAuthIdentity, profileIdentityKey, sameAccountIdentity } from './account-identity';
+import { accountIdentityMatches, AccountIdentityMismatchError, assertAccountIdentity, codexAuthIdentity, profileIdentityKey, sameAccountIdentity } from './account-identity';
 import { claudeKeychainService, macKeychain, type ClaudeKeychain } from './claude-keychain';
 
 export interface AccountProfile { id: string; provider: AccountProvider; label: string; identity?: AccountIdentity; createdAt: number; needsActivation?: boolean }
@@ -43,6 +43,38 @@ const authFile = (provider: AccountProvider) => !isChatAccount(provider) ? 'sign
 const defaultClaude = (home: string) => path.resolve(home) === path.resolve(path.join(os.homedir(), '.claude')) && !process.env.CLAUDE_CONFIG_DIR;
 export const claudeMetadata = (home: string) => defaultClaude(home) ? path.join(os.homedir(), '.claude.json') : path.join(home, '.claude.json');
 const claudeService = (home: string) => claudeKeychainService(defaultClaude(home) ? undefined : home);
+/** The account a Claude config dir is signed in to, from the CLI's own login metadata. */
+export function claudeMetadataIdentity(metadata?: string): AccountIdentity | undefined {
+  if (!metadata) return;
+  let account: Record<string, unknown> | undefined;
+  try { account = (JSON.parse(metadata) as { oauthAccount?: Record<string, unknown> })?.oauthAccount; } catch { return; }
+  const email = typeof account?.emailAddress === 'string' && account.emailAddress.trim() ? account.emailAddress.trim() : undefined;
+  if (!email) return;
+  return { signedIn: true, method: 'Claude account', email, ...(typeof account!.organizationName === 'string' && account!.organizationName ? { organization: account!.organizationName } : {}) };
+}
+interface ClaudeGrant { accessToken?: string; refreshToken?: string; expiresAt?: number }
+function claudeGrant(content?: string): ClaudeGrant | undefined {
+  try {
+    const oauth = content ? JSON.parse(content)?.claudeAiOauth : undefined;
+    if (!oauth || typeof oauth !== 'object') return;
+    const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
+    return { accessToken: text(oauth.accessToken), refreshToken: text(oauth.refreshToken), expiresAt: Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : undefined };
+  } catch { return; }
+}
+/**
+ * Claude refresh tokens rotate and are single-use, so only a strictly later expiry proves a
+ * rotation. A different token with the same expiry may be the spent copy an idle CLI left behind.
+ */
+export function shouldAdoptClaudeGrant(saved: string | undefined, incoming: string | undefined): boolean {
+  const current = claudeGrant(saved), next = claudeGrant(incoming);
+  if (!next?.accessToken) return false;
+  if (!current?.accessToken) return true;
+  if (current.refreshToken && !next.refreshToken) return false;
+  const same = current.accessToken === next.accessToken && current.refreshToken === next.refreshToken;
+  if (current.expiresAt !== undefined && next.expiresAt !== undefined) return next.expiresAt > current.expiresAt || (next.expiresAt === current.expiresAt && same);
+  if (current.expiresAt === undefined) return next.expiresAt !== undefined || same;
+  return false;
+}
 /** Only native auth files live in private profile homes. The registry/webview never contains tokens. */
 export class AccountProfiles {
   constructor(readonly root: string, private defaults: (provider: AccountProvider) => string | Promise<string> = nativeHome, readonly desktop = new DesktopAccounts(),
@@ -118,6 +150,33 @@ export class AccountProfiles {
       await this.save(data);
     });
   }
+  /** Read from disk, not from a status that may be stale in this window, after a switch elsewhere or a terminal login. */
+  async nativeClaudeIdentity(): Promise<AccountIdentity | undefined> {
+    const home = await this.defaults('Claude');
+    if (!await this.credentials('Claude', home)) return;
+    return claudeMetadataIdentity(await optional(claudeMetadata(home)));
+  }
+  /**
+   * A profile whose CLI config names another account holds that account's grant. Reading it
+   * would rotate the grant and sign the owner out, so refuse before a CLI starts there.
+   */
+  async assertClaudeOwner(profile: AccountProfile) {
+    if (profile.provider !== 'Claude') return;
+    const actual = claudeMetadataIdentity(await optional(claudeMetadata(this.home(profile.id))));
+    if (actual && !accountIdentityMatches(profile.identity, actual)) throw new AccountIdentityMismatchError();
+  }
+  /** Before a terminal login, drop another account's grant so the login CLI cannot refresh or revoke it. */
+  async clearForeignClaude(profile: AccountProfile) {
+    if (await this.assertClaudeOwner(profile).then(() => true, () => false)) return;
+    const home = this.home(profile.id), file = path.join(home, '.claude.json');
+    await withStorageLock(home, async () => {
+      await unlink(path.join(home, authFile('Claude'))).catch(error => { if (!missing(error)) throw error; });
+      const item = await this.keychain?.read(claudeService(home));
+      if (item) await this.keychain!.remove(claudeService(home), item.account);
+      const metadata = json(await optional(file) || '{}'); delete metadata.oauthAccount;
+      await atomic(file, JSON.stringify(metadata));
+    });
+  }
   async importCurrent(provider: AccountProvider, identity?: AccountIdentity) {
     const home = await this.defaults(provider);
     if (!isChatAccount(provider)) {
@@ -129,10 +188,15 @@ export class AccountProfiles {
     if (provider === 'Codex') {
       const actual = codexAuthIdentity(json(content));
       if (actual) { assertAccountIdentity(identity, actual); identity = actual; }
+      return this.import(provider, content, identity);
     }
-    return this.import(provider, content, identity, provider === 'Claude' ? await optional(claudeMetadata(home)) : undefined);
+    // The caller's status can describe the previous native account. Copying the current
+    // grant under that identity would give one account's tokens to another profile.
+    const metadata = await optional(claudeMetadata(home)), actual = claudeMetadataIdentity(metadata);
+    if (actual) { assertAccountIdentity(identity, actual); identity = identity?.signedIn ? identity : actual; }
+    return this.import(provider, content, identity, metadata, true);
   }
-  async import(provider: AccountProvider, content: string, identity?: AccountIdentity, metadata?: string) {
+  async import(provider: AccountProvider, content: string, identity?: AccountIdentity, metadata?: string, keepNewer = false) {
     if (!isAccountProvider(provider)) throw new Error('Invalid provider.');
     const auth = isChatAccount(provider) ? json(content) : validateDesktopSignIn(json(content), provider);
     if (provider === 'Codex') {
@@ -147,6 +211,8 @@ export class AccountProfiles {
     await withStorageLock(this.home(profile.id), async () => {
       // A profile signed in (or refreshed) by the macOS CLI lives in Keychain, which outranks the file.
       const item = provider === 'Claude' ? await this.keychain?.read(claudeService(this.home(profile.id))) : undefined;
+      // Never replace a saved grant with an older copy of the same chain: its refresh token is already spent.
+      if (keepNewer && provider === 'Claude' && !shouldAdoptClaudeGrant(item?.content ?? await optional(path.join(this.home(profile.id), authFile(provider))), content)) return;
       if (item) await this.keychain!.write(claudeService(this.home(profile.id)), item.account, JSON.stringify(auth));
       else await atomic(path.join(this.home(profile.id), authFile(provider)), JSON.stringify(auth));
       if (metadata && provider === 'Claude') {
