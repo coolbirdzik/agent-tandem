@@ -54,6 +54,7 @@ import { SettingsView } from './host/settings-view';
 import { AttachmentStore } from './core/attachment-store';
 import { UsageAccountStore } from './core/usage-account-store';
 import { ActiveSignInStore } from './core/active-sign-ins';
+import { SignInChanges } from './core/sign-in-changes';
 import { quotaResets } from './core/quota-reset-attribution';
 import { SharedAccountReads, type SharedReadMode } from './core/shared-account-reads';
 import { usageAccount } from './core/usage-account';
@@ -246,14 +247,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     async (command, selected) => vscode.commands.executeCommand(command, selected), report);
   const attributionStore = new UsageAttributionStore(path.join(context.globalStorageUri.fsPath, 'usage'));
   const activeSignIns = new ActiveSignInStore(attributionStore.directory);
+  const signInChanges = new SignInChanges();
   // After a switch without a restart, open editor extensions may still bill the previous sign-in.
   // The same holds for a sign-in changed outside AgentTandem, such as `claude /login` in a terminal.
   const unsettledSignIns = new Set<ConversationProvider>(), startupSignIns = new Map<ConversationProvider, string | null>();
   const observeSignIn = async (provider: ConversationProvider, identity: Parameters<typeof usageAccount>[1]) => {
+    const changed = signInChanges.observe(provider, identity);
     const account = usageAccount(provider, identity) ?? null, first = startupSignIns.get(provider);
     if (first === undefined) startupSignIns.set(provider, account?.id ?? null); else if (first !== (account?.id ?? null)) unsettledSignIns.add(provider);
     await activeSignIns.observe(provider, unsettledSignIns.has(provider) ? null : account).catch(() => undefined);
+    // A managed switch offers the prompt after its account UI leaves the busy state.
+    const switching = accountManager.state.accountsBusy && accountManager.state.accountSwitch?.status === 'running' && accountManager.state.accountSwitch.provider === provider;
+    if (changed && !switching) void offerSignInRestart(provider).catch(() => undefined);
   };
+  async function offerSignInRestart(provider: ConversationProvider, managedSwitch = false) {
+    // A restart starts a new activation with a clean slate; until then, no time is attributed to either sign-in.
+    unsettledSignIns.add(provider); void activeSignIns.observe(provider, null).catch(() => undefined);
+    if (disposed || !signInChanges.offerRestart(provider, managedSwitch)) return;
+    const restart = 'Restart Extension Host';
+    const choice = await vscode.window.showInformationMessage(`${provider} sign-in changed. Restart the extension host so the ${provider} extension uses the current sign-in?`, restart, 'Later');
+    if (choice !== restart || disposed) return;
+    if (chatAbort || reviewing) { await vscode.window.showWarningMessage('Finish the active agent turn, then restart the extension host.'); return; }
+    await vscode.commands.executeCommand('workbench.action.restartExtensionHost');
+  }
   const quotaBar = new QuotaStatusBar(async () => { await accountManager.refresh(undefined, true); }), trackingBar = new TrackingStatusBar(), usageHistory = new UsageHistory(undefined, usageAccounts, path.join(context.globalStorageUri.fsPath, 'usage', 'history-cache'),
     { store: attributionStore, knownAccounts: () => knownUsageAccounts(accountProfiles, state.accounts), quotaSamples: () => savedQuotaTicks, quotaResets: () => quotaResets(savedQuotaTicks, quotaHistory), quotaMatches: new UsageAccountStore(attributionStore.directory, 'quota-matches.jsonl'), activeSignIns });
   const storage = new StorageManager(context.globalStorageUri.fsPath);
@@ -400,14 +416,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       return result.quota.status === 'error' ? `${notice} ${result.quota.detail}` : notice;
     },
     update: () => { settings.update(); quickAccounts.update(); quotaBar.update(state, dashboardState()); },
-    switched: async provider => {
-      // A restart starts a new activation with a clean slate; until then, no time is attributed to either sign-in.
-      unsettledSignIns.add(provider); void activeSignIns.observe(provider, null).catch(() => undefined);
-      const restart = 'Restart Extension Host';
-      const choice = await vscode.window.showInformationMessage(`${provider} account switched. Restart the extension host so the ${provider} extension uses the new sign-in?`, restart, 'Later');
-      if (choice !== restart) return;
-      if (chatAbort || reviewing) { await vscode.window.showWarningMessage('Finish the active agent turn, then restart the extension host.'); return; }
-      await vscode.commands.executeCommand('workbench.action.restartExtensionHost');
+    switched: (provider, account) => {
+      // Retain the verified identity even if the dashboard refresh failed, so the next poll does not repeat this prompt.
+      signInChanges.observe(provider, account);
+      return offerSignInRestart(provider, true);
     },
     observed: async statuses => {
       savedQuotaTicks = await quotaPaceStore.record(statuses.flatMap(status => {

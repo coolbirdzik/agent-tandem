@@ -44,6 +44,7 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Fixed
 
+- Codex and Claude sign-in changes detected from terminals or other windows now offer **Restart Extension Host**, including signing in, signing out, and changing authentication methods. Account switches in AgentTandem use the same prompt without duplicate notifications on refresh.
 - Storage summary text and the App data notice match Dashboard cards, and **View usage** uses the standard button height.
 - Storage’s Conversations tab uses the same content width as the other Dashboard tabs.
 - Accounts and Storage child tab bars match Dashboard’s padding, content spacing, and tab gaps, including in narrow panels.
