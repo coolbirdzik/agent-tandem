@@ -7,6 +7,8 @@ import type { Session, SubagentSelection, SubagentTranscript, ViewState } from '
 import { openChanges, TandemView, selectionFrom, SnapshotDocuments } from './host/preview';
 import { openReviewChanges, ReviewDocuments, reviewSnapshotUri } from './host/review-editor';
 import { ReviewWebview } from './host/review-webview';
+import { ReviewTree } from './host/review-tree';
+import { confirmNativeRevert } from './host/review-confirmation';
 import { claudeConversationTarget, openPreferredConversation } from './host/conversation-target';
 import { registerChangeNavigation, type ChangeNavigationState } from './host/change-navigation';
 import { ImageDiff } from './host/image-diff';
@@ -162,6 +164,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   let pinSave = Promise.resolve();
   let hunkActions: ReviewHunkActions | undefined;
   let reviewEditor: ReviewWebview | undefined;
+  let reviewTree: ReviewTree | undefined;
   state.composeProvider = 'Codex';
   let chatAbort: AbortController | undefined;
   let liveConversation: ConversationContent | undefined;
@@ -444,7 +447,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   function update() {
     state.claudeConversationTarget = claudeConversationTarget(vscode.workspace.getConfiguration('agentTandem').get('claudeConversationTarget'));
     if (state.subagents && state.subagents.parentKey !== state.conversation?.conversation.key) state.subagents = undefined;
-    state.chatQueue = chatQueue.state(state.project); preview.update(); hunkActions?.update(); reviewEditor?.update(); quotaBar.update(state, dashboardState()); trackingBar.update(state); settings.update(); quickAccounts.update();
+    state.chatQueue = chatQueue.state(state.project); preview.update(); reviewTree?.update(); hunkActions?.update(); reviewEditor?.update(); quotaBar.update(state, dashboardState()); trackingBar.update(state); settings.update(); quickAccounts.update();
   }
   async function recordQuotaHistory(data = usageState.data) {
     try {
@@ -908,7 +911,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const register = (name: string, handler: (...args: unknown[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(name, async (...args: unknown[]) => {
     try { return await handler(...args); } catch (error) { report(error); throw error; }
   }));
+  reviewTree = new ReviewTree(context.workspaceState, () => state, () => !!chatAbort || reviewing || externalSwitching || !!externalJob || !!state.reviewBusy, report);
+  context.subscriptions.push(reviewTree);
+  const focusReviewView = () => reviewTree!.focus();
   register('agentTandem.open', () => { state.screen = 'changes'; update(); return preview.open(); });
+  register('agentTandem.openNativeReview', focusReviewView);
   register('agentTandem.openInTab', () => preview.openInTab());
   register('agentTandem.focusChat', () => preview.headerAction('focusChat'));
   register('agentTandem.chooseChangedFile', () => reviewEditor?.active ? reviewEditor.chooseFile() : changeNavigation.chooseFile());
@@ -1742,7 +1749,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     const latest = [...review.files].sort((a, b) => Math.max(0, ...(b.captures ?? []).map(capture => capture.to)) - Math.max(0, ...(a.captures ?? []).map(capture => capture.to)))[0]!;
     await vscode.commands.executeCommand('agentTandem.previewReview', { project, revision: review.revision, file: latest.path });
   });
-  const previewRevert = async (value: unknown) => {
+  const prepareRevert = async (value: unknown) => {
     const request = reviewRequest(value), project = state.project;
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before reviewing agent changes.');
     await settleExternalCapture();
@@ -1750,11 +1757,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     const hunk = (value as Partial<ReviewHunkRequest>).hunk;
     if (hunk !== undefined && (typeof hunk !== 'string' || !request.file || !(await reviews.hunks(request)).some(item => item.id === hunk))) throw new Error('This change is stale. Review the updated preview.');
     const files = await reviews.editorFiles(request);
-    if (disposed || project !== state.project) return;
-    state.revertPreview = { token: randomUUID(), request: { ...request }, hunk, files };
-    state.screen = 'changes'; state.error = undefined; update(); await preview.open();
+    if (disposed || project !== state.project || request.revision !== state.review?.revision) throw new Error('The project or review changed.');
+    return { token: randomUUID(), request: { ...request }, hunk, files };
   };
-  register('agentTandem.previewRevert', previewRevert);
+  register('agentTandem.previewRevert', async value => {
+    state.revertPreview = await prepareRevert(value);
+    state.error = undefined; update(); await preview.open();
+  });
   register('agentTandem.cancelRevert', () => { state.revertPreview = undefined; update(); });
   const decideReview = async (value: unknown, revert: boolean) => {
     const request = reviewRequest(value);
@@ -1807,6 +1816,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       if (!disposed && state.project === request.project) { state.reviewBusy = false; await refreshReview(request.project); update(); }
     }
   };
+  register('agentTandem.nativeRevert', async value => {
+    const plan = await prepareRevert(value), version = generation;
+    await confirmNativeRevert(plan.request, plan.files.map(file => file.path), async files => {
+      const choice = await vscode.window.showWarningMessage(`Revert ${files.length} ${files.length === 1 ? 'file' : 'files'}?`, { modal: true, detail: `Restore the saved baseline for these files:\n\n${files.join('\n')}\n\nInspect changes in the diff editor before reverting. Undo is available afterward.` }, 'Revert');
+      return choice === 'Revert';
+    }, () => !disposed && version === generation && plan.request.project === state.project && plan.request.revision === state.review?.revision, request => decideReview({ ...request, ...(plan.hunk ? { hunk: plan.hunk } : {}) }, true));
+  });
   register('agentTandem.acceptChanges', value => decideReview(value, false));
   register('agentTandem.revertChanges', value => decideReview(value, true));
   register('agentTandem.confirmRevert', async value => {

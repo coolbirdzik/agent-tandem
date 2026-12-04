@@ -181,6 +181,7 @@ window.addEventListener('click', dismissComposerPopoverOutside);
 element('history-refresh').onclick = () => send('refreshConversations');
 element('review-refresh').onclick = () => send('refreshReview');
 element('review-latest').onclick = () => send('reviewLatest');
+element('review-native').onclick = () => send('openNativeReview');
 function invalidModel() {
   const provider = chatProvider.value as ConversationProvider;
   const catalog = lastState?.modelCatalogs?.[provider];
@@ -990,6 +991,7 @@ function render(state: ViewState) {
   composerControls();
   const review = state.review, reviewInProgress = chatRunning || !!state.reviewBusy;
   const reviewDisabled = reviewInProgress || !!review?.busy;
+  element('review-native').hidden = viewKey !== 'changes';
   element('review-latest').hidden = viewKey !== 'changes' || !review?.files.length;
   const reviewRefresh = element<HTMLButtonElement>('review-refresh');
   reviewRefresh.disabled = reviewInProgress;

@@ -17,8 +17,7 @@ button:hover:not(:disabled){background:var(--tandem-hover)}
 .file-buttons{display:flex;gap:4px;flex:none}.navigation{min-width:0}
 .file-buttons button,.navigation button,#review-more{width:var(--tandem-control-height);padding:0}
 #block-count{font-variant-numeric:tabular-nums;min-width:42px;text-align:center;white-space:nowrap}
-#error,#status{margin:12px 20px;padding:10px 12px;border-left:3px solid var(--tandem-focus);background:var(--vscode-textBlockQuote-background)}
-#status.updating{position:absolute;inset-inline-end:16px;bottom:12px;z-index:4;margin:0;pointer-events:none}
+#error{margin:12px 20px;padding:10px 12px;border-left:3px solid var(--tandem-focus);background:var(--vscode-textBlockQuote-background)}
 #error{border-color:var(--vscode-errorForeground);color:var(--vscode-errorForeground)}
 [hidden]{display:none!important}
 main{padding:12px 16px 16px}
@@ -74,7 +73,7 @@ footer{padding:12px 20px;border-top:1px solid var(--review-border);font-size:12p
 /* Monaco owns scrolling and source layout; toolbars are real editor view zones. */
 html,body{height:100%;overflow:hidden}
 body{display:flex;flex-direction:column}
-.review-header,.file-toolbar,footer,#error,#status{flex-shrink:0;position:static}
+.review-header,.file-toolbar,footer,#error{flex-shrink:0;position:static}
 main{flex:1;min-height:0;overflow:auto}
 main.monaco-review{padding:0;overflow:hidden}
 .monaco-review .diff-block{font:var(--tandem-font-body) var(--vscode-font-family);color:var(--vscode-editor-foreground);overflow:visible;z-index:1}

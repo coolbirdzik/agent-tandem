@@ -300,6 +300,19 @@ describe('Single tandem webview', () => {
     }
   });
 
+  it('opens native Review from the restored webview header', () => {
+    const open = document.querySelector<HTMLButtonElement>('#review-native')!;
+    render(state);
+    expect(open.hidden).toBe(true);
+    render({ ...state, screen: 'changes' });
+    expect(open.hidden).toBe(false);
+    expect(open.querySelector('.codicon-diff')).not.toBeNull();
+    open.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'openNativeReview', selection: undefined });
+    const tab = new DOMParser().parseFromString(panelHtml(resources, true), 'text/html');
+    expect(tab.querySelector('#screen-changes .section-heading #review-native')).not.toBeNull();
+  });
+
   it('shows the workspace pending-file count beside Review with a keyboard-accessible tooltip', () => {
     const file = { path: 'source.ts', kind: 'modified' as const, binary: false };
     const review = { revision: 'r1', busy: false, files: [

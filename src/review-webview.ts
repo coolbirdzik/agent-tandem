@@ -132,9 +132,6 @@ function controls(refreshPicker = false) {
   for (const id of ['save-edit', 'discard-edit']) element(id).hidden = !draft;
   const error = latest.error ?? (draft && !savingEdit && !draftCurrent() ? 'The saved diff changed. Copy any edits you want to keep, then discard the draft to load the latest diff.' : undefined);
   element('error').hidden = !error; element('error').textContent = error ?? '';
-  element('status').textContent = savingEdit ? 'Saving review edits…' : busy ? 'Updating saved changes…' : draft ? '' : state.notice ?? '';
-  element('status').hidden = !element('status').textContent;
-  element('status').classList.toggle('updating', busy && !!state.file);
   element('diff').setAttribute('aria-busy', String(busy));
 }
 function render(next: ReviewEditorState) {

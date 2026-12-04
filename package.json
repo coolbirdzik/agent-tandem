@@ -301,7 +301,13 @@
       },
       {
         "command": "agentTandem.open",
-        "title": "AgentTandem: Open Conversations"
+        "title": "AgentTandem: Open Review"
+      },
+      {
+        "command": "agentTandem.openNativeReview",
+        "title": "Open native review",
+        "category": "AgentTandem",
+        "icon": "$(diff)"
       },
       {
         "command": "agentTandem.focusChat",
@@ -391,11 +397,14 @@
       },
       {
         "command": "agentTandem.reviewLatest",
-        "title": "AgentTandem: Review Latest Changes"
+        "title": "Review Latest Changes",
+        "category": "AgentTandem"
       },
       {
         "command": "agentTandem.undoRevert",
-        "title": "AgentTandem: Undo Last Revert"
+        "title": "Undo Last Revert",
+        "category": "AgentTandem",
+        "icon": "$(history)"
       },
       {
         "command": "agentTandem.trackingControls",
@@ -462,6 +471,103 @@
         "command": "agentTandem.sidebar.review",
         "title": "Review changes",
         "icon": "$(diff)"
+      },
+      {
+        "command": "agentTandem.reviewTree.viewAsTree",
+        "title": "View as Tree",
+        "category": "AgentTandem Review",
+        "icon": "$(list-flat)"
+      },
+      {
+        "command": "agentTandem.reviewTree.viewAsList",
+        "title": "View as List",
+        "category": "AgentTandem Review",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "agentTandem.reviewTree.open",
+        "title": "View changes",
+        "category": "AgentTandem Review",
+        "icon": "$(diff)",
+        "enablement": "agentTandem.reviewHasFiles"
+      },
+      {
+        "command": "agentTandem.reviewTree.accept",
+        "title": "Accept group",
+        "category": "AgentTandem Review",
+        "icon": "$(check-all)",
+        "enablement": "agentTandem.reviewCanDecide"
+      },
+      {
+        "command": "agentTandem.reviewTree.revert",
+        "title": "Revert group",
+        "category": "AgentTandem Review",
+        "icon": "$(discard)",
+        "enablement": "agentTandem.reviewCanDecide"
+      },
+      {
+        "command": "agentTandem.reviewTree.conversation",
+        "title": "Open conversation",
+        "category": "AgentTandem Review",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "agentTandem.reviewTree.link",
+        "title": "Link to conversation",
+        "category": "AgentTandem Review",
+        "icon": "$(link)",
+        "enablement": "agentTandem.reviewCanDecide"
+      },
+      {
+        "command": "agentTandem.reviewTree.unlink",
+        "title": "Remove manual links",
+        "category": "AgentTandem Review",
+        "icon": "$(close)",
+        "enablement": "agentTandem.reviewCanDecide"
+      },
+      {
+        "command": "agentTandem.refreshReview",
+        "title": "Refresh Review",
+        "icon": "$(refresh)",
+        "enablement": "agentTandem.reviewCanRefresh"
+      },
+      {
+        "command": "agentTandem.reviewTree.openAll",
+        "title": "View all changes",
+        "category": "AgentTandem Review",
+        "icon": "$(diff)",
+        "enablement": "agentTandem.reviewHasFiles"
+      },
+      {
+        "command": "agentTandem.reviewTree.acceptAll",
+        "title": "Accept all changes",
+        "category": "AgentTandem Review",
+        "icon": "$(check-all)",
+        "enablement": "agentTandem.reviewCanDecide"
+      },
+      {
+        "command": "agentTandem.reviewTree.revertAll",
+        "title": "Revert all changes",
+        "category": "AgentTandem Review",
+        "icon": {
+          "light": "media/discard-all-light.svg",
+          "dark": "media/discard-all-dark.svg"
+        },
+        "enablement": "agentTandem.reviewCanDecide"
+      },
+      {
+        "command": "agentTandem.reviewTree.acceptFile",
+        "title": "Accept file",
+        "category": "AgentTandem Review",
+        "icon": "$(check)",
+        "enablement": "agentTandem.reviewCanDecide"
+      },
+      {
+        "command": "agentTandem.reviewTree.revertFile",
+        "title": "Revert file",
+        "category": "AgentTandem Review",
+        "icon": "$(discard)",
+        "enablement": "agentTandem.reviewCanDecide"
       }
     ],
     "viewsContainers": {
@@ -480,6 +586,11 @@
           "name": "Agent Tandem",
           "icon": "media/tandem.svg",
           "type": "webview"
+        },
+        {
+          "id": "agentTandem.review",
+          "name": "Review",
+          "icon": "$(diff)"
         }
       ]
     },
@@ -551,6 +662,46 @@
           "command": "agentTandem.manageCLIs",
           "when": "view == agentTandem.panel",
           "group": "2_tools@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.viewAsTree",
+          "when": "view == agentTandem.review && agentTandem.reviewViewMode == list",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.viewAsList",
+          "when": "view == agentTandem.review && agentTandem.reviewViewMode == tree",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentTandem.reviewLatest",
+          "when": "view == agentTandem.review",
+          "group": "0_review@1"
+        },
+        {
+          "command": "agentTandem.refreshReview",
+          "when": "view == agentTandem.review",
+          "group": "navigation@3"
+        },
+        {
+          "command": "agentTandem.reviewTree.openAll",
+          "when": "view == agentTandem.review",
+          "group": "1_review@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.acceptAll",
+          "when": "view == agentTandem.review",
+          "group": "1_review@2"
+        },
+        {
+          "command": "agentTandem.reviewTree.revertAll",
+          "when": "view == agentTandem.review",
+          "group": "1_review@3"
+        },
+        {
+          "command": "agentTandem.undoRevert",
+          "when": "view == agentTandem.review && agentTandem.reviewHasUndo",
+          "group": "2_undo@1"
         }
       ],
       "editor/title": [
@@ -701,6 +852,50 @@
         {
           "command": "agentTandem.sidebar.review",
           "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.open",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.accept",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.revert",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.conversation",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.link",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.unlink",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.openAll",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.acceptAll",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.revertAll",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.acceptFile",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.reviewTree.revertFile",
+          "when": "false"
         }
       ],
       "scm/resourceState/context": [
@@ -708,6 +903,98 @@
           "command": "agentTandem.openImageChanges",
           "when": "scmProvider == git && scmResourceGroup =~ /^(index|workingTree|untracked)$/",
           "group": "navigation@9"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "agentTandem.reviewTree.open",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.revert",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/",
+          "group": "inline@2"
+        },
+        {
+          "command": "agentTandem.reviewTree.accept",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "agentTandem.reviewTree.conversation",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/ && viewItem =~ /;conversation(;|$)/",
+          "group": "inline@4"
+        },
+        {
+          "command": "agentTandem.reviewTree.link",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/ && viewItem =~ /;canLink(;|$)/",
+          "group": "2_links@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.unlink",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/ && viewItem =~ /;canUnlink(;|$)/",
+          "group": "2_links@2"
+        },
+        {
+          "command": "agentTandem.reviewTree.open",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/",
+          "group": "1_review@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.revert",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/",
+          "group": "1_review@2"
+        },
+        {
+          "command": "agentTandem.reviewTree.accept",
+          "when": "view == agentTandem.review && viewItem =~ /^group(;|$)/",
+          "group": "1_review@3"
+        },
+        {
+          "command": "agentTandem.reviewTree.open",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.revertFile",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/",
+          "group": "inline@2"
+        },
+        {
+          "command": "agentTandem.reviewTree.acceptFile",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "agentTandem.reviewTree.conversation",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/ && viewItem =~ /;conversation(;|$)/",
+          "group": "inline@4"
+        },
+        {
+          "command": "agentTandem.reviewTree.link",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/ && viewItem =~ /;canLink(;|$)/",
+          "group": "2_links@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.unlink",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/ && viewItem =~ /;canUnlink(;|$)/",
+          "group": "2_links@2"
+        },
+        {
+          "command": "agentTandem.reviewTree.open",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/",
+          "group": "1_review@1"
+        },
+        {
+          "command": "agentTandem.reviewTree.revertFile",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/",
+          "group": "1_review@2"
+        },
+        {
+          "command": "agentTandem.reviewTree.acceptFile",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/",
+          "group": "1_review@3"
         }
       ]
     },

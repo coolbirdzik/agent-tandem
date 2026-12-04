@@ -19,7 +19,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Changed
 
+- Review menu labels omit the **AgentTandem:** prefix; commands keep their AgentTandem category in the Command Palette.
+- Native Review’s **Revert all changes** action uses the custom discard-all icon in light and dark themes.
 - **Review latest** is now an icon-only button in the Review header, immediately before Refresh.
+- Review keeps its original webview in the Agent Tandem sidebar. Use **Open native review** in the Review header to open the native sidebar panel with a diff icon, **View as Tree / View as List**, and workspace-specific layout persistence. Native file rows show change status only at the end; **Review Latest Changes** has its own menu section above bulk actions. Native Revert uses a confirmation, and Undo remains in its menu.
 - The dashboard’s **CLIs** page separates Codex and Claude Code into tabs, with **Scan**, **Check versions**, and **Add** at the end of the tab bar. Diagnostics follow the selected provider, and installation cards use a single expand arrow on the right.
 - Dashboard navigation now uses a collapsible sidebar with Dashboard, Accounts, CLIs, Preferences, and Storage. Collapsed entries show their titles on hover, and **Open Chat** is in the dashboard editor’s **⋯** menu.
 - Buttons with icons use tighter, consistent icon padding and label gaps. Dashboard navigation keeps icons aligned when collapsed or expanded, removes the sidebar branding, and shows the app icon on the editor tab.
@@ -42,7 +45,7 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Removed
 
-- Removed the top status notices from Review, including **Changes are already applied** and the tracking-paused message.
+- Removed the top status notices from the Review sidebar, native Review, and diff editor, including **Changes are already applied**, tracking messages, and saving or updating banners.
 - Removed the **Quick Accounts** button from the Accounts page header. The account picker remains available through its keyboard shortcut and the command palette.
 - Removed the standalone Diagnostics page and CLI picker, the duplicate workspace path in Conversations, and the duplicate Change tracking button in Review. Use **Change tracking…** from the **⋯** menu.
 - Removed the explanatory text and diff icon from the pending review header and provider badges from chat tools. Storage details moved from quota hovers to **Settings → Storage**.
