@@ -180,6 +180,69 @@ describe('Single tandem webview', () => {
     }
   });
 
+  it('moves pinned history rows above date groups and unpins without opening the chat', () => {
+    render(state);
+    const row = document.querySelector<HTMLButtonElement>('.conversation-link[data-focus-key="Claude:c1"]')!;
+    const pin = row.parentElement!.querySelector<HTMLButtonElement>('.conversation-pin')!;
+    postMessage.mockClear();
+    pin.click();
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'toggleConversationPin', selection: conversation.key });
+    const pinned = { ...state, pinnedConversations: [conversation.key] };
+    render(pinned);
+    const section = document.querySelector<HTMLDetailsElement>('#conversations > .history-pinned')!;
+    expect(section.open).toBe(true);
+    expect(document.querySelector('#conversations')!.firstElementChild).toBe(section);
+    expect(section.querySelector('summary')!.getAttribute('aria-label')).toBe('Pinned, 1 conversation');
+    expect(section.querySelector('.conversation-link')).toBe(row);
+    expect(document.querySelectorAll('.conversation-link')).toHaveLength(2);
+    expect(document.querySelectorAll('.history-day .conversation-link')).toHaveLength(1);
+    expect(pin.getAttribute('aria-label')).toBe('Unpin conversation');
+    expect(pin.getAttribute('aria-pressed')).toBe('true');
+    postMessage.mockClear();
+    pin.click();
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'toggleConversationPin', selection: conversation.key });
+    render(state);
+    expect(document.querySelector('.history-pinned')).toBeNull();
+    expect(document.querySelectorAll('.history-day .conversation-link')).toHaveLength(2);
+    expect(document.querySelector('.conversation-link[data-focus-key="Claude:c1"]')).toBe(row);
+    expect(pin.getAttribute('aria-label')).toBe('Pin conversation');
+  });
+
+  it('filters pinned history with search, provider and workspace controls', () => {
+    const other = { ...conversation, key: 'Claude:other', cwd: '/other', title: 'Other project' };
+    const hidden = { ...conversation, key: 'Claude:hidden', hiddenFromHistory: true };
+    render({ ...state, conversations: [...state.conversations!, other, hidden], pinnedConversations: [conversation.key, other.key, hidden.key, 'Codex:deleted'] });
+    expect(document.querySelectorAll('.history-pinned .conversation-link')).toHaveLength(2);
+    document.querySelector<HTMLButtonElement>('.history-filters [data-provider="Codex"]')!.click();
+    expect(document.querySelector('.history-pinned')).toBeNull();
+    expect(document.querySelectorAll('.conversation-link')).toHaveLength(1);
+    document.querySelector<HTMLButtonElement>('.history-filters [data-provider="all"]')!.click();
+    const search = document.querySelector<HTMLInputElement>('#conversation-search')!;
+    search.value = 'Other project'; search.dispatchEvent(new Event('input'));
+    expect(document.querySelectorAll('.history-pinned .conversation-link')).toHaveLength(1);
+    expect(document.querySelector('.history-day')).toBeNull();
+    search.value = ''; search.dispatchEvent(new Event('input'));
+    const picker = document.querySelector<HTMLSelectElement>('#history-workspace')!;
+    picker.value = '/project'; picker.dispatchEvent(new Event('change'));
+    expect(document.querySelectorAll('.history-pinned .conversation-link')).toHaveLength(1);
+    expect(document.querySelector('.history-pinned .conversation-title')!.textContent).toBe('Fix login');
+  });
+
+  it('restores pinned section expansion after searching', () => {
+    const value = { ...state, pinnedConversations: [conversation.key] };
+    render(value);
+    const section = document.querySelector<HTMLDetailsElement>('.history-pinned')!;
+    section.open = false;
+    const search = document.querySelector<HTMLInputElement>('#conversation-search')!;
+    search.value = 'Fix login'; search.dispatchEvent(new Event('input'));
+    expect(section.open).toBe(true);
+    search.value = ''; search.dispatchEvent(new Event('input'));
+    expect(section.open).toBe(false);
+    render(structuredClone(value));
+    expect(document.querySelector('.history-pinned')).toBe(section);
+    expect(section.open).toBe(false);
+  });
+
   it('routes native title actions through the existing chat, history and review behavior', () => {
     const selector = '#new-chat, #history-open, button[data-screen="changes"]';
     expect(document.querySelectorAll(selector)).toHaveLength(0);

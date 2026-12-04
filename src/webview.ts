@@ -68,6 +68,7 @@ let parentChatScroll = 0;
 let chatFocus: 'composer' | 'history' | undefined;
 let providerFilter = 'all';
 const historyDayExpansion = new Map<number, boolean>();
+let historyPinnedExpansion = true;
 let pendingConversation: string | undefined;
 let pendingAccess: AccessSelection | undefined;
 let pendingModel: ModelSelection | undefined;
@@ -1190,10 +1191,14 @@ function render(state: ViewState) {
   element('conversation-count').textContent = String(conversations.length);
   const list = element('conversations');
   const rows = new Map([...list.querySelectorAll<HTMLButtonElement>('.conversation-link')].map(row => [row.dataset.focusKey!, row]));
+  const pinnedKeys = new Set(state.pinnedConversations);
+  const pinnedRows: HTMLElement[] = [];
+  const existingPinned = list.querySelector<HTMLDetailsElement>('.history-pinned');
   const existingDays = new Map([...list.querySelectorAll<HTMLDetailsElement>('.history-day')].map(group => [Number(group.dataset.day), group]));
   const previousQuery = list.dataset.query;
   // Search opens matching days temporarily. Remember the browsing state before filtering.
   if (!previousQuery) for (const [day, group] of existingDays) historyDayExpansion.set(day, group.open);
+  if (!previousQuery && existingPinned) historyPinnedExpansion = existingPinned.open;
   if (query !== previousQuery) list.dataset.query = query;
   const nextSections: HTMLElement[] = [];
   if (!conversations.length) {
@@ -1203,14 +1208,24 @@ function render(state: ViewState) {
     const empty = existing?.dataset.emptySignature === signature ? existing : emptyState(title, query ? 'Try another search or provider.' : 'Saved Claude Code and Codex sessions for this workspace appear here.', 'history');
     empty.dataset.emptySignature = signature; nextSections.push(empty);
   }
-  const days = new Map<number, HTMLButtonElement[]>();
+  const days = new Map<number, HTMLElement[]>();
   for (const conversation of conversations) {
     let link = rows.get(conversation.key);
+    let row = link?.parentElement;
     if (!link) {
       link = button('', () => { pendingConversation = conversation.provider === 'Claude' && lastState?.claudeConversationTarget !== 'agentTandem' ? undefined : conversation.key; send('conversation', conversation.key); });
       link.className = 'conversation-link'; link.dataset.focusKey = conversation.key;
       link.append(providerIcon(conversation.provider), create('span', '', 'conversation-title'), create('span', '', 'conversation-time'));
+      row = create('div', undefined, 'conversation-row');
+      const pin = button('', () => send('toggleConversationPin', conversation.key));
+      pin.className = 'conversation-pin'; pin.dataset.focusKey = `pin:${conversation.key}`; pin.append(icon('pin'));
+      row.append(link, pin);
     }
+    const pinned = pinnedKeys.has(conversation.key);
+    const pin = row!.querySelector<HTMLButtonElement>('.conversation-pin')!;
+    const pinLabel = pinned ? 'Unpin conversation' : 'Pin conversation';
+    if (pin.title !== pinLabel) { pin.title = pinLabel; pin.setAttribute('aria-label', pinLabel); }
+    if (pin.getAttribute('aria-pressed') !== String(pinned)) pin.setAttribute('aria-pressed', String(pinned));
     link.setAttribute('aria-pressed', String(state.conversation?.conversation.key === conversation.key));
     const title = link.querySelector<HTMLElement>('.conversation-title')!, time = link.querySelector<HTMLElement>('.conversation-time')!;
     if (title.textContent !== conversation.title) {
@@ -1223,11 +1238,23 @@ function render(state: ViewState) {
       time.dataset.updatedAt = String(conversation.updatedAt);
       time.title = new Date(conversation.updatedAt).toLocaleString();
     }
+    if (pinned) { pinnedRows.push(row!); continue; }
     const midnight = localDay(conversation.updatedAt);
     const day = Number.isNaN(midnight) ? -Infinity : midnight;
     const dayRows = days.get(day);
-    if (dayRows) dayRows.push(link);
-    else days.set(day, [link]);
+    if (dayRows) dayRows.push(row!);
+    else days.set(day, [row!]);
+  }
+  if (pinnedRows.length) {
+    const group = existingPinned ?? conversationAccordion('history-pinned', 'Pinned', 'history-pinned-rows', 'pin');
+    if (!existingPinned || previousQuery !== query) group.open = !!query || historyPinnedExpansion;
+    const count = group.querySelector('.meta')!;
+    if (count.textContent !== String(pinnedRows.length)) count.textContent = String(pinnedRows.length);
+    const summary = group.querySelector('summary')!;
+    const label = `Pinned, ${pinnedRows.length} ${pinnedRows.length === 1 ? 'conversation' : 'conversations'}`;
+    if (summary.getAttribute('aria-label') !== label) summary.setAttribute('aria-label', label);
+    reconcileChildren(group.querySelector<HTMLElement>('.history-pinned-rows')!, pinnedRows);
+    nextSections.push(group);
   }
   const today = localDay(Date.now());
   if (days.size) {

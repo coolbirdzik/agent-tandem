@@ -170,6 +170,7 @@ export class TandemView implements vscode.WebviewViewProvider, vscode.Disposable
         commands.undoRevert = 'agentTandem.undoRevert';
         commands.reviewLatest = 'agentTandem.reviewLatest';
         commands.refreshConversations = 'agentTandem.header.refresh';
+        commands.toggleConversationPin = 'agentTandem.toggleConversationPin';
         commands.linkReviewConversation = 'agentTandem.linkReviewConversation';
         commands.unlinkReviewConversation = 'agentTandem.unlinkReviewConversation';
         if (!Object.hasOwn(commands, type)) throw new Error('Unsupported request.');

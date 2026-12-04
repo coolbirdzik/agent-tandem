@@ -156,6 +156,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   let externalJob: Promise<void> | undefined;
   let externalSwitching = false;
   const state: ViewState = { sessions: [], running: false, providers: [], screen: 'changes' };
+  const pinnedConversationsKey = 'pinnedConversations';
+  state.pinnedConversations = context.workspaceState.get<unknown[]>(pinnedConversationsKey, []).filter((key): key is string => typeof key === 'string');
+  let pinSave = Promise.resolve();
   let hunkActions: ReviewHunkActions | undefined;
   let reviewEditor: ReviewWebview | undefined;
   state.composeProvider = 'Codex';
@@ -1906,6 +1909,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     if (screen === 'changes') await captureExternalReview();
   });
   register('agentTandem.syncConversations', async () => { const index = await syncConversations(); await preview.open(); return index; });
+  register('agentTandem.toggleConversationPin', key => {
+    const work = pinSave.catch(() => undefined).then(async () => {
+      if (typeof key !== 'string' || !state.conversations?.some(item => item.key === key && !item.hiddenFromHistory)) throw new Error('Choose a conversation from this project.');
+      const pins = new Set(state.pinnedConversations);
+      if (pins.has(key)) pins.delete(key); else pins.add(key);
+      const saved = [...pins];
+      await context.workspaceState.update(pinnedConversationsKey, saved);
+      state.pinnedConversations = saved;
+      update();
+    });
+    pinSave = work;
+    return work;
+  });
   register('agentTandem.openPreferredConversation', async key => {
     if (typeof key !== 'string') throw new Error('Invalid conversation selection.');
     const conversation = state.conversations?.find(item => item.key === key), project = state.project;

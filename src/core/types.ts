@@ -53,6 +53,7 @@ export interface ViewState {
   project?: string;
   projectName?: string;
   conversations?: import('../providers/conversations').Conversation[];
+  pinnedConversations?: string[];
   conversation?: import('../providers/conversations').ConversationContent;
   subagents?: {
     parentKey: string;
