@@ -10,6 +10,7 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Added
 
+- Claude Code history items and Review’s **Open conversation** button open the official Claude Code extension by default. Select **Agent Tandem** in Dashboard Preferences under **Extension tools → Claude conversation target**, or set `agentTandem.claudeConversationTarget` to `agentTandem`, to use the built-in chat. Codex conversation opening is unchanged.
 - Open saved Codex and Claude Code transcripts from the expanded **Subagents** section. Select **Back** to return to the parent chat.
 - Use keyboard shortcuts to focus chat, start a conversation, search history, pick a changed file, or open Quick Accounts. Chat, Review, and account picker hints show platform-specific keycaps.
 - Edit changed text in Review and select **Save edits** to write it to the workspace. You can still accept or reject the saved edits.

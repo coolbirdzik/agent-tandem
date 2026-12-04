@@ -141,6 +141,13 @@ export function settingsHtml(resources: PanelResources) {
       <div class="section-heading"><h2 id="preferences-extension">Extension tools</h2></div>
       <div class="preference-cards">
         <div class="preference-card">
+          <h3>Claude conversation target</h3>
+          <p class="muted" id="claude-conversation-target-description">Choose where Claude Code history items and Review’s Open conversation button open the saved chat. Codex chats always open in Agent Tandem.</p>
+          <select id="claude-conversation-target" aria-label="Claude conversation target" aria-describedby="claude-conversation-target-description">
+            <option value="official">Official Claude Code extension</option><option value="agentTandem">Agent Tandem</option>
+          </select>
+        </div>
+        <div class="preference-card">
           <h3>CLI installations</h3>
           <p class="muted">Manage Codex and Claude Code installations and choose which ones this project uses.</p>
           <button id="manage-clis">Manage CLIs</button>

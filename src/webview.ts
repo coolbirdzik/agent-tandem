@@ -1207,7 +1207,7 @@ function render(state: ViewState) {
   for (const conversation of conversations) {
     let link = rows.get(conversation.key);
     if (!link) {
-      link = button('', () => { pendingConversation = conversation.key; send('conversation', conversation.key); });
+      link = button('', () => { pendingConversation = conversation.provider === 'Claude' && lastState?.claudeConversationTarget !== 'agentTandem' ? undefined : conversation.key; send('conversation', conversation.key); });
       link.className = 'conversation-link'; link.dataset.focusKey = conversation.key;
       link.append(providerIcon(conversation.provider), create('span', '', 'conversation-title'), create('span', '', 'conversation-time'));
     }

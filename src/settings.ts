@@ -471,6 +471,7 @@ el('storage-history-delete').onclick = () => { if (state?.storage?.historyPlan) 
 el('open-chat').onclick = () => send('chat'); el('manage-clis').onclick = () => send('clis');
 el('open-vscode-settings').onclick = () => send('vscodeSettings'); el('refresh').onclick = () => send('refresh');
 el<HTMLInputElement>('show-status-quota').onchange = () => { renderStatusBarPreview(); send('preferences', { showQuotaInStatusBar: el<HTMLInputElement>('show-status-quota').checked }); };
+el<HTMLSelectElement>('claude-conversation-target').onchange = () => send('preferences', { claudeConversationTarget: el<HTMLSelectElement>('claude-conversation-target').value });
 // Agent text colors: '' (quota status), a theme color id, or #RRGGBB from the custom picker.
 const statusBarColorControls = { codexColor: 'codex', claudeColor: 'claude' } as const;
 const statusBarColor = (agent: 'codex' | 'claude') => { const select = el<HTMLSelectElement>(`status-bar-${agent}-color`); return select.value === 'custom' ? el<HTMLInputElement>(`status-bar-${agent}-custom`).value : select.value; };
@@ -1979,6 +1980,7 @@ function render(value: UsageDashboardState) {
   document.querySelectorAll<HTMLInputElement>('[data-status-field]').forEach(input => { input.checked = statusBar.fields.includes(input.dataset.statusField as StatusBarField); });
   renderStatusBarPreview();
   el<HTMLSelectElement>('default-grouping').value = value.preferences.grouping;
+  el<HTMLSelectElement>('claude-conversation-target').value = value.preferences.claudeConversationTarget ?? 'official';
   el<HTMLButtonElement>('refresh').disabled = value.status === 'loading';
   el('dashboard').setAttribute('aria-busy', String(value.status === 'loading'));
   el('dashboard').dataset.loading = String(value.status === 'loading');

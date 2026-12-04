@@ -68,7 +68,7 @@ export interface UsageDashboardState {
   status: 'idle' | 'loading' | 'ready' | 'error'; data?: UsageHistoryData; error?: string;
   accounts?: Partial<Record<ConversationProvider, ProviderAccountStatus>>;
   activeProvider?: ConversationProvider;
-  preferences: { showQuotaInStatusBar: boolean; grouping: UsageGrouping; statusBar?: import('./status-bar-preferences').StatusBarPreferences };
+  preferences: { showQuotaInStatusBar: boolean; grouping: UsageGrouping; statusBar?: import('./status-bar-preferences').StatusBarPreferences; claudeConversationTarget?: import('./types').ClaudeConversationTarget };
 }
 export interface UsageFilters { provider?: ConversationProvider; accountId?: string; model?: string; from?: string; to?: string; grouping: UsageGrouping }
 export const emptyTotals = (): TokenTotals => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0, requests: 0 });

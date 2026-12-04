@@ -163,6 +163,7 @@ Select **+**, choose **Codex** or **Claude Code**, then choose a model and acces
 - Paste images, drag files into the composer or use the paperclip. Preview and remove attachments before sending; attachment-only messages are supported.
 - Queue follow-ups while the agent works. Edit, delete, pause or resume the queue; saved queues require Resume after reloading.
 - Open **History** to search and resume project conversations from either provider. **Edit and resend** branches an earlier message while preserving the original conversation and current files.
+- Claude Code history items and Review’s **Open conversation** button open the saved chat in the official Claude Code extension by default. Choose **Agent Tandem** in **Dashboard → Preferences → Extension tools → Claude conversation target**, or set `agentTandem.claudeConversationTarget` to `agentTandem` in VS Code settings, to use the built-in chat. If the official extension is unavailable or the link cannot open, you can choose **Open in Agent Tandem**. Codex conversation opening is unchanged.
 - **Restore code** previews a checkpoint saved before a turn started in AgentTandem. **Undo restore** recovers the code from before the latest restore. External CLI messages and older history may have no checkpoint.
 
 ![Built-in chat with model and access controls, context usage and pending file changes](media/screenshots/chat.png)

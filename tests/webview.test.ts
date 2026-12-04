@@ -9,7 +9,7 @@ const setState = vi.fn();
 const listeners: Array<{ type: string; listener: EventListenerOrEventListenerObject }> = [];
 const conversation = { key: 'Claude:c1', id: 'c1', provider: 'Claude' as const, title: 'Fix login', cwd: '/project', updatedAt: 1, revision: '1' };
 const currentConversationCaptures = [{ from: 1, to: 2, conversations: [conversation] }];
-const state: ViewState = { sessions: [], running: false, providers: [], project: '/project', projectName: 'project', screen: 'conversations',
+const state: ViewState = { sessions: [], running: false, providers: [], project: '/project', projectName: 'project', screen: 'conversations', claudeConversationTarget: 'agentTandem',
   conversations: [conversation, { ...conversation, provider: 'Codex', key: 'Codex:c2', id: 'c2' }],
   conversation: { conversation, messages: [{ id: 'a1', role: 'assistant', text: 'Hello <script>bad()</script>' }, { id: 't1', role: 'tool', toolName: 'Edit', text: '{"file":"login.ts"}' }] } };
 const render = (value: ViewState) => window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: value } }));
@@ -27,6 +27,18 @@ beforeEach(async () => {
 });
 afterEach(() => { for (const item of listeners.splice(0)) window.removeEventListener(item.type, item.listener); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 describe('Single tandem webview', () => {
+  it('keeps the built-in draft and history visible when a Claude conversation opens externally', () => {
+    const value: ViewState = { ...state, claudeConversationTarget: 'official' };
+    render(value);
+    const input = document.querySelector<HTMLTextAreaElement>('#chat-input')!;
+    input.value = 'Keep this draft'; input.dispatchEvent(new Event('input'));
+    headerAction('history');
+    document.querySelector<HTMLButtonElement>('.conversation-link[data-focus-key="Claude:c1"]')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'conversation', selection: 'Claude:c1' });
+    render({ ...value, syncing: true });
+    expect(document.querySelector<HTMLElement>('#history-view')!.hidden).toBe(false);
+    expect(input.value).toBe('Keep this draft');
+  });
   it('keeps history rows, messages, selection and quota attached across refetches with identical data', () => {
     const value: ViewState = { ...state, syncedAt: 1, accounts: { Claude: { status: 'ready', updatedAt: 1,
       quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 20 }] } } } };

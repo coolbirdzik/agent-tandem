@@ -1384,6 +1384,8 @@ describe('Settings usage dashboard', () => {
     const toggle = document.getElementById('show-status-quota') as HTMLInputElement; toggle.checked = false; toggle.dispatchEvent(new Event('change'));
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { showQuotaInStatusBar: false } });
     choose('default-grouping', 'month'); expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { grouping: 'month' } });
+    expect((document.getElementById('claude-conversation-target') as HTMLSelectElement).value).toBe('official');
+    choose('claude-conversation-target', 'agentTandem'); expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { claudeConversationTarget: 'agentTandem' } });
     document.getElementById('manage-clis')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'clis', value: undefined });
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard' } }));
     expect(document.getElementById('dashboard')!.hidden).toBe(false);
