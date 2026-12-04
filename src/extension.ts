@@ -344,7 +344,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   function dashboardState(): UsageDashboardState {
     const config = vscode.workspace.getConfiguration('agentTandem');
     const grouping = config.get<UsageGrouping>('usageDashboardDefaultGrouping', 'day');
-    return { ...usageState, ...accountManager.state, conversationCleanup: conversationCleanupState, usageWindow, extensionStorage, autoClean: { enabled: autoCleanEnabled(), running: autoCleanRunning, total: storageFreed(context.globalState.get(autoCleanKey)), error: autoCleanError }, storageLimit: { bytes: storageLimit(), running: limitRunning, total: storageFreed(context.globalState.get(limitKey)), blocked: context.globalState.get<number>(limitBlockedKey) === storageLimit() || undefined, error: limitError }, tokenHistory, antivirusTip: antivirusTip(process.platform, context.globalStorageUri.fsPath, context.globalState.get(antivirusTipKey)), storageFreed: storageFreed(context.globalState.get(freedKey)), attributionBusy, attributionError, attributionNotice, accountSwitchBlocked: chatAbort || reviewing ? 'Finish the active agent turn before switching accounts.' : undefined, conversationTitles: { ...usageConversationTitles, ...Object.fromEntries((state.conversations ?? []).map(row => [row.key, row.title])) }, quotaTicks: savedQuotaTicks, storage: storageView(storageState), accounts: state.accounts, quotaHistory, quotaBaselines: quotaHistoryStore.baselines, quotaCycleStarts: quotaHistoryStore.cycleStarts, quotaHistoryError, preferences: { showQuotaInStatusBar: config.get('showQuotaInStatusBar', true),
+    return { ...usageState, ...accountManager.state, clis: { project: state.project, cliManager: state.cliManager, error: state.error, providers: state.providers, checkingProviders: state.checkingProviders, busy: !!chatAbort || reviewing || state.chat?.status === 'running' || state.chat?.phase === 'finishing' || !!state.reviewBusy || !!state.review?.busy }, conversationCleanup: conversationCleanupState, usageWindow, extensionStorage, autoClean: { enabled: autoCleanEnabled(), running: autoCleanRunning, total: storageFreed(context.globalState.get(autoCleanKey)), error: autoCleanError }, storageLimit: { bytes: storageLimit(), running: limitRunning, total: storageFreed(context.globalState.get(limitKey)), blocked: context.globalState.get<number>(limitBlockedKey) === storageLimit() || undefined, error: limitError }, tokenHistory, antivirusTip: antivirusTip(process.platform, context.globalStorageUri.fsPath, context.globalState.get(antivirusTipKey)), storageFreed: storageFreed(context.globalState.get(freedKey)), attributionBusy, attributionError, attributionNotice, accountSwitchBlocked: chatAbort || reviewing ? 'Finish the active agent turn before switching accounts.' : undefined, conversationTitles: { ...usageConversationTitles, ...Object.fromEntries((state.conversations ?? []).map(row => [row.key, row.title])) }, quotaTicks: savedQuotaTicks, storage: storageView(storageState), accounts: state.accounts, quotaHistory, quotaBaselines: quotaHistoryStore.baselines, quotaCycleStarts: quotaHistoryStore.cycleStarts, quotaHistoryError, preferences: { showQuotaInStatusBar: config.get('showQuotaInStatusBar', true),
       grouping: ['day', 'week', 'month'].includes(grouping) ? grouping : 'day', statusBar: readStatusBarPreferences(config), claudeConversationTarget: claudeConversationTarget(config.get('claudeConversationTarget')) }, activeProvider: state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex' };
   }
   const settings = new SettingsView(context.extensionUri, dashboardState,
@@ -1344,9 +1344,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     update();
   });
   register('agentTandem.manageCLIs', async () => {
-    const version = ++uiGeneration;
-    state.screen = 'cli'; update(); await refreshCLIManager();
-    if (!disposed && version === uiGeneration) await preview.open();
+    uiGeneration++;
+    settings.open('clis');
+    await refreshCLIManager();
   });
   register('agentTandem.refreshCLIs', () => { cliResolver.invalidate(); return refreshCLIManager(); });
   register('agentTandem.cliAction', async value => {
@@ -1916,8 +1916,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }
   });
   register('agentTandem.showSection', async screen => {
-    if (screen !== 'conversations' && screen !== 'changes' && screen !== 'cli') throw new Error('Unknown section.');
-    uiGeneration++; state.screen = screen; update(); if (screen === 'cli') void refreshCLIManager();
+    if (screen === 'cli') return vscode.commands.executeCommand('agentTandem.manageCLIs');
+    if (screen !== 'conversations' && screen !== 'changes') throw new Error('Unknown section.');
+    uiGeneration++; state.screen = screen; update();
     if (screen === 'changes') await captureExternalReview();
   });
   register('agentTandem.syncConversations', async () => { const index = await syncConversations(); await preview.open(); return index; });

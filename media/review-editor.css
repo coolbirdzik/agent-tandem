@@ -15,7 +15,7 @@ button:hover:not(:disabled){background:var(--tandem-hover)}
 .file-picker .dropdown-trigger{border-color:var(--tandem-line)}
 .file-picker .dropdown-option .dropdown-copy>span:first-child{white-space:normal;overflow-wrap:anywhere}
 .file-buttons{display:flex;gap:4px;flex:none}.navigation{min-width:0}
-.file-buttons button,.navigation button,#review-more{padding:4px 7px}
+.file-buttons button,.navigation button,#review-more{width:var(--tandem-control-height);padding:0}
 #block-count{font-variant-numeric:tabular-nums;min-width:42px;text-align:center;white-space:nowrap}
 #error,#status{margin:12px 20px;padding:10px 12px;border-left:3px solid var(--tandem-focus);background:var(--vscode-textBlockQuote-background)}
 #status.updating{position:absolute;inset-inline-end:16px;bottom:12px;z-index:4;margin:0;pointer-events:none}
@@ -35,7 +35,7 @@ main{padding:12px 16px 16px}
 .decision-actions{flex:none}
 .block-navigation{padding-left:8px;border-left:1px solid var(--review-border);gap:4px}
 .file-decisions{display:flex;align-items:center;gap:5px;flex:none}
-.accept,.reject,.file-accept-all,.file-reject-all{gap:5px;font-size:12px;line-height:1.4;padding:5px 9px}
+.accept,.reject,.file-accept-all,.file-reject-all{gap:var(--tandem-button-icon-gap);font-size:12px;line-height:1.4;padding:5px var(--tandem-button-icon-padding)}
 :is(.accept,.reject,.file-accept-all,.file-reject-all) .codicon{font-size:12px}
 .accept,.file-accept-all{background:var(--tandem-accent);color:var(--tandem-accent-foreground)}
 :is(.accept,.file-accept-all):hover:not(:disabled){background:var(--tandem-accent-hover)}
@@ -79,7 +79,7 @@ main{flex:1;min-height:0;overflow:auto}
 main.monaco-review{padding:0;overflow:hidden}
 .monaco-review .diff-block{font:var(--tandem-font-body) var(--vscode-font-family);color:var(--vscode-editor-foreground);overflow:visible;z-index:1}
 .monaco-review .block-toolbar{max-width:var(--review-content-width,100%)}
-.monaco-review .block-actions button{font-size:12px;min-height:var(--tandem-control-height);padding:5px 10px}
+.monaco-review .block-actions button{font-size:12px;min-height:var(--tandem-control-height);padding:5px var(--tandem-button-icon-padding)}
 
 @media(max-width:640px){
   .review-header,.block-toolbar{padding-inline:8px}

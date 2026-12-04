@@ -1,5 +1,3 @@
-import { shortcutAttributes, shortcuts } from '../ui/keyboard-shortcuts';
-
 import type { PanelResources } from './panel-html';
 const attribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 const statusBarColorOptions = `<option value="">Quota status (default)</option>
@@ -14,7 +12,10 @@ const statusBarColorOptions = `<option value="">Quota status (default)</option>
 export function settingsHtml(resources: PanelResources) {
   const r = Object.fromEntries(Object.entries(resources).map(([key, value]) => [key, attribute(value)])) as unknown as PanelResources;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${r.cspSource}; font-src ${r.cspSource}; style-src ${r.cspSource}; script-src 'nonce-${r.nonce}';"><title>AgentTandem Dashboard</title><link rel="stylesheet" href="${r.icons}"><link rel="stylesheet" href="${r.style}"></head><body data-codex-icon="${r.codex}" data-claude-icon="${r.claude}">
-  <header class="settings-header"><div class="settings-brand"><span class="codicon codicon-root-folder" aria-hidden="true"></span><strong>AgentTandem</strong></div><nav class="tandem-segments" aria-label="Dashboard pages"><button data-page="dashboard" aria-pressed="true"><span class="codicon codicon-dashboard" aria-hidden="true"></span>Dashboard</button><button data-page="accounts" aria-pressed="false"><span class="codicon codicon-account" aria-hidden="true"></span>Accounts</button><button data-page="preferences" aria-pressed="false"><span class="codicon codicon-settings-gear" aria-hidden="true"></span>Preferences</button><button data-page="storage" aria-pressed="false"><span class="codicon codicon-database" aria-hidden="true"></span>Storage</button></nav><button id="open-chat" class="quiet" title="Focus AgentTandem chat" ${shortcutAttributes(shortcuts.focusChat)}>Open chat <span class="codicon codicon-comment-discussion" aria-hidden="true"></span></button></header>
+  <aside id="settings-sidebar" class="settings-sidebar" aria-label="Agent Tandem navigation">
+    <header class="settings-header"><button id="sidebar-toggle" type="button" class="quiet" aria-label="Collapse sidebar" title="Collapse sidebar" aria-expanded="true" aria-controls="settings-pages"><span class="codicon codicon-layout-sidebar-left" aria-hidden="true"></span></button></header>
+    <nav id="settings-pages" class="settings-pages tandem-segments" aria-label="Dashboard pages"><button data-page="dashboard" aria-label="Dashboard" aria-pressed="true"><span class="codicon codicon-dashboard" aria-hidden="true"></span><span class="settings-page-title">Dashboard</span></button><button data-page="accounts" aria-label="Accounts" aria-pressed="false"><span class="codicon codicon-account" aria-hidden="true"></span><span class="settings-page-title">Accounts</span></button><button data-page="clis" aria-label="CLIs" aria-pressed="false"><span class="codicon codicon-terminal" aria-hidden="true"></span><span class="settings-page-title">CLIs</span></button><button data-page="preferences" aria-label="Preferences" aria-pressed="false"><span class="codicon codicon-settings-gear" aria-hidden="true"></span><span class="settings-page-title">Preferences</span></button><button data-page="storage" aria-label="Storage" aria-pressed="false"><span class="codicon codicon-database" aria-hidden="true"></span><span class="settings-page-title">Storage</span></button></nav>
+  </aside>
   <main><section id="dashboard"><div class="page-heading"><div><h1>Dashboard<span id="selection-caption" class="selection-caption"></span></h1><p class="description">Tokens, cost and quota across your accounts.</p></div><button id="refresh" class="quiet dashboard-refresh" title="Refresh usage and quota"><span class="codicon codicon-refresh" aria-hidden="true"></span>Refresh</button></div>
   <div id="dashboard-status" class="dashboard-status" role="status" aria-live="polite"></div><div id="dashboard-error" class="dashboard-error" role="alert" hidden></div>
   <div class="filter-bar" role="group" aria-label="Usage filters"><div id="range-chips" class="range-chips tandem-segments" role="group" aria-label="Date range"></div><div class="filter-row"><label class="range-select" hidden>Date range<select id="filter-range" data-native-only><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">This week</option><option value="month">This month</option><option value="year">This year</option><option value="all">All time</option><option value="custom">Custom dates</option><option value="cycle-5h">5h cycle</option><option value="cycle-weekly">Weekly cycle</option></select></label><label>Provider<select id="filter-provider" aria-label="Provider"><option value="">All providers</option><option>Codex</option><option>Claude</option></select></label><label>Model<select id="filter-model" aria-label="Model"><option value="">All models</option></select></label><label>Group by<select id="filter-group" aria-label="Group by"><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option></select></label><button id="reset-filters" class="quiet">Reset</button></div><div id="custom-dates" class="custom-dates" hidden><label>From<input id="filter-from" type="date"></label><label>To<input id="filter-to" type="date"></label></div></div>
@@ -46,8 +47,13 @@ export function settingsHtml(resources: PanelResources) {
     <div class="account-list-tools"><h2>Saved accounts <span id="account-count" class="muted"></span></h2><label class="account-search"><span class="codicon codicon-search" aria-hidden="true"></span><input id="account-search" type="search" placeholder="Find an account" aria-label="Find an account"></label></div>
     <div id="managed-account-list" class="managed-account-list"></div><p class="account-footnote muted">CLI switches update the default sign-in. Close IDE windows before switching, then reopen the app.</p>
   </section>
+  <section id="clis" hidden>
+    <div class="page-heading"><div><h1>Manage CLIs</h1><p class="description">Manage Codex and Claude Code installations and choose which ones this project uses.</p></div><button id="cli-refresh" class="quiet" title="Refresh CLI installations"><span class="codicon codicon-refresh" aria-hidden="true"></span>Refresh</button></div>
+    <p id="cli-manager-status" role="status" aria-live="polite" class="dashboard-status"></p><div id="cli-manager"></div>
+    <section class="section provider-checks" aria-labelledby="provider-checks-title"><div class="section-heading"><h2 id="provider-checks-title">Diagnostics</h2><button id="probe" type="button" class="quiet">Check providers</button></div><div id="providers" aria-label="Provider check results" aria-live="polite"></div></section>
+  </section>
   <section id="preferences" hidden>
-    <div class="page-heading"><div><h1>Preferences</h1><p class="description">Adjust AgentTandem and manage your CLI installations.</p></div></div>
+    <div class="page-heading"><div><h1>Preferences</h1><p class="description">Adjust AgentTandem to your workflow.</p></div></div>
     <section class="section" aria-labelledby="preferences-status-bar">
       <div class="section-heading"><h2 id="preferences-status-bar">Status bar</h2></div>
       <div class="preference-cards">
@@ -146,11 +152,6 @@ export function settingsHtml(resources: PanelResources) {
           <select id="claude-conversation-target" aria-label="Claude conversation target" aria-describedby="claude-conversation-target-description">
             <option value="official">Official Claude Code extension</option><option value="agentTandem">Agent Tandem</option>
           </select>
-        </div>
-        <div class="preference-card">
-          <h3>CLI installations</h3>
-          <p class="muted">Manage Codex and Claude Code installations and choose which ones this project uses.</p>
-          <button id="manage-clis">Manage CLIs</button>
         </div>
         <div class="preference-card">
           <h3>VS Code settings</h3>

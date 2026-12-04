@@ -305,7 +305,8 @@
       },
       {
         "command": "agentTandem.focusChat",
-        "title": "AgentTandem: Focus Chat"
+        "title": "AgentTandem: Focus Chat",
+        "shortTitle": "Open Chat"
       },
       {
         "command": "agentTandem.openSettings",
@@ -553,6 +554,11 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "agentTandem.focusChat",
+          "when": "activeWebviewPanelId == 'agentTandem.settings'",
+          "group": "0_chat@1"
+        },
         {
           "command": "agentTandem.previousFile",
           "when": "agentTandem.multipleChangedFiles",

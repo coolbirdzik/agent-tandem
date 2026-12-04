@@ -42,6 +42,8 @@ export interface UsageWindowData { from: number; to: number; bucket: 'hour' | 'd
 /** Size of the saved token counts. `retained` ones belong to conversations whose transcripts are gone: the only copy. */
 export interface TokenHistoryStats { files: number; bytes: number; compressedFiles: number; compressedBytes: number; retainedFiles: number; retainedBytes: number }
 export interface UsageDashboardState {
+  /** Local CLI management, independent of usage history refreshes. */
+  clis?: Pick<import('./types').ViewState, 'project' | 'cliManager' | 'error' | 'providers' | 'checkingProviders'> & { busy: boolean };
   usageWindow?: UsageWindowData;
   quotaTicks?: import('./quota-pace').QuotaTick[];
   managedAccounts?: Array<import('./account-profiles').AccountProfile & { status?: ProviderAccountStatus; active?: boolean }>;

@@ -62,7 +62,7 @@ export interface ViewState {
   syncing?: boolean;
   syncErrors?: string[];
   syncedAt?: number;
-  screen?: 'conversations' | 'changes' | 'cli';
+  screen?: 'conversations' | 'changes';
   conversationOpenRevision?: number;
   claudeConversationTarget?: ClaudeConversationTarget;
   cliManager?: import('../providers/cli-registry').CLIManagerState;

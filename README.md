@@ -18,7 +18,7 @@ Keep working in your native agent or use the built-in chat. AgentTandem brings s
 
 1. Install **AgentTandem** in VS Code and open your project. For chat, install and sign in to the Codex or Claude Code CLI you want to use.
 2. Select **AgentTandem** in the Activity Bar. Check **Tracking on** in the status bar before asking an agent to edit. If tracking is off, click it, choose **Resume tracking** and wait until it is ready.
-3. Work in your usual agent tool, or select **+** to start a built-in chat. **Manage CLIs** lets you choose an installed CLI.
+3. Work in your usual agent tool, or select **+** to start a built-in chat. **Dashboard → CLIs** lets you manage installations and choose which CLI this project uses.
 4. Save your changes, open **Review** and select a file. **Accept** keeps the code and marks it reviewed; **Reject / Revert** restores the saved baseline. Accept does not create a Git commit.
 
 Tracking captures saved, non-ignored files, including manual edits. It cannot reconstruct changes made before tracking starts. Running agents requires a trusted workspace and an authenticated CLI.

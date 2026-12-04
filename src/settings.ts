@@ -1,3 +1,4 @@
+import { CLIManagerView } from './cli-manager-view';
 import { hoverHints } from './ui/hover-hints';
 import { autoHideScrollbars } from './ui/scrollbars';
 import { dashboardAccountGroups, emptyTotals, localDay, modelColorSlots, periodKey, usageBreakdown, type TokenTotals, type UsageDay, type UsageDashboardState, type UsageFilters, type UsageGrouping } from './core/usage-dashboard';
@@ -27,13 +28,33 @@ import { Dropdowns } from './ui/dropdown';
 import { DatePickers } from './ui/date-picker';
 import { setModalOpen } from './ui/modal';
 
-declare function acquireVsCodeApi(): { postMessage(value: unknown): void };
+interface SettingsWebviewState { sidebarCollapsed?: boolean }
+declare function acquireVsCodeApi(): { postMessage(value: unknown): void; getState(): SettingsWebviewState | undefined; setState(value: SettingsWebviewState): void };
 autoHideScrollbars();
 hoverHints(document, renderStatusBarHover);
 const api = acquireVsCodeApi(), send = (type: string, value?: unknown) => api.postMessage({ type, value });
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const dropdowns = new Dropdowns(document.body);
 const datePickers = new DatePickers(document.body);
+const cliManagerView = new CLIManagerView(el('cli-manager'), el('cli-manager-status'), request => send('cliAction', request), executable => send('copyCLIPath', executable), () => dropdowns.sync(), () => { dropdowns.close(); renderCLIs(); });
+const savedViewState = api.getState();
+let sidebarCollapsed = savedViewState?.sidebarCollapsed ?? window.innerWidth <= 600;
+function syncSidebar() {
+  document.body.dataset.sidebarCollapsed = String(sidebarCollapsed);
+  const toggle = el<HTMLButtonElement>('sidebar-toggle'), label = sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  toggle.setAttribute('aria-expanded', String(!sidebarCollapsed)); toggle.setAttribute('aria-label', label); toggle.title = label;
+  toggle.querySelector('.codicon')!.className = `codicon codicon-layout-sidebar-left${sidebarCollapsed ? '-off' : ''}`;
+  document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => {
+    if (sidebarCollapsed) button.title = button.getAttribute('aria-label')!;
+    else button.removeAttribute('title');
+  });
+}
+syncSidebar();
+el('sidebar-toggle').onclick = () => {
+  dropdowns.close(); sidebarCollapsed = !sidebarCollapsed; syncSidebar();
+  api.setState({ ...savedViewState, sidebarCollapsed });
+  syncStickyLayout();
+};
 const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) => {
   const value = document.createElement(tag); if (text !== undefined) value.textContent = text; if (className) value.className = className; return value;
 };
@@ -327,12 +348,32 @@ function attributionCaption(days: NonNullable<UsageDashboardState['data']>['days
     return total ? [`${label}: ${compact(total)} tokens`] : [];
   }).join(' · ');
 }
+function renderCLIs() {
+  const clis = state?.clis;
+  cliManagerView.render({ ...clis, visible: currentPage === 'clis' });
+  el<HTMLButtonElement>('cli-refresh').disabled = !!clis?.cliManager?.busy;
+  const probe = el<HTMLButtonElement>('probe');
+  probe.disabled = !!clis?.checkingProviders || !!clis?.cliManager?.busy || clis?.cliManager?.trusted === false;
+  probe.textContent = clis?.checkingProviders ? 'Checking providers…' : 'Check providers';
+  el('providers').replaceChildren(...(clis?.providers ?? []).map(provider => {
+    const item = node('article', undefined, 'provider-check-result');
+    item.hidden = provider.provider !== cliManagerView.selectedProvider;
+    item.append(node('h3', provider.provider === 'Claude' ? 'Claude Code' : 'Codex'), node('p', `${provider.available ? 'Available' : 'Unavailable'}${provider.version ? ` · ${provider.version}` : ''}`, 'muted'));
+    if (provider.executable) item.append(node('p', provider.executable, 'provider-check-path'));
+    item.append(node('p', provider.detail));
+    return item;
+  }));
+  dropdowns.sync();
+  syncStickyTabs();
+}
 function page(value: string) {
   if (value !== currentPage) dropdowns.close();
   currentPage = value;
   if (value === 'storage') storagePage(currentStoragePage);
   el('dashboard').hidden = value !== 'dashboard'; el('preferences').hidden = value !== 'preferences'; el('storage').hidden = value !== 'storage';
   el('managed-accounts').hidden = value !== 'accounts';
+  el('clis').hidden = value !== 'clis';
+  renderCLIs();
   datePickers.sync();
   document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.page === value)));
 }
@@ -351,7 +392,7 @@ function storagePage(value: string) {
   }
 }
 document.querySelectorAll<HTMLButtonElement>('[data-storage-page]').forEach(button => { button.onclick = () => storagePage(button.dataset.storagePage!); });
-document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => { button.onclick = () => { page(button.dataset.page!); if (button.dataset.page === 'storage') send('storage'); if (button.dataset.page === 'accounts') send('accountAction', { action: 'refresh' }); }; });
+document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => { button.onclick = () => { page(button.dataset.page!); if (button.dataset.page === 'clis') send('refreshCLIs'); if (button.dataset.page === 'storage') send('storage'); if (button.dataset.page === 'accounts') send('accountAction', { action: 'refresh' }); }; });
 el('accounts-refresh').onclick = () => send('accountAction', { action: 'refresh' });
 el('account-switch-view').onclick = showSwitchDialog;
 el('account-switch-close').onclick = hideSwitchDialog;
@@ -473,7 +514,8 @@ el('storage-clean-all').onclick = () => {
 el('storage-clean-choices-cancel').onclick = () => { cleanChooser = false; renderCleanChoices(state?.storage); el('storage-clean-all').focus(); };
 el('storage-clean-review').onclick = () => { const kinds = chosenCleanKinds(state?.storage); if (kinds.length) { waitForPreview(); send('previewCleanAll', { kinds }); } };
 el('storage-history-delete').onclick = () => { if (state?.storage?.historyPlan) send('deleteHistory', { token: state.storage.historyPlan.token }); };
-el('open-chat').onclick = () => send('chat'); el('manage-clis').onclick = () => send('clis');
+el('cli-refresh').onclick = () => send('refreshCLIs');
+el('probe').onclick = () => send('probe', 'inline');
 el('open-vscode-settings').onclick = () => send('vscodeSettings'); el('refresh').onclick = () => send('refresh');
 el<HTMLInputElement>('show-status-quota').onchange = () => { renderStatusBarPreview(); send('preferences', { showQuotaInStatusBar: el<HTMLInputElement>('show-status-quota').checked }); };
 el<HTMLSelectElement>('claude-conversation-target').onchange = () => send('preferences', { claudeConversationTarget: el<HTMLSelectElement>('claude-conversation-target').value });
@@ -633,13 +675,13 @@ function renderApiActivity(filters: UsageFilters) {
   details.append(node('p', 'Claude: local token history, native API quota.', 'muted'));
 }
 function syncStickyLayout() {
-  document.documentElement.style.setProperty('--settings-header-h', `${document.querySelector<HTMLElement>('.settings-header')?.offsetHeight ?? 0}px`);
   syncStickyTabs();
 }
 function syncStickyTabs() {
-  const tabs = document.querySelector<HTMLElement>('.dashboard-toolbar')!;
-  const pinned = window.scrollY > 0 && tabs.getBoundingClientRect().top <= Number.parseFloat(getComputedStyle(tabs).top) + 1;
-  tabs.toggleAttribute('data-stuck', pinned);
+  for (const tabs of document.querySelectorAll<HTMLElement>('.settings-subnav')) {
+    const pinned = !tabs.closest('[hidden]') && window.scrollY > 0 && tabs.getBoundingClientRect().top <= Number.parseFloat(getComputedStyle(tabs).top) + 1;
+    tabs.toggleAttribute('data-stuck', pinned);
+  }
 }
 syncStickyLayout(); window.addEventListener('resize', syncStickyLayout);
 let stickyFrame: number | undefined;
@@ -648,8 +690,8 @@ window.addEventListener('scroll', () => {
 }, { passive: true });
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(syncStickyLayout);
-  observer.observe(document.querySelector('.settings-header')!); observer.observe(el('account-picker'));
-  observer.observe(el('dashboard'));
+  observer.observe(el('settings-sidebar')); observer.observe(el('account-picker'));
+  for (const id of ['dashboard', 'managed-accounts', 'clis', 'preferences', 'storage']) observer.observe(el(id));
 }
 const providerLabel = (provider: ConversationProvider) => provider === 'Claude' ? 'Claude Code' : provider;
 function accountOption(id: string, choice?: AccountChoice) {
@@ -2038,7 +2080,7 @@ window.addEventListener('message', event => {
     }
   }
   if (event.data?.type === 'dashboard') page('dashboard');
-  if (event.data?.type === 'page' && ['storage', 'accounts'].includes(event.data.page)) {
+  if (event.data?.type === 'page' && ['storage', 'accounts', 'clis'].includes(event.data.page)) {
     if (event.data.page === 'storage' && ['unused', 'restore'].includes(event.data.storagePage)) currentStoragePage = event.data.storagePage;
     page(event.data.page);
   }

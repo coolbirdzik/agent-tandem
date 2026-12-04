@@ -77,6 +77,7 @@ export function scrollShadows(root: Document = document, decorateOverlay?: (elem
     if (overlay.parentElement !== host) host.append(overlay);
     overlay.setAttribute('data-scroll-shadow', edges);
     const page = element === root.scrollingElement;
+    overlay.toggleAttribute('data-scroll-page', page);
     const rect = element.getBoundingClientRect();
     const x = page ? 0 : rect.left + element.clientLeft;
     const y = page ? 0 : rect.top + element.clientTop;

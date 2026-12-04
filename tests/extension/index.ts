@@ -113,7 +113,7 @@ export async function run() {
   await api.openConversation(claude.key);
   checks.push('Chat commands preserve a new compose screen through sync, accept typed text, expose provider failures and switch providers inside the tandem');
   await vscode.commands.executeCommand('agentTandem.showSection', 'cli');
-  assert.equal(api.viewState().screen, 'cli');
+  assert.equal(api.viewState().screen, 'conversations', 'Opening dashboard CLIs preserves the chat screen');
   await vscode.commands.executeCommand('agentTandem.showSection', 'conversations');
   const previousSessionId = api.sessions()[0]?.id;
   const execution = api.runDemo(250);
@@ -172,7 +172,7 @@ export async function run() {
   const pendingPreview = vscode.commands.executeCommand('agentTandem.openStep', { sessionId: session.id, stepId: second.id });
   await vscode.commands.executeCommand('agentTandem.showSection', 'cli');
   await pendingPreview;
-  assert.equal(api.viewState().screen, 'cli', 'A slow snapshot read does not override later navigation');
+  assert.equal(api.viewState().screen, 'conversations', 'A slow snapshot read does not override dashboard navigation');
 
   await vscode.commands.executeCommand('agentTandem.openInTab');
   await waitFor(() => tabs().some(tab => tab.input instanceof vscode.TabInputWebview), 'explicit Open in tab');

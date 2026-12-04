@@ -2,6 +2,7 @@
 @import url("./hover-hints.css");
 @import url("./dropdown.css");
 @import url("./quota-window.css");
+@import url("./cli-manager.css");
 :root {
   --line: var(--tandem-line);
   --settings-field-height: var(--tandem-control-height);
@@ -107,8 +108,7 @@ button.quiet:hover:not(:disabled) { background: var(--tandem-hover); }
 .storage-progress-label span:first-child { font-weight: 600; }
 .storage-progress progress { height: 8px; border-radius: 4px; }
 .storage-progress-hint { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
-.storage-discard-toggle { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-.storage-discard-toggle input { margin-top: 2px; }
+.storage-discard-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
 .storage-discard-toggle span { display: flex; flex-direction: column; gap: 2px; }
 .storage-discard-toggle small { color: var(--muted); }
 .storage-done { display: flex; align-items: center; gap: 10px; margin: 12px 0 6px; animation: storage-done-in .35s ease-out; }
@@ -242,8 +242,7 @@ body.vscode-dark .native-provider-icon, body.vscode-high-contrast:not(.vscode-hi
   .storage-history-size { font-size: 13px; }
   .storage-history .section-heading { align-items: start; flex-wrap: wrap; }
 }
-input { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: var(--tandem-radius-control); padding: 4px 8px; min-width: 0; }
-input[type=checkbox] { accent-color: var(--tandem-accent); }
+input:where(:not([type=checkbox])) { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: var(--tandem-radius-control); padding: 4px 8px; min-width: 0; }
 body, input { color-scheme: light; }
 body.vscode-dark, body.vscode-dark input,
 body.vscode-high-contrast:not(.vscode-high-contrast-light), body.vscode-high-contrast:not(.vscode-high-contrast-light) input { color-scheme: dark; }
@@ -256,14 +255,20 @@ summary::-webkit-details-marker { display: none; }
 summary::before { content: ""; flex: none; width: 5px; height: 5px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); transition: transform 150ms; margin-right: 3px; }
 details[open] > summary::before { transform: rotate(45deg); }
 @media (prefers-reduced-motion: reduce) { summary::before { transition: none; } }
-.settings-header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--vscode-editor-background); z-index: 2; flex-wrap: wrap; }
-.settings-brand { display: flex; align-items: center; gap: 9px; }
-.settings-header nav { flex: 1; }
-main { max-width: 1440px; margin: 0 auto; padding: 16px; }
+body { --settings-sidebar-width: 192px; }
+body[data-sidebar-collapsed=true] { --settings-sidebar-width: 44px; }
+.settings-sidebar { position: fixed; inset: 0 auto 0 0; z-index: 2; width: var(--settings-sidebar-width); padding: 8px; box-sizing: border-box; background: var(--vscode-editor-background); overflow-y: auto; }
+.settings-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; min-height: var(--tandem-control-height); }
+#sidebar-toggle { flex: none; width: var(--tandem-control-height); padding: 4px; border: 0; }
+.settings-pages { flex-direction: column; }
+.settings-pages > button { justify-content: flex-start; width: 100%; padding-inline: var(--tandem-button-icon-padding); gap: var(--tandem-button-icon-gap); text-align: left; }
+.settings-pages > button > .codicon { flex: none; width: 16px; font-size: 16px; }
+body[data-sidebar-collapsed=true] .settings-page-title { display: none; }
+main { box-sizing: border-box; width: calc(100% - var(--settings-sidebar-width)); max-width: 1440px; margin: 0 auto 0 var(--settings-sidebar-width); padding: 16px; min-width: 0; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .account-picker { position: relative; flex: 0 1 240px; min-width: 140px; max-width: 280px; }
 .dropdown-trigger { min-height: var(--settings-field-height); border-color: var(--line); }
-.account-picker .dropdown-trigger { padding: 4px 8px; }
+.account-picker .dropdown-trigger { padding: 4px var(--tandem-button-icon-padding); }
 .account-picker .dropdown-trigger .dropdown-caption { font-size: var(--tandem-font-control); font-weight: 400; }
 .account-picker .dropdown-trigger .dropdown-description { display: none; }
 .account-picker .dropdown-leading-icon, .account-picker .dropdown-option-icon { width: 16px; height: 16px; font-size: 16px; line-height: 16px; text-align: center; }
@@ -514,10 +519,9 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .preference-card h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .preference-card p { margin: 0; }
 .preference-card > .tandem-dropdown, .preference-card > select, .status-bar-color { width: min(100%, 320px); }
-.preference-checkbox { display: flex; align-items: baseline; gap: 8px; }
+.preference-checkbox { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .preference-checkbox input { flex: none; margin: 0; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; }
-.settings-header nav { flex-wrap: wrap; min-width: 0; }
 .account-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 0 0 20px; }
 .account-toolbar label, .conversation-search { display: grid; gap: 5px; font-size: 11px; color: var(--muted); }
 .conversation-search input { min-width: 220px; }
@@ -530,7 +534,7 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-connection .account-toolbar { margin: 0; gap: 10px; align-items: end; }
 .account-connection #account-connect-close { margin-left: auto; padding-inline: 7px; }
 .account-list-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 12px; }
-#accounts-notice:empty { display: none; }
+#accounts-notice:empty, #cli-manager-status:empty { display: none; }
 .account-list-tools h2 { margin: 0; font-weight: 500; font-size: 14px; }
 .account-list-tools h2 span { margin-left: 8px; font-variant-numeric: tabular-nums; font-size: 11px; }
 .account-search { display: flex; align-items: center; gap: 8px; height: var(--tandem-control-height); color: var(--muted); border: 1px solid var(--line); border-radius: var(--tandem-radius-control); background: var(--vscode-input-background); padding: 0 8px; }
@@ -702,9 +706,6 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
   .api-cost-parts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .quota-estimates { gap: 16px; }
   .quota-estimate-windows { grid-template-columns: 1fr; }
-  .settings-header { gap: 12px; padding: 10px 16px; }
-  .settings-brand { width: 100%; }
-  .settings-header nav { gap: 4px; flex-wrap: wrap; }
   main { padding: 12px; }
   h1 { font-size: var(--tandem-font-heading); }
   .description { font-size: 12px; }
@@ -784,13 +785,6 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .quota-account-hover [data-tone=red]{color:var(--vscode-errorForeground)}
 .quota-account-hover [data-tone=muted]{color:var(--vscode-descriptionForeground)}
 @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { transform: none; } }
-@media (max-width: 720px) {
-  .settings-header { padding: 10px 20px; gap: 10px 16px; }
-  .settings-brand { flex: 1; }
-  .settings-header > #open-chat { order: 1; }
-  .settings-header nav { order: 2; flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; gap: 4px; }
-  .settings-header nav button { flex: 0 0 auto; white-space: nowrap; padding: 7px 10px; font-size: 12px; }
-}
 @media (max-width: 480px) {
   .native-selection-bar { flex-wrap: wrap; }
   .native-selection-bar > div { flex-basis: calc(100% - 50px); }
@@ -835,6 +829,8 @@ html.overlay-scrollbars::-webkit-scrollbar-button, html.overlay-scrollbars *::-w
 .scroll-shadow-overlay[data-scroll-shadow~="bottom"] { --scroll-shadow-bottom: inset 0 -8px 8px -8px var(--scroll-shadow-color); }
 .scroll-shadow-overlay[data-scroll-shadow~="left"] { --scroll-shadow-left: inset 8px 0 8px -8px var(--scroll-shadow-color); }
 .scroll-shadow-overlay[data-scroll-shadow~="right"] { --scroll-shadow-right: inset -8px 0 8px -8px var(--scroll-shadow-color); }
+/* Page scrolling is indicated by the pinned tabs; keep the outer scrollbar without its shadow. */
+.scroll-shadow-overlay[data-scroll-page] { box-shadow: none; }
 
 /* Match the overlay thumbs inside Monaco editors. */
 .monaco-scrollable-element > .scrollbar > .slider { border-radius: 999px; }
@@ -874,7 +870,8 @@ html.overlay-scrollbars::-webkit-scrollbar-button, html.overlay-scrollbars *::-w
 .banked-reset[data-open=true] .banked-reset-popover { display: block; }
 
 /* Child tab bars share Dashboard spacing and stay pinned under the settings header. */
-.settings-subnav { padding: 4px 0; margin: 0 0 18px; border-bottom: 1px solid var(--line); position: sticky; top: calc(var(--settings-header-h, 57px) - 1px); z-index: 1; background: var(--vscode-editor-background); }
+.settings-subnav { padding: 4px 0; margin: 0 0 18px; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; background: var(--vscode-editor-background); }
+.settings-subnav[data-stuck] { box-shadow: 0 8px 8px -8px var(--vscode-scrollbar-shadow, #0003); }
 .dashboard-toolbar:has(.dropdown-trigger[aria-expanded=true]) { z-index: 6; }
 @media (max-width: 600px) { .dashboard-toolbar { flex-wrap: wrap; gap: 8px; } .dashboard-tabs { flex-basis: 100%; } .account-picker { flex-basis: 100%; max-width: none; } }
 

@@ -141,12 +141,6 @@ export class TandemView implements vscode.WebviewViewProvider, vscode.Disposable
           if (action) { this.pendingAction.delete(webview); await webview.postMessage({ type: 'headerAction', action }); }
           return;
         }
-        if (data.type === 'copyCLIPath') {
-          if (typeof data.selection !== 'string' || !data.selection) throw new Error('Choose an executable path to copy.');
-          await vscode.env.clipboard.writeText(data.selection);
-          vscode.window.setStatusBarMessage('Copied executable path', 2500);
-          return;
-        }
         if (data.type === 'selectSubagent') {
           const selection = data.selection as Partial<SubagentSelection> | undefined;
           const transcript = await this.invoke('agentTandem.selectSubagent', selection);
@@ -156,7 +150,7 @@ export class TandemView implements vscode.WebviewViewProvider, vscode.Disposable
         const commands: Record<string, string> = { demo: 'agentTandem.runDemo', stop: 'agentTandem.stop', probe: 'agentTandem.checkProviders', step: 'agentTandem.openStep', cumulative: 'agentTandem.openCumulative', file: 'agentTandem.openFile', conversation: 'agentTandem.openPreferredConversation', screen: 'agentTandem.showSection', previewFile: 'agentTandem.previewFile', 'editor-step': 'agentTandem.openStepInEditor', 'editor-file': 'agentTandem.openFileInEditor', 'editor-cumulative': 'agentTandem.openCumulativeInEditor' };
         const type = String(data.type);
         Object.assign(commands, { previewCheckpoint: 'agentTandem.previewCheckpoint', restoreCheckpoint: 'agentTandem.restoreCheckpoint', closeCheckpointPreview: 'agentTandem.closeCheckpointPreview' });
-        Object.assign(commands, { sendChat: 'agentTandem.sendChat', newChat: 'agentTandem.newChat', setAccessMode: 'agentTandem.setAccessMode', setModel: 'agentTandem.setModel', setReasoningEffort: 'agentTandem.setReasoningEffort', cliAction: 'agentTandem.cliAction', refreshCLIs: 'agentTandem.refreshCLIs', refreshModels: 'agentTandem.refreshModels', stopChat: 'agentTandem.stopChat', answerAgent: 'agentTandem.answerAgent', acceptChanges: 'agentTandem.acceptChanges', revertChanges: 'agentTandem.revertChanges', previewReview: 'agentTandem.previewReview', closeReviewPreview: 'agentTandem.closeReviewPreview', refreshReview: 'agentTandem.refreshReview' });
+        Object.assign(commands, { sendChat: 'agentTandem.sendChat', newChat: 'agentTandem.newChat', setAccessMode: 'agentTandem.setAccessMode', setModel: 'agentTandem.setModel', setReasoningEffort: 'agentTandem.setReasoningEffort', refreshModels: 'agentTandem.refreshModels', stopChat: 'agentTandem.stopChat', answerAgent: 'agentTandem.answerAgent', acceptChanges: 'agentTandem.acceptChanges', revertChanges: 'agentTandem.revertChanges', previewReview: 'agentTandem.previewReview', closeReviewPreview: 'agentTandem.closeReviewPreview', refreshReview: 'agentTandem.refreshReview' });
         commands.setFastMode = 'agentTandem.setFastMode';
         commands.refreshAccount = 'agentTandem.refreshAccount';
         commands.queueAction = 'agentTandem.queueAction';

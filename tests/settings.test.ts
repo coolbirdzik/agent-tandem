@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import type { ViewState } from '../src/core/types';
 import { settingsHtml } from '../src/host/settings-html';
 import { emptyTotals, type UsageDashboardState, type UsageDay } from '../src/core/usage-dashboard';
 import { apiCost } from '../src/core/api-pricing';
 import { usageAccount, UNKNOWN_ACCOUNT } from '../src/core/usage-account';
 import { codexTokenActivity } from '../src/core/api-token-activity';
 import { quotaMeters, type QuotaObservation } from '../src/core/quota-estimate';
+const getState = vi.fn(), setState = vi.fn();
 const postMessage = vi.fn(), listeners: [string, EventListenerOrEventListenerObject, boolean | AddEventListenerOptions | undefined][] = [];
 const resources = { script: '/settings.js', style: '/settings.css', icons: '/codicon.css', claude: '/claude.svg', codex: '/codex.svg', cspSource: 'https://test.invalid', nonce: 'nonce' };
 const row = (day: string, provider: 'Codex' | 'Claude', model: string, total: number): UsageDay => ({ ...emptyTotals(), day, provider, model, input: total - 20, output: 20, cacheRead: 100, total, requests: 1 });
@@ -19,15 +21,295 @@ const cycleCells = (root: ParentNode, field: string) => [...root.querySelectorAl
 const latestCell = (root: ParentNode, field: string) => cycleCells(root, field).at(-1)!;
 function choose(id: string, value: string) { const element = document.getElementById(id) as HTMLSelectElement; element.value = value; element.dispatchEvent(new Event('change')); }
 beforeEach(async () => {
-  vi.resetModules(); postMessage.mockClear();
+  vi.resetModules(); postMessage.mockClear(); getState.mockReset(); setState.mockReset();
   document.write(settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, ''));
-  vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage }));
+  vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage, getState, setState }));
   const add = window.addEventListener.bind(window);
   vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => { if (['message', 'scroll', 'resize', 'click', 'focusin'].includes(type)) listeners.push([type, listener, options]); add(type, listener, options); });
   await import('../src/settings.js');
 });
 afterEach(() => { for (const [type, listener, options] of listeners.splice(0)) window.removeEventListener(type, listener, options); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 describe('Settings usage dashboard', () => {
+  it('collapses navigation with accessible names and hover titles, and keeps page actions working', () => {
+    render();
+    const toggle = document.querySelector<HTMLButtonElement>('#sidebar-toggle')!;
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#settings-pages [data-page]')];
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(entries.every(entry => !entry.hasAttribute('title'))).toBe(true);
+    toggle.click();
+    expect(document.body.dataset.sidebarCollapsed).toBe('true');
+    expect(toggle.getAttribute('aria-label')).toBe('Expand sidebar');
+    expect(toggle.querySelector('.codicon-layout-sidebar-left-off')).not.toBeNull();
+    expect(entries.map(entry => entry.title)).toEqual(['Dashboard', 'Accounts', 'CLIs', 'Preferences', 'Storage']);
+    expect(setState).toHaveBeenLastCalledWith({ sidebarCollapsed: true });
+    entries.find(entry => entry.dataset.page === 'accounts')!.click();
+    expect(document.querySelector<HTMLElement>('#managed-accounts')!.hidden).toBe(false);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'refresh' } });
+    entries.find(entry => entry.dataset.page === 'clis')!.click();
+    expect(document.querySelector<HTMLElement>('#clis')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('#managed-accounts')!.hidden).toBe(true);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'refreshCLIs', value: undefined });
+    expect(entries.find(entry => entry.dataset.page === 'clis')!.getAttribute('aria-pressed')).toBe('true');
+    entries.find(entry => entry.dataset.page === 'storage')!.click();
+    expect(document.querySelector<HTMLElement>('#storage')!.hidden).toBe(false);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage', value: undefined });
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.querySelector('.codicon-layout-sidebar-left')).not.toBeNull();
+    expect(entries.every(entry => !entry.hasAttribute('title'))).toBe(true);
+    expect(setState).toHaveBeenLastCalledWith({ sidebarCollapsed: false });
+  });
+  const renderCLI = (cli: ViewState, visible = true) => {
+    render({ ...value, clis: { project: cli.project, cliManager: cli.cliManager, error: cli.error, providers: cli.providers, checkingProviders: cli.checkingProviders, busy: cli.chat?.status === 'running' || cli.chat?.phase === 'finishing' || !!cli.reviewBusy || !!cli.review?.busy } });
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'page', page: visible ? 'clis' : 'accounts' } }));
+  };
+  const cliState: ViewState = { sessions: [], running: false, providers: [], project: '/project', cliManager: { trusted: true, busy: false, active: { Codex: { id: 'cx', source: 'project' }, Claude: { id: 'cl', source: 'path' } }, registry: { version: 1, initialized: true, revision: 'cli1', defaults: { Codex: 'cx', Claude: '' }, entries: [
+    { id: 'cx', provider: 'Codex', name: 'My Codex', executable: 'C:/cli/codex.exe', version: '1.0', enabled: true },
+    { id: 'cl', provider: 'Claude', name: 'My Claude', executable: 'C:/cli/claude.exe', version: '2.0', enabled: false },
+  ] } } };
+  it('switches CLI provider tabs and toolbar actions with the keyboard while preserving drafts', () => {
+    renderCLI(cliState);
+    const tab = (provider: string) => document.getElementById(`cli-tab-${provider}`)!;
+    const panel = (provider: string) => document.getElementById(`cli-panel-${provider}`)!;
+    const actions = () => document.querySelector<HTMLElement>('.cli-group-actions:not([hidden])')!;
+    expect(tab('Codex').getAttribute('aria-selected')).toBe('true');
+    expect(panel('Codex').hidden).toBe(false);
+    expect(panel('Claude').hidden).toBe(true);
+    expect(actions().parentElement!.classList.contains('cli-toolbar')).toBe(true);
+    expect([...actions().querySelectorAll('button')].map(button => button.textContent)).toEqual(['Scan', 'Check versions', 'Add']);
+    document.querySelector<HTMLElement>('[data-cli-id="cx"] summary')!.click();
+    [...panel('Codex').querySelectorAll('button')].find(button => button.textContent === 'Edit')!.click();
+    document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value = 'Unsaved Codex';
+    tab('Codex').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(document.activeElement).toBe(tab('Claude'));
+    expect(tab('Claude').getAttribute('aria-selected')).toBe('true');
+    expect(tab('Claude').tabIndex).toBe(0);
+    expect(tab('Codex').tabIndex).toBe(-1);
+    expect(panel('Codex').hidden).toBe(true);
+    expect(panel('Claude').hidden).toBe(false);
+    expect(actions().dataset.cliProvider).toBe('Claude');
+    actions().querySelector<HTMLButtonElement>('button')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ provider: 'Claude', action: 'scan' }) });
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } }); renderCLI(cliState);
+    expect(panel('Claude').hidden).toBe(false);
+    tab('Claude').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(document.activeElement).toBe(tab('Codex'));
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('Unsaved Codex');
+  });
+  it('keeps drafts and focus through state updates and page changes, and clears edits after saving', () => {
+    renderCLI(cliState);
+    document.querySelector<HTMLElement>('[data-cli-id="cx"] summary')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('[data-cli-id="cx"] button')].find(button => button.textContent === 'Edit')!.click();
+    const name = document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!;
+    name.value = 'Draft name'; name.focus(); name.setSelectionRange(2, 6);
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: {} } });
+    expect(document.activeElement).toBe(document.querySelector('[data-cli-draft="cx:name"]'));
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.selectionStart).toBe(2);
+    renderCLI(cliState, false); renderCLI(cliState);
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('Draft name');
+    document.querySelector<HTMLDetailsElement>('[data-cli-id="cx"]')!.open = true;
+    document.querySelector<HTMLFormElement>('.cli-edit-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } });
+    const registry = { ...cliState.cliManager!.registry, revision: 'cli2', entries: cliState.cliManager!.registry.entries.map(entry => entry.id === 'cx' ? { ...entry, name: 'Draft name' } : entry) };
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, registry } });
+    expect(document.querySelector('.cli-edit-form')).toBeNull();
+    expect(document.querySelector<HTMLSelectElement>('#cli-default-Codex option[value="cx"]')!.textContent).toBe('Draft name');
+  });
+  it('locks untrusted workspaces and disables project selection when no project is open', () => {
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, trusted: false } });
+    expect(document.getElementById('cli-manager-status')!.textContent).toContain('Trust the workspace');
+    expect([...document.querySelectorAll<HTMLButtonElement>('#cli-manager button:not(.cli-path):not([role="tab"])')].every(button => button.disabled)).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('#probe')!.disabled).toBe(true);
+    renderCLI({ ...cliState, project: undefined });
+    expect(document.querySelector<HTMLSelectElement>('#cli-project-Codex')!.disabled).toBe(true);
+    expect(document.querySelector<HTMLSelectElement>('#cli-default-Codex')!.disabled).toBe(false);
+  });
+  it('refreshes the list from the CLIs page header and removes the Preferences shortcut', () => {
+    renderCLI(cliState); document.getElementById('cli-refresh')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'refreshCLIs', value: undefined });
+    expect(document.getElementById('manage-clis')).toBeNull();
+    expect(document.getElementById('preferences')!.textContent).not.toContain('CLI installations');
+  });
+  it('manages both providers, disables unavailable choices and sends per-project/default selections', () => {
+    renderCLI(cliState); postMessage.mockClear();
+    expect(document.getElementById('clis')!.hidden).toBe(false); expect(document.getElementById('dashboard')!.hidden).toBe(true);
+    expect(document.querySelectorAll('.cli-entry')).toHaveLength(2);
+    expect([...document.querySelectorAll('select[id^="cli-default-"]')].map(select => select.getAttribute('aria-label'))).toEqual(['Default', 'Default']);
+    expect(document.querySelector('[data-cli-id="cx"] .cli-entry-heading > .meta')!.textContent).toBe('In use · Default · Enabled');
+    const claude = document.querySelector<HTMLSelectElement>('#cli-project-Claude')!;
+    for (const id of ['cli-default-Claude', 'cli-project-Claude']) {
+      expect(document.querySelector(`#${id} option[value="cl"]`)).toMatchObject({ textContent: 'My Claude', disabled: true });
+    }
+    expect(claude.selectedOptions[0]).toMatchObject({ value: 'path', textContent: 'Using terminal PATH', disabled: true });
+    expect(claude.options[0]).toMatchObject({ value: '', textContent: 'Use Default', disabled: false });
+    const project = document.querySelector<HTMLSelectElement>('#cli-project-Codex')!;
+    expect(project.options[0]!.textContent).toBe('Use Default');
+    project.value = ''; project.dispatchEvent(new Event('change'));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ provider: 'Codex', action: 'use', id: '', revision: 'cli1', project: '/project' }) });
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } }); renderCLI(cliState);
+    const defaultSelect = document.querySelector<HTMLSelectElement>('#cli-default-Codex')!;
+    defaultSelect.value = ''; defaultSelect.dispatchEvent(new Event('change'));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ action: 'default', id: '' }) });
+  });
+  it.each([
+    ['/usr/local/bin/codex', 'Global installation', 'terminal-compact'],
+    ['/home/user/.vscode/extensions/openai.chatgpt-1.0/bin/codex', 'VS Code extension', 'extensions'],
+    ['/home/user/.cursor/extensions/openai.chatgpt-1.0/bin/codex', 'Cursor extension', 'extensions'],
+    ['/custom/bin/codex', 'Local executable', undefined],
+  ])('shows the installation origin for %s in the CLI row heading', (executable, label, icon) => {
+    const manager = cliState.cliManager!;
+    const registry = { ...manager.registry, entries: [{ ...manager.registry.entries[0]!, executable }] };
+    renderCLI({ ...cliState, cliManager: { ...manager, registry } });
+    const identity = document.querySelector('[data-cli-id="cx"] .cli-entry-identity')!;
+    expect(identity.querySelector('.cli-entry-version')!.textContent).toBe('1.0');
+    expect(identity.querySelector('.meta')!.textContent).toBe(label);
+    const glyph = identity.querySelector('.codicon');
+    if (icon) {
+      expect(glyph).toBe(identity.firstElementChild);
+      expect(glyph!.classList.contains(`codicon-${icon}`)).toBe(true);
+      expect(glyph!.getAttribute('aria-hidden')).toBe('true');
+    } else {
+      expect(glyph).toBeNull();
+    }
+  });
+  it.each([
+    { provider: 'Codex', executable: '/editor/bin/codex', version: 'codex-cli 0.162.0' },
+    { provider: 'Claude', executable: '/editor/bin/claude', version: '2.1.10 (Claude Code)' },
+  ])('keeps $provider on Automatic without repeating the selected extension below the dropdowns', ({ provider, executable, version }) => {
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: { [provider]: { executable, version, source: 'extension' } }, registry: { ...cliState.cliManager!.registry, defaults: { Codex: '', Claude: '' } } } });
+    const machine = document.querySelector<HTMLSelectElement>(`#cli-default-${provider}`)!;
+    expect(machine.value).toBe('');
+    expect(machine.selectedOptions[0]!.textContent).toBe('Automatic');
+    expect(document.querySelector<HTMLSelectElement>(`#cli-project-${provider}`)!.value).toBe('');
+    expect(machine.closest('.cli-selections')!.nextElementSibling!.matches('.cli-entry')).toBe(true);
+    expect(document.querySelector(`#cli-project-${provider} option[value="path"]`)).toBeNull();
+  });
+  it('keeps an automatic PATH selection in the dropdowns', () => {
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: { Codex: { executable: '/terminal/codex', version: 'codex-cli 0.150.0', source: 'automatic-path' } }, registry: { ...cliState.cliManager!.registry, defaults: { Codex: '', Claude: '' } } } });
+    expect(document.querySelector('.cli-selections')!.nextElementSibling!.matches('.cli-entry')).toBe(true);
+    expect(document.querySelector<HTMLSelectElement>('#cli-project-Codex')!.value).toBe('');
+    expect(document.querySelector<HTMLSelectElement>('#cli-default-Codex option[value="cx"]')!.textContent).toBe('My Codex');
+    expect(document.querySelector<HTMLSelectElement>('#cli-project-Codex option[value="cx"]')!.textContent).toBe('My Codex');
+  });
+  it('checks the selected CLIs and displays both results in Manage CLIs', () => {
+    renderCLI(cliState);
+    const probe = document.querySelector<HTMLButtonElement>('#clis #probe')!;
+    expect(probe.textContent).toBe('Check providers');
+    expect(document.getElementById('screen-tools')).toBeNull();
+    probe.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'probe', value: 'inline' });
+    renderCLI({ ...cliState, checkingProviders: true });
+    expect(probe.disabled).toBe(true);
+    expect(probe.textContent).toBe('Checking providers…');
+    renderCLI({ ...cliState, providers: [
+      { provider: 'Codex', available: true, executable: '/cli/codex', version: 'codex-cli 0.150.0', detail: 'App-server handshake succeeded.' },
+      { provider: 'Claude', available: false, detail: 'Executable unavailable.' },
+    ] });
+    expect(probe.disabled).toBe(false);
+    const results = document.querySelectorAll('#clis #providers article');
+    expect(results).toHaveLength(2);
+    expect(results[0]!.textContent).toContain('Available · codex-cli 0.150.0');
+    expect(results[0]!.textContent).toContain('/cli/codex');
+    expect(results[1]!.textContent).toContain('Unavailable');
+    expect(results[1]!.textContent).toContain('Executable unavailable.');
+    expect((results[0] as HTMLElement).hidden).toBe(false);
+    expect((results[1] as HTMLElement).hidden).toBe(true);
+    document.getElementById('cli-tab-Claude')!.click();
+    const selectedResults = document.querySelectorAll<HTMLElement>('#clis #providers article');
+    expect(selectedResults[0]!.hidden).toBe(true);
+    expect(selectedResults[1]!.hidden).toBe(false);
+  });
+  it('keeps selection errors visible beneath the dropdowns', () => {
+    const error = 'Selected Codex executable is unavailable.';
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: { Codex: { id: 'cx', source: 'project', error } } } });
+    expect(document.querySelector('.cli-selections + .cli-entry-error')!.textContent).toBe(error);
+  });
+  it('keeps CLI rows independently expandable across updates and collapses them when reopening Manage CLIs', () => {
+    const executable = 'C:/cli/codex.exe';
+    renderCLI(cliState);
+    const row = (id: string) => document.querySelector<HTMLDetailsElement>(`details[data-cli-id="${id}"]`)!;
+    const toggle = (id: string) => row(id).querySelector('summary')!.click();
+    expect(row('cx').open).toBe(false);
+    expect(row('cl').open).toBe(false);
+    toggle('cx');
+    expect(row('cx').open).toBe(true);
+    expect(row('cl').open).toBe(false);
+    toggle('cl');
+    expect(row('cx').open).toBe(true);
+    expect(row('cl').open).toBe(true);
+    toggle('cl');
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } });
+    expect(row('cx').open).toBe(true);
+    expect(row('cl').open).toBe(false);
+    postMessage.mockClear();
+    const button = row('cx').querySelector<HTMLButtonElement>('button.cli-path')!;
+    expect(button.title).toBe(executable);
+    expect(button.textContent).toBe(executable);
+    expect(button.getAttribute('aria-label')).toBe(`Copy executable path: ${executable}`);
+    button.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'copyCLIPath', value: executable });
+    renderCLI(cliState, false);
+    renderCLI(cliState);
+    expect(row('cx').open).toBe(false);
+    expect(row('cl').open).toBe(false);
+  });
+  it('requests the native Add wizard for the selected provider', () => {
+    renderCLI(cliState); postMessage.mockClear();
+    const codex = () => document.querySelector<HTMLElement>('.cli-group-actions[data-cli-provider="Codex"]')!;
+    expect([...document.querySelectorAll('.cli-toolbar button.primary')].map(button => button.textContent)).toEqual(['Add', 'Add']);
+    expect([...codex().querySelectorAll('button')].map(button => button.textContent)).toEqual(['Scan', 'Check versions', 'Add']);
+    codex().querySelector<HTMLButtonElement>('button.primary')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: { provider: 'Codex', action: 'add', revision: 'cli1', project: '/project' } });
+    expect(codex().querySelector('form')).toBeNull();
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } });
+    renderCLI(cliState);
+    document.getElementById('cli-tab-Claude')!.click();
+    const claude = document.querySelector<HTMLElement>('.cli-group-actions[data-cli-provider="Claude"]')!;
+    claude.querySelector<HTMLButtonElement>('button.primary')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: { provider: 'Claude', action: 'add', revision: 'cli1', project: '/project' } });
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } });
+    renderCLI(cliState);
+  });
+  it('replaces CLI entry details during editing and restores them on Cancel', () => {
+    renderCLI(cliState); postMessage.mockClear();
+    const row = document.querySelector<HTMLElement>('[data-cli-id="cx"]')!;
+    row.querySelector('summary')!.click();
+    [...row.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Edit')!.click();
+    const editingRow = document.querySelector<HTMLDetailsElement>('[data-cli-id="cx"]')!;
+    expect(editingRow.open).toBe(true);
+    expect(editingRow.querySelector('summary')!.textContent).toContain('In use · Default · Enabled');
+    expect(editingRow.querySelector('.cli-path')).toBeNull();
+    expect([...editingRow.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Save', 'Cancel']);
+    const editName = document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!; expect(editName.value).toBe('My Codex'); editName.value = 'Changed';
+    document.querySelector<HTMLFormElement>('.cli-edit-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ action: 'edit', id: 'cx', name: 'Changed', executable: 'C:/cli/codex.exe' }) });
+    renderCLI({ ...cliState, error: 'Check failed' });
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('Changed');
+    [...document.querySelectorAll<HTMLButtonElement>('.cli-edit-form button')].find(button => button.textContent === 'Cancel')!.click();
+    expect(document.querySelector('.cli-edit-form')).toBeNull();
+    expect(document.querySelector('[data-cli-id="cx"] .cli-path')!.textContent).toBe('C:/cli/codex.exe');
+    [...document.querySelectorAll<HTMLButtonElement>('[data-cli-id="cx"] button')].find(button => button.textContent === 'Edit')!.click();
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('My Codex');
+  });
+  it('locks management during active runs and sends removal as a registry operation', () => {
+    renderCLI({ ...cliState, chat: { requestId: 'r', provider: 'Codex', status: 'running', prompts: [] } });
+    expect([...document.querySelectorAll<HTMLButtonElement>('#cli-manager button:not(.cli-path):not([role="tab"])')].every(button => button.disabled)).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('[data-cli-id="cx"] button.cli-path')!.disabled).toBe(false);
+    renderCLI(cliState); postMessage.mockClear();
+    document.querySelector<HTMLElement>('[data-cli-id="cl"] summary')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('[data-cli-id="cl"] button')].find(button => button.textContent === 'Remove')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ action: 'remove', provider: 'Claude', id: 'cl' }) });
+  });
+  it('restores a collapsed sidebar when the webview is recreated', async () => {
+    for (const [type, listener, options] of listeners.splice(0)) window.removeEventListener(type, listener, options);
+    document.write(settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, ''));
+    getState.mockReturnValue({ sidebarCollapsed: true });
+    vi.resetModules();
+    await import('../src/settings.js');
+    expect(document.body.dataset.sidebarCollapsed).toBe('true');
+    expect(document.querySelector('#sidebar-toggle')!.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector<HTMLButtonElement>('[data-page="preferences"]')!.title).toBe('Preferences');
+  });
   it('opens the themed date picker, selects a day by keyboard, and clears it', () => {
     render(); choose('filter-range', 'custom'); choose('filter-from', '2026-10-09');
     const input = document.querySelector<HTMLInputElement>('#filter-from')!;
@@ -1416,7 +1698,7 @@ describe('Settings usage dashboard', () => {
     choose('default-grouping', 'month'); expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { grouping: 'month' } });
     expect((document.getElementById('claude-conversation-target') as HTMLSelectElement).value).toBe('official');
     choose('claude-conversation-target', 'agentTandem'); expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { claudeConversationTarget: 'agentTandem' } });
-    document.getElementById('manage-clis')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'clis', value: undefined });
+    expect(document.getElementById('manage-clis')).toBeNull();
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard' } }));
     expect(document.getElementById('dashboard')!.hidden).toBe(false);
     document.getElementById('refresh')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'refresh', value: undefined });

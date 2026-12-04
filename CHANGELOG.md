@@ -19,17 +19,21 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Changed
 
+- **Review latest** is now an icon-only button in the Review header, immediately before Refresh.
+- The dashboard’s **CLIs** page separates Codex and Claude Code into tabs, with **Scan**, **Check versions**, and **Add** at the end of the tab bar. Diagnostics follow the selected provider, and installation cards use a single expand arrow on the right.
+- Dashboard navigation now uses a collapsible sidebar with Dashboard, Accounts, CLIs, Preferences, and Storage. Collapsed entries show their titles on hover, and **Open Chat** is in the dashboard editor’s **⋯** menu.
+- Buttons with icons use tighter, consistent icon padding and label gaps. Dashboard navigation keeps icons aligned when collapsed or expanded, removes the sidebar branding, and shows the app icon on the editor tab.
 - Storage conversation history shows 10 more rows automatically as you scroll, replacing the **Show more** button.
 - Conversation cleanup shows Archived and Protected chips beside each conversation title for more compact rows.
 - Dashboard, Accounts, Preferences, chat, and Review share compact controls and theme colors. Filters and tabs use the sidebar’s neutral selection, and Review’s file and block actions use the same accent. Dashboard filters wrap, Refresh stays in the header, and charts leave room for value labels. Narrow Review panels keep the file picker visible, and image comparisons offer an **Actual size** toggle.
-- The sidebar shows the current chat or section title and offers **Back** where available. **New chat**, **Conversation history**, and **Review changes** are in the title bar, with **Open in tab** and **Getting started** in its **⋯** menu. The dashboard’s **Open chat** icon works with any chat placement.
+- The sidebar shows the current chat or section title and offers **Back** where available. **New chat**, **Conversation history**, and **Review changes** are in the title bar, with **Open in tab** and **Getting started** in its **⋯** menu.
 - Conversation history uses compact rows grouped by the local day each chat was last updated. Expand a day manually or search to expand matching days. Hover to see full titles and timestamps. The workspace picker and provider filters stay together in narrow panels.
 - Chat groups messages by local day and shows timestamps on hover. User messages are labeled **You**, with **Restore code** and **Edit and resend** below. Consecutive calls and results appear in a collapsed **Tools** section, and image previews fill their cards without a filename label.
 - In the composer, enable Codex **Fast mode** from the model picker and turn it off with the lightning chip. Select the current reasoning level to open its keyboard-accessible slider. Model and provider menus fit narrow panels.
 - Chat and Review file rows open diffs on click and reveal actions on hover, with diff counts aligned on the right. Review shows a pending count with a tooltip beside its title, and conversation groups reveal **Open conversation** on hover.
 - Review keeps its toolbar on one row, collapsing controls as space runs out. The editor menu groups navigation and diff commands, and Workspace Changes offers **Undo**. Bulk actions use distinct icons, inline native diff actions use text, and Review only reveals files in Explorer when `agentTandem.revealReviewFileInExplorer` is enabled.
 - Review reverts, checkpoint restores, agent approvals, and saved-history cleanup use VS Code-themed dialogs with affected files or permission details.
-- **Manage CLIs** shows versions and installation origins in collapsed cards. **Add** opens a two-step wizard, editing happens in place, and long executable paths can be revealed or copied.
+- **Manage CLIs** now opens the dedicated **CLIs** page in the dashboard sidebar, replacing the chat-sidebar screen and the Preferences shortcut card. It shows versions and installation origins in collapsed cards. **Add** opens a two-step wizard, editing happens in place, and long executable paths can be revealed or copied.
 - **Manage CLIs** now includes **Diagnostics**. Set a provider’s **Default** to **Automatic** or a saved installation, and use **This project** to inherit the default or replace an existing PATH override. **Choose Codex CLI** and **Choose Claude Code CLI** offer the same project choices, with unavailable installations disabled.
 - Dashboard and Review share the chat picker style, and dashboard date fields use a themed calendar. Preferences groups settings into **Status bar**, **Dashboard**, and **Extension tools**. Panel headers and settings descriptions are more compact, with **Refresh** on the right in Conversations, Review, and Manage CLIs.
 - Status bar hovers put pending files first for Review and show quota reset and earned-reset expiry countdowns for Codex and Claude Code. The Preferences preview matches the live quota hover.
@@ -38,16 +42,19 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Removed
 
+- Removed the top status notices from Review, including **Changes are already applied** and the tracking-paused message.
 - Removed the **Quick Accounts** button from the Accounts page header. The account picker remains available through its keyboard shortcut and the command palette.
 - Removed the standalone Diagnostics page and CLI picker, the duplicate workspace path in Conversations, and the duplicate Change tracking button in Review. Use **Change tracking…** from the **⋯** menu.
 - Removed the explanatory text and diff icon from the pending review header and provider badges from chat tools. Storage details moved from quota hovers to **Settings → Storage**.
 
 ### Fixed
 
+- Checkboxes across Preferences, Storage, and chat questions share rounded styling and focus rings, with consistent sizing and centered label alignment.
+- Dashboard pages show scroll shadows below pinned tab bars instead of around the outer page. The Codex icon in CLIs follows the same theme styling as Accounts.
 - Codex and Claude sign-in changes detected from terminals or other windows now offer **Restart Extension Host**, including signing in, signing out, and changing authentication methods. Account switches in AgentTandem use the same prompt without duplicate notifications on refresh.
 - Storage summary text and the App data notice match Dashboard cards, and **View usage** uses the standard button height.
 - Storage’s Conversations tab uses the same content width as the other Dashboard tabs.
-- Accounts and Storage child tab bars match Dashboard’s padding, content spacing, and tab gaps, including in narrow panels.
+- Accounts, CLIs, and Storage child tab bars match Dashboard’s padding, content spacing, and tab gaps, including in narrow panels. CLIs no longer leaves an empty status-message gap above its provider tabs.
 - Single-line inputs and search fields match the height of buttons and selection triggers across the sidebar, Dashboard, Accounts, and dialogs.
 - Saved Claude Code accounts no longer expire unexpectedly when you manage several of them. Claude refresh tokens are single-use, and two copies of one sign-in could revoke each other. Now the account the default CLI is signed in to is always read and refreshed through the CLI, and its saved copy only takes newer tokens. A saved account is never overwritten with another account's sign-in after a switch in another window or a terminal login. A saved account that already holds another account's sign-in shows "belongs to a different account" and is not refreshed; select **Sign in** on that account to fix it.
 - Saved accounts survive a power loss or system crash. Before, a crash shortly after an account refresh could leave the account list and saved sign-ins unreadable, so every account action failed with "Invalid native account JSON". If the account list itself is damaged, the error now names `accounts.json` and its location.
