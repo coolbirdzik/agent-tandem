@@ -178,6 +178,7 @@ function dismissComposerPopoverOutside(event: Event) {
 }
 window.addEventListener('focusin', dismissComposerPopoverOutside);
 window.addEventListener('click', dismissComposerPopoverOutside);
+element('history-native').onclick = () => send('openNativeConversations');
 element('history-refresh').onclick = () => send('refreshConversations');
 element('review-refresh').onclick = () => send('refreshReview');
 element('review-latest').onclick = () => send('reviewLatest');
@@ -991,6 +992,7 @@ function render(state: ViewState) {
   composerControls();
   const review = state.review, reviewInProgress = chatRunning || !!state.reviewBusy;
   const reviewDisabled = reviewInProgress || !!review?.busy;
+  element('history-native').hidden = viewKey !== 'history';
   element('review-native').hidden = viewKey !== 'changes';
   element('review-latest').hidden = viewKey !== 'changes' || !review?.files.length;
   const reviewRefresh = element<HTMLButtonElement>('review-refresh');

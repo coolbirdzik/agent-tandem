@@ -300,6 +300,21 @@ describe('Single tandem webview', () => {
     }
   });
 
+  it('opens native Conversations only from the history header in sidebar and editor layouts', () => {
+    const open = document.querySelector<HTMLButtonElement>('#history-native')!;
+    render(state);
+    expect(open.hidden).toBe(true);
+    headerAction('history');
+    expect(open.hidden).toBe(false);
+    open.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'openNativeConversations', selection: undefined });
+    render({ ...state, screen: 'changes' });
+    expect(open.hidden).toBe(true);
+    const tab = new DOMParser().parseFromString(panelHtml(resources, true), 'text/html');
+    expect(tab.querySelector('#history-view .section-heading #history-native')).not.toBeNull();
+    expect(tab.querySelectorAll('#history-native')).toHaveLength(1);
+  });
+
   it('opens native Review from the restored webview header', () => {
     const open = document.querySelector<HTMLButtonElement>('#review-native')!;
     render(state);

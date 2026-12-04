@@ -8,6 +8,8 @@ import { openChanges, TandemView, selectionFrom, SnapshotDocuments } from './hos
 import { openReviewChanges, ReviewDocuments, reviewSnapshotUri } from './host/review-editor';
 import { ReviewWebview } from './host/review-webview';
 import { ReviewTree } from './host/review-tree';
+import { ConversationTree } from './host/conversation-tree';
+import { WorkspaceConversations } from './core/conversation-tree';
 import { confirmNativeRevert } from './host/review-confirmation';
 import { claudeConversationTarget, openPreferredConversation } from './host/conversation-target';
 import { registerChangeNavigation, type ChangeNavigationState } from './host/change-navigation';
@@ -165,6 +167,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   let hunkActions: ReviewHunkActions | undefined;
   let reviewEditor: ReviewWebview | undefined;
   let reviewTree: ReviewTree | undefined;
+  let conversationTree: ConversationTree | undefined;
   state.composeProvider = 'Codex';
   let chatAbort: AbortController | undefined;
   let liveConversation: ConversationContent | undefined;
@@ -192,12 +195,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const preferences = new UISelectionStore(context.globalStorageUri.fsPath, workspaceIdentity);
   const savedSelection = await preferences.read();
   let selectedConversationKey = savedSelection.conversation;
-  function setCurrentRoot(): boolean {
+  function setCurrentRoot(preferred?: string): boolean {
     const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file');
     const activeUri = vscode.window.activeTextEditor?.document.uri;
     const activeFolder = activeUri?.scheme === 'file' ? vscode.workspace.getWorkspaceFolder(activeUri) : undefined;
     const current = folders.find(folder => folder.uri.fsPath === state.project);
-    const root = folders.find(folder => folder.uri.toString() === activeFolder?.uri.toString()) ?? current ?? folders[0];
+    const root = folders.find(folder => folder.uri.fsPath === preferred) ?? folders.find(folder => folder.uri.toString() === activeFolder?.uri.toString()) ?? current ?? folders[0];
     state.projectName = root?.name;
     if (state.project === root?.uri.fsPath) return false;
     chatAbort?.abort(); liveConversation = undefined; state.chat = undefined; composingNew = false;
@@ -447,7 +450,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   function update() {
     state.claudeConversationTarget = claudeConversationTarget(vscode.workspace.getConfiguration('agentTandem').get('claudeConversationTarget'));
     if (state.subagents && state.subagents.parentKey !== state.conversation?.conversation.key) state.subagents = undefined;
-    state.chatQueue = chatQueue.state(state.project); preview.update(); reviewTree?.update(); hunkActions?.update(); reviewEditor?.update(); quotaBar.update(state, dashboardState()); trackingBar.update(state); settings.update(); quickAccounts.update();
+    state.chatQueue = chatQueue.state(state.project); preview.update(); reviewTree?.update(); conversationTree?.update(); hunkActions?.update(); reviewEditor?.update(); quotaBar.update(state, dashboardState()); trackingBar.update(state); settings.update(); quickAccounts.update();
   }
   async function recordQuotaHistory(data = usageState.data) {
     try {
@@ -913,6 +916,32 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   }));
   reviewTree = new ReviewTree(context.workspaceState, () => state, () => !!chatAbort || reviewing || externalSwitching || !!externalJob || !!state.reviewBusy, report);
   context.subscriptions.push(reviewTree);
+  const workspaceConversations = new WorkspaceConversations(
+    () => new ProjectConversations(() => nativeImport(pathToFileURL(path.join(context.extensionUri.fsPath, 'dist/claude-history.mjs')).href)),
+    () => conversationTree?.update());
+  const workspaceRoots = () => (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
+  workspaceConversations.setRoots(workspaceRoots());
+  conversationTree = new ConversationTree(context.workspaceState, workspaceConversations, () => state.pinnedConversations ?? [], report);
+  context.subscriptions.push(conversationTree);
+  register('agentTandem.openNativeConversations', () => conversationTree!.focus());
+  register('agentTandem.conversations.open', async key => {
+    if (typeof key !== 'string') throw new Error('Invalid conversation selection.');
+    const row = workspaceConversations.find(key);
+    if (!row || !workspaceRoots().includes(row.project)) throw new Error('This conversation is no longer in the workspace. Refresh Conversations.');
+    return openPreferredConversation(row.conversation, claudeConversationTarget(vscode.workspace.getConfiguration('agentTandem').get('claudeConversationTarget')), async () => {
+      await changeRoot(row.project);
+      if (state.project !== row.project || !workspaceRoots().includes(row.project)) throw new Error('The workspace changed. Choose the conversation again.');
+      await syncConversations();
+      if (state.project !== row.project) throw new Error('The workspace changed. Choose the conversation again.');
+      return vscode.commands.executeCommand('agentTandem.openConversation', key);
+    });
+  });
+  for (const action of ['pin', 'unpin'] as const) register(`agentTandem.conversations.${action}`, node => {
+    const key = (node as { conversation?: { key?: unknown } } | undefined)?.conversation?.key;
+    if (typeof key !== 'string' || !workspaceConversations.find(key)) throw new Error('Choose a current workspace conversation.');
+    return saveConversationPin(key, action === 'pin');
+  });
+
   const focusReviewView = () => reviewTree!.focus();
   register('agentTandem.open', () => { state.screen = 'changes'; update(); return preview.open(); });
   register('agentTandem.openNativeReview', focusReviewView);
@@ -1938,11 +1967,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     if (screen === 'changes') await captureExternalReview();
   });
   register('agentTandem.syncConversations', async () => { const index = await syncConversations(); await preview.open(); return index; });
-  register('agentTandem.toggleConversationPin', key => {
+  function saveConversationPin(key: string, pinned?: boolean) {
     const work = pinSave.catch(() => undefined).then(async () => {
-      if (typeof key !== 'string' || !state.conversations?.some(item => item.key === key && !item.hiddenFromHistory)) throw new Error('Choose a conversation from this project.');
+      if (!state.conversations?.some(item => item.key === key && !item.hiddenFromHistory) && !workspaceConversations.find(key)) throw new Error('Choose a current conversation.');
       const pins = new Set(state.pinnedConversations);
-      if (pins.has(key)) pins.delete(key); else pins.add(key);
+      if (pinned ?? !pins.has(key)) pins.add(key); else pins.delete(key);
       const saved = [...pins];
       await context.workspaceState.update(pinnedConversationsKey, saved);
       state.pinnedConversations = saved;
@@ -1950,6 +1979,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     });
     pinSave = work;
     return work;
+  }
+  register('agentTandem.toggleConversationPin', key => {
+    if (typeof key !== 'string' || !state.conversations?.some(item => item.key === key && !item.hiddenFromHistory)) throw new Error('Choose a conversation from this project.');
+    return saveConversationPin(key);
   });
   register('agentTandem.openPreferredConversation', async key => {
     if (typeof key !== 'string') throw new Error('Invalid conversation selection.');
@@ -2032,15 +2065,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       if (!disposed && rootGeneration === generation) { state.checkingProviders = false; update(); }
     }
   });
-  const timer = setInterval(() => { void syncConversations(true).catch(error => { state.syncErrors = [error instanceof Error ? error.message : 'Sync failed.']; update(); }); }, 5000);
+  const timer = setInterval(() => { if (conversationTree?.visible && !conversationDeleting) void workspaceConversations.refresh().catch(report); void syncConversations(true).catch(error => { state.syncErrors = [error instanceof Error ? error.message : 'Sync failed.']; update(); }); }, 5000);
   const accountTimer = setInterval(() => { void refreshAccounts(); }, 60000);
   const storageUsageTimer = setInterval(() => { void refreshStorageUsage(); }, 5 * 60000);
   const storageUsageStartup = setTimeout(() => { void refreshStorageUsage(); }, 3000);
   // A first pass shortly after start, then every few hours while the window stays open.
   scheduleAutoClean(90000);
   const autoCleanInterval = setInterval(() => { void runAutoClean(); }, 3 * 3600000);
-  const followRoot = () => {
-    if (!setCurrentRoot()) return;
+  async function changeRoot(preferred?: string) {
+    if (!setCurrentRoot(preferred)) return;
     cliResolver.invalidate();
     saveQueue();
     void Promise.all([restoreAccessModes(), restoreModels(), restoreEfforts(), restoreFastMode(), refreshCLIManager()]).then(update).catch(report);
@@ -2048,8 +2081,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     refreshAccounts();
     void refreshReview(state.project, true).catch(report);
     const previous = syncJob;
-    void (previous ? previous.catch(() => undefined) : Promise.resolve()).then(() => syncConversations()).catch(report);
-  };
+    await (previous ? previous.catch(() => undefined) : Promise.resolve());
+    await syncConversations();
+  }
+  const followRoot = () => { void changeRoot().catch(report); };
   context.subscriptions.push({ dispose: () => { disposed = true; externalWatcher?.dispose(); clearTimeout(externalTimer); chatAbort?.abort(); usageAbort?.abort(); for (const job of modelJobs.values()) job.abort.abort(); for (const job of accountJobs.values()) job.abort.abort(); generation++; selectionGeneration++; clearInterval(timer); clearInterval(accountTimer); clearInterval(storageUsageTimer); clearTimeout(storageUsageStartup); clearTimeout(autoCleanTimer); clearInterval(autoCleanInterval); clearTimeout(limitTimer); } },
     vscode.extensions.onDidChange(() => {
       const claudeRevision = claudeExtensionIdentity();
@@ -2081,7 +2116,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       void refreshCLIManager();
       void loadModels(state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex');
     }),
-    vscode.workspace.onDidChangeWorkspaceFolders(followRoot),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      workspaceConversations.setRoots(workspaceRoots());
+      if (conversationTree?.visible) void workspaceConversations.refresh().catch(report);
+      followRoot();
+    }),
     vscode.window.onDidChangeActiveTextEditor(followRoot));
   void syncConversations().catch(error => { state.syncErrors = [error instanceof Error ? error.message : 'Sync failed.']; update(); });
   void refreshCLIManager();

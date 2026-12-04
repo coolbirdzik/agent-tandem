@@ -9,6 +9,7 @@ export function panelHtml(resources: PanelResources, editorTab = false) {
   const conversationCount = `<span id="conversation-count" class="count"${sidebarHidden}></span>`;
   const reviewCount = `<span id="review-count" class="count" tabindex="0" title="Number of files with pending changes in this workspace"${sidebarHidden}></span>`;
   const refreshButton = (id: string, label: string) => `<button id="${id}" type="button" class="icon-button header-refresh" title="${label}" aria-label="${label}"${sidebarHidden}>${icon('refresh')}</button>`;
+  const historyNative = `<button id="history-native" type="button" class="icon-button" title="Open Native Conversations" aria-label="Open Native Conversations" hidden>${icon('comment-discussion')}</button>`;
   const historyRefresh = refreshButton('history-refresh', 'Refresh conversations');
   const reviewRefresh = refreshButton('review-refresh', 'Refresh review');
   const reviewNative = `<button id="review-native" type="button" class="icon-button" title="Open native review" aria-label="Open native review" hidden>${icon('diff')}</button>`;
@@ -17,10 +18,10 @@ export function panelHtml(resources: PanelResources, editorTab = false) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${r.cspSource} data:; font-src ${r.cspSource}; style-src ${r.cspSource}; script-src 'nonce-${r.nonce}';"><title>AgentTandem — Claude Code &amp; Codex Chat, Code Review &amp; Usage</title><link rel="stylesheet" href="${r.icons}"><link rel="stylesheet" href="${r.style}"></head><body data-editor-tab="${editorTab}" data-claude-icon="${r.claude}" data-codex-icon="${r.codex}"><main>
   <header class="tandem-header">${editorTab ? `<div class="workspace-label">${icon('root-folder')}<span id="root-name">Workspace</span></div>` : `<div class="sidebar-heading"><button id="sidebar-navigation" type="button" class="icon-button" title="Back to chat" aria-label="Back to chat" hidden>${icon('arrow-left')}</button><h1 id="panel-title" title="New chat" tabindex="-1">New chat</h1>${conversationCount}${reviewCount}</div>`}<nav class="header-actions" aria-label="AgentTandem actions">
   ${editorTab ? tabActions : ''}<button id="stop" class="icon-button stop-button" title="Stop demo" aria-label="Stop demo" hidden>${icon('debug-stop')}</button>
-  ${editorTab ? '' : historyRefresh + reviewNative + reviewLatest + reviewRefresh}</nav></header>
+  ${editorTab ? '' : historyNative + historyRefresh + reviewNative + reviewLatest + reviewRefresh}</nav></header>
   <div id="sync-errors" class="error" role="status"></div><div id="error" class="error" role="alert"></div>
   <div class="scroll-area"><div class="scroll-body"><section id="screen-conversations">
-  <section id="history-view" hidden>${editorTab ? `<header class="section-heading"><button id="history-close" class="icon-button" title="Back to conversation" aria-label="Back to conversation">${icon('arrow-left')}</button><h2>Conversations</h2>${conversationCount}${historyRefresh}</header>` : ''}
+  <section id="history-view" hidden>${editorTab ? `<header class="section-heading"><button id="history-close" class="icon-button" title="Back to conversation" aria-label="Back to conversation">${icon('arrow-left')}</button><h2>Conversations</h2>${conversationCount}${historyNative}${historyRefresh}</header>` : ''}
     <div class="history-controls">
       <div class="history-workspace"><select id="history-workspace" aria-label="Filter conversations by workspace"><option value="">Current workspace</option></select></div>
       <div class="history-filters tandem-segments" role="group" aria-label="Filter conversations"><button data-provider="all" aria-pressed="true">All</button><button data-provider="Claude" aria-pressed="false">Claude Code</button><button data-provider="Codex" aria-pressed="false">Codex</button></div>

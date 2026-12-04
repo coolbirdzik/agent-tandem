@@ -810,23 +810,6 @@ function renderAccountGroups(filters: UsageFilters) {
       if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity remain unknown. Assign history to the account used for these conversations.', 'muted'));
       const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider); item.append(assign);
     }
-    const windows = node('div', undefined, 'account-group-windows');
-    for (const window of group.status?.quota?.windows ?? []) {
-      const row = node('div', undefined, 'account-group-window'), line = node('div');
-      line.append(quotaWindowLabel(window.label), node('strong', `${Math.round((100 - window.usedPercent) * 10) / 10}% left`));
-      const tick = quotaTicks(group.provider, group.status).find(t => t.windowId === window.id), rate = tick && quotaPace(state?.quotaTicks ?? [], tick).percentPerHour;
-      if (rate !== undefined) line.append(node('span', `${number(Math.round(rate * 10) / 10)}% / hour`, 'muted'));
-      row.dataset.low = String(window.usedPercent >= 90);
-      const meter = node('progress'); meter.max = 100; meter.value = Math.max(0, Math.min(100, 100 - window.usedPercent));
-      meter.setAttribute('aria-label', `${group.provider} ${group.label || group.account?.email || 'account'} ${window.label} quota remaining`);
-      row.append(line, meter);
-      if (window.resetsAt) row.append(node('small', `Resets ${new Date(window.resetsAt).toLocaleString()}`, 'muted'));
-      windows.append(row);
-    }
-    { const banked = bankedResetPopover(group.status?.quota?.bankedResets); if (banked) windows.append(banked); }
-    if (!windows.children.length) windows.append(node('small', group.account ? group.status?.quota?.detail || 'No quota snapshot' : 'Quota cannot be assigned to unknown history', 'muted'));
-    item.append(windows);
-    const reset = group.active && codexResetControls(group.provider, group.status); if (reset) item.append(reset);
     const open = node('button', selected ? 'Viewing usage' : 'View usage', 'quiet'); open.disabled = selected;
     open.onclick = () => {
       el<HTMLSelectElement>('filter-provider').value = group.provider; el<HTMLSelectElement>('filter-model').value = '';

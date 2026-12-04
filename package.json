@@ -568,6 +568,57 @@
         "category": "AgentTandem Review",
         "icon": "$(discard)",
         "enablement": "agentTandem.reviewCanDecide"
+      },
+      {
+        "command": "agentTandem.openNativeConversations",
+        "title": "Open Native Conversations",
+        "category": "AgentTandem",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "agentTandem.conversations.all",
+        "title": "All conversations",
+        "category": "AgentTandem Conversations",
+        "icon": "$(list-flat)",
+        "enablement": "agentTandem.conversationsProvider != all"
+      },
+      {
+        "command": "agentTandem.conversations.Claude",
+        "title": "Claude Code conversations",
+        "category": "AgentTandem Conversations",
+        "icon": "$(agent-tandem-claude)",
+        "enablement": "agentTandem.conversationsProvider != Claude"
+      },
+      {
+        "command": "agentTandem.conversations.Codex",
+        "title": "Codex conversations",
+        "category": "AgentTandem Conversations",
+        "icon": "$(agent-tandem-codex)",
+        "enablement": "agentTandem.conversationsProvider != Codex"
+      },
+      {
+        "command": "agentTandem.conversations.refresh",
+        "title": "Refresh conversations",
+        "category": "AgentTandem Conversations",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "agentTandem.conversations.open",
+        "title": "Open conversation",
+        "category": "AgentTandem Conversations",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "agentTandem.conversations.pin",
+        "title": "Pin conversation",
+        "category": "AgentTandem Conversations",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "agentTandem.conversations.unpin",
+        "title": "Unpin conversation",
+        "category": "AgentTandem Conversations",
+        "icon": "$(unpin)"
       }
     ],
     "viewsContainers": {
@@ -590,7 +641,15 @@
         {
           "id": "agentTandem.review",
           "name": "Review",
-          "icon": "$(diff)"
+          "icon": "media/diff.svg",
+          "contextualTitle": "Agent Tandem"
+        },
+        {
+          "id": "agentTandem.conversations",
+          "name": "Conversations",
+          "icon": "media/comment-discussion.svg",
+          "contextualTitle": "Agent Tandem",
+          "visibility": "collapsed"
         }
       ]
     },
@@ -702,6 +761,26 @@
           "command": "agentTandem.undoRevert",
           "when": "view == agentTandem.review && agentTandem.reviewHasUndo",
           "group": "2_undo@1"
+        },
+        {
+          "command": "agentTandem.conversations.all",
+          "when": "view == agentTandem.conversations",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentTandem.conversations.Claude",
+          "when": "view == agentTandem.conversations",
+          "group": "navigation@2"
+        },
+        {
+          "command": "agentTandem.conversations.Codex",
+          "when": "view == agentTandem.conversations",
+          "group": "navigation@3"
+        },
+        {
+          "command": "agentTandem.conversations.refresh",
+          "when": "view == agentTandem.conversations",
+          "group": "navigation@4"
         }
       ],
       "editor/title": [
@@ -896,6 +975,18 @@
         {
           "command": "agentTandem.reviewTree.revertFile",
           "when": "false"
+        },
+        {
+          "command": "agentTandem.conversations.open",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.conversations.pin",
+          "when": "false"
+        },
+        {
+          "command": "agentTandem.conversations.unpin",
+          "when": "false"
         }
       ],
       "scm/resourceState/context": [
@@ -995,6 +1086,26 @@
           "command": "agentTandem.reviewTree.acceptFile",
           "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/",
           "group": "1_review@3"
+        },
+        {
+          "command": "agentTandem.conversations.pin",
+          "when": "view == agentTandem.conversations && viewItem == conversation",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentTandem.conversations.pin",
+          "when": "view == agentTandem.conversations && viewItem == conversation",
+          "group": "1_actions@1"
+        },
+        {
+          "command": "agentTandem.conversations.unpin",
+          "when": "view == agentTandem.conversations && viewItem == conversationPinned",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentTandem.conversations.unpin",
+          "when": "view == agentTandem.conversations && viewItem == conversationPinned",
+          "group": "1_actions@1"
         }
       ]
     },

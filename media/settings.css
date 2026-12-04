@@ -438,12 +438,12 @@ body.vscode-dark .provider-icon[data-provider=Codex], body.vscode-high-contrast 
 .account-window { min-width: 0; }
 .account-window-label { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .account-window-label span:first-child { color: var(--muted); }
-.account-window progress, .account-group-window progress { appearance: none; border: 0; height: 6px; width: 100%; display: block; margin: 9px 0; background: var(--line); border-radius: 3px; overflow: hidden; }
-.account-window progress::-webkit-progress-bar, .account-group-window progress::-webkit-progress-bar { background: var(--line); }
-.account-window progress::-webkit-progress-value, .account-group-window progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
-.account-window progress::-moz-progress-bar, .account-group-window progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
-.account-window[data-low=true] progress::-webkit-progress-value, .account-group-window[data-low=true] progress::-webkit-progress-value { background: var(--vscode-editorWarning-foreground); }
-.account-window[data-low=true] progress::-moz-progress-bar, .account-group-window[data-low=true] progress::-moz-progress-bar { background: var(--vscode-editorWarning-foreground); }
+.account-window progress { appearance: none; border: 0; height: 6px; width: 100%; display: block; margin: 9px 0; background: var(--line); border-radius: 3px; overflow: hidden; }
+.account-window progress::-webkit-progress-bar { background: var(--line); }
+.account-window progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+.account-window progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
+.account-window[data-low=true] progress::-webkit-progress-value { background: var(--vscode-editorWarning-foreground); }
+.account-window[data-low=true] progress::-moz-progress-bar { background: var(--vscode-editorWarning-foreground); }
 .account-window[data-low=true] .account-window-label span:last-child { color: var(--vscode-editorWarning-foreground); }
 .chart-layout { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; margin: 0 0 16px; padding-top: 24px; }
 .chart-scale { display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; padding-bottom: 28px; }
@@ -666,11 +666,6 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-group-totals { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .account-group-totals > strong { font-size: 36px; line-height: 1.15; letter-spacing: -1px; font-weight: 600; }
 .account-group-meta { display: grid; gap: 3px; }
-.account-group-windows { display: grid; gap: 12px; margin-bottom: 12px; }
-.account-group-window > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; }
-.account-group-window > div strong { margin-left: auto; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.account-group-window[data-low=true] > div strong { color: var(--vscode-editorWarning-foreground); }
-.account-group-window small { display: block; margin-top: 3px; }
 .account-group > button:not(.account-group-open) { align-self: start; margin-bottom: 12px; }
 .account-group-open { align-self: start; margin-top: auto; }
 .account-group[data-active=true] .account-group-open { background: var(--tandem-accent); color: var(--tandem-accent-foreground); border-color: transparent; }
@@ -790,7 +785,7 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
   .native-selection-bar > div { flex-basis: calc(100% - 50px); }
   #native-history-preview { width: 100%; }
 }
-@media (forced-colors: active) { .chart-stack, .provider-meter > span, .model-mix, .model-share { border: 1px solid CanvasText; } .burn-actual, .burn-projection, .burn-assumed { stroke: Highlight; } .burn-ideal { stroke: CanvasText; } .model-swatch { forced-color-adjust: none; } .account-window progress, .account-group-window progress { appearance: auto; border: 1px solid CanvasText; } .account-group[data-active=true], .usage-total:first-child { border-top-color: Highlight; } .managed-account[data-active=true] { border-color: Highlight; } .account-group-state { border-color: CanvasText; } }
+@media (forced-colors: active) { .chart-stack, .provider-meter > span, .model-mix, .model-share { border: 1px solid CanvasText; } .burn-actual, .burn-projection, .burn-assumed { stroke: Highlight; } .burn-ideal { stroke: CanvasText; } .model-swatch { forced-color-adjust: none; } .account-window progress { appearance: auto; border: 1px solid CanvasText; } .account-group[data-active=true], .usage-total:first-child { border-top-color: Highlight; } .managed-account[data-active=true] { border-color: Highlight; } .account-group-state { border-color: CanvasText; } }
 
 /* Native scrollbar styling cannot force overlays across operating systems.
    Hide the native gutter only while the interactive overlay is installed. */

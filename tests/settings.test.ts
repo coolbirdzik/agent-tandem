@@ -805,15 +805,19 @@ describe('Settings usage dashboard', () => {
       expect(hint.hidden).toBe(true);
     } finally { vi.useRealTimers(); }
   });
-  it('shows banked reset counts and expiry in dashboard account cards and managed accounts', () => {
+  it('shows banked reset counts and expiry in quota and managed accounts, excluding overview cards', () => {
     const expiresAt = Date.parse('2026-11-01T00:00:00Z');
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 2, credits: [{ title: 'Full reset', expiresAt }] } } };
     render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
-    for (const selector of ['#accounts', '#account-groups', '#managed-accounts']) {
+    for (const selector of ['#accounts', '#managed-accounts']) {
       const root = document.querySelector(selector)!;
       expect(root.textContent).toContain('Banked resets: 2 available');
       expect(root.textContent).toContain(`Expires ${new Date(expiresAt).toLocaleString()}`);
     }
+    const overview = document.querySelector('#account-groups')!;
+    expect(overview.textContent).not.toContain('Banked resets');
+    expect(overview.textContent).not.toContain('Expires');
+    expect(overview.querySelector('[data-reset-usage]')).toBeNull();
     const button = document.querySelector<HTMLButtonElement>('#accounts [data-reset-usage]')!;
     expect(button.textContent).toBe('Reset usage · uses 1 reset'); expect(button.disabled).toBe(false);
     button.click(); expect(button.disabled).toBe(true);
@@ -877,7 +881,10 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector<HTMLElement>('#account-overview')!.hidden).toBe(false);
     expect(document.querySelectorAll('.account-group')).toHaveLength(2);
     const work = [...document.querySelectorAll('.account-group')].find(row => row.textContent?.includes('Work'))!;
-    expect(work.textContent).toContain('40% left'); work.querySelector<HTMLButtonElement>('button')!.click();
+    expect(work.querySelector('progress')).toBeNull();
+    expect(work.textContent).not.toContain('% left');
+    expect(work.textContent).not.toContain('Resets');
+    work.querySelector<HTMLButtonElement>('button')!.click();
     expect(document.querySelector<HTMLSelectElement>('#filter-account')!.value).toBe(second.account.id);
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('200');
     expect(document.querySelector('#summary strong')!.getAttribute('title')).toBe('200');

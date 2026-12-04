@@ -63,6 +63,7 @@ export class ReviewTree implements vscode.TreeDataProvider<ReviewNode>, vscode.D
     this.roots = state.project && state.review ? reviewTree(state.project, state.review, this.mode, state.conversation?.conversation.key, state.conversations?.map(c => c.key)) : [];
     const count = state.review?.files.length ?? 0;
     this.view.description = `${count} ${count === 1 ? 'file' : 'files'}`;
+    this.view.badge = count ? { value: count, tooltip: `${count} ${count === 1 ? 'file' : 'files'} pending review` } : undefined;
     this.view.message = state.error || (!state.project ? 'Open a workspace to review changes.' : !count ? 'No pending changes.' : undefined);
     for (const [key, value] of Object.entries({ reviewViewMode: this.mode, reviewHasFiles: !!count, reviewCanDecide: !!count && !busy && vscode.workspace.isTrusted, reviewCanRefresh: !!state.project && !active, reviewHasUndo: !!state.review?.undo && !busy && vscode.workspace.isTrusted })) {
       void vscode.commands.executeCommand('setContext', `agentTandem.${key}`, value).then(undefined, this.report);
@@ -75,7 +76,7 @@ export class ReviewTree implements vscode.TreeDataProvider<ReviewNode>, vscode.D
     item.id = node.id;
     item.contextValue = [node.kind, node.canLink ? 'canLink' : '', node.canUnlink ? 'canUnlink' : '', node.conversation ? 'conversation' : ''].filter(Boolean).join(';');
     if (node.kind === 'group') {
-      item.iconPath = new vscode.ThemeIcon(node.request.group === 'shared' ? 'git-merge' : node.request.group === 'unassigned' ? 'folder-opened' : 'comment-discussion');
+      item.iconPath = new vscode.ThemeIcon(node.request.group === 'shared' ? 'git-merge' : node.request.group === 'unassigned' ? 'folder-opened' : node.provider === 'Claude' ? 'agent-tandem-claude' : node.provider === 'Codex' ? 'agent-tandem-codex' : 'comment-discussion');
       item.tooltip = node.label;
     } else {
       item.resourceUri = vscode.Uri.joinPath(vscode.Uri.file(node.request.project), node.path!);

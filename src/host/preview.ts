@@ -158,6 +158,7 @@ export class TandemView implements vscode.WebviewViewProvider, vscode.Disposable
         commands.toggleExternalReview = 'agentTandem.toggleExternalReview';
         commands.gettingStarted = 'agentTandem.gettingStarted';
         commands.captureExternalChanges = 'agentTandem.captureExternalChanges';
+        commands.openNativeConversations = 'agentTandem.openNativeConversations';
         commands.openNativeReview = 'agentTandem.openNativeReview';
         commands.previewRevert = 'agentTandem.previewRevert';
         commands.confirmRevert = 'agentTandem.confirmRevert';

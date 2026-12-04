@@ -10,6 +10,7 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Added
 
+- Open **Native Conversations** from the Conversations header to browse saved chats from all open workspace folders in an Explorer-style sidebar section. Filter by provider, use native Find/Filter, and pin conversations; move the section between sidebar tabs or the bottom panel using VS Code’s layout controls.
 - Use the pin button inside each conversation history row to keep it in a **Pinned** section above the date groups. Pins are saved for the workspace and follow the history search and provider filters.
 - Claude Code history items and Review’s **Open conversation** button open the official Claude Code extension by default. Select **Agent Tandem** in Dashboard Preferences under **Extension tools → Claude conversation target**, or set `agentTandem.claudeConversationTarget` to `agentTandem`, to use the built-in chat. Codex conversation opening is unchanged.
 - Open saved Codex and Claude Code transcripts from the expanded **Subagents** section. Select **Back** to return to the parent chat.
@@ -19,6 +20,12 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Changed
 
+- Native Conversations uses the comment-discussion icon in the sidebar and standalone tabs.
+- Dashboard summary cards appear inside **Overview**, below the tab bar, and are hidden on the other dashboard tabs.
+- Native Conversations section titles show an icon only for **Pinned**.
+- Native Review group titles are shortened to **Shared** and **Unassigned**.
+- Native Review uses a dedicated diff icon, matching Native Conversations’ SVG icon styling.
+- Native Review conversation groups show their Codex or Claude Code provider icon.
 - Review menu labels omit the **AgentTandem:** prefix; commands keep their AgentTandem category in the Command Palette.
 - Native Review’s **Revert all changes** action uses the custom discard-all icon in light and dark themes.
 - **Review latest** is now an icon-only button in the Review header, immediately before Refresh.
@@ -45,6 +52,7 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Removed
 
+- Removed quota progress bars, reset details, and reset controls from account cards in Dashboard’s **Overview** tab.
 - Removed the top status notices from the Review sidebar, native Review, and diff editor, including **Changes are already applied**, tracking messages, and saving or updating banners.
 - Removed the **Quick Accounts** button from the Accounts page header. The account picker remains available through its keyboard shortcut and the command palette.
 - Removed the standalone Diagnostics page and CLI picker, the duplicate workspace path in Conversations, and the duplicate Change tracking button in Review. Use **Change tracking…** from the **⋯** menu.
@@ -52,6 +60,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Fixed
 
+- Native Conversations uses the unpin icon for **Unpin conversation**.
+- Native sidebar and standalone tab badges count only pending Review changes; Conversations no longer adds a conversation-history badge.
+- Native views show **Review** and **Conversations** in the Agent Tandem sidebar, and **Agent Tandem: Review** and **Agent Tandem: Conversations** when moved into standalone tabs, without duplicated names.
+- Native Conversations rows are indented beneath their section titles.
 - Checkboxes across Preferences, Storage, and chat questions share rounded styling and focus rings, with consistent sizing and centered label alignment.
 - Dashboard pages show scroll shadows below pinned tab bars instead of around the outer page. The Codex icon in CLIs follows the same theme styling as Accounts.
 - Codex and Claude sign-in changes detected from terminals or other windows now offer **Restart Extension Host**, including signing in, signing out, and changing authentication methods. Account switches in AgentTandem use the same prompt without duplicate notifications on refresh.

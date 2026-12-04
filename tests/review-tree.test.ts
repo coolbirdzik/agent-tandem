@@ -10,6 +10,7 @@ import { confirmNativeRevert } from '../src/host/review-confirmation';
 const host = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => any>(), execute: vi.fn(async (..._args: unknown[]) => undefined),
   collapse: undefined as undefined | ((event: any) => void), expand: undefined as undefined | ((event: any) => void), defaultMode: 'list',
+  view: { badge: undefined as unknown },
 }));
 vi.mock('vscode', () => ({
   EventEmitter: class { event = vi.fn(); fire = vi.fn(); dispose() {} },
@@ -17,7 +18,7 @@ vi.mock('vscode', () => ({
   TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
   ThemeIcon: class { static File = { id: 'file' }; static Folder = { id: 'folder' }; constructor(public id: string) {} },
   Uri: { file: (fsPath: string) => ({ fsPath }), joinPath: (base: { fsPath: string }, file: string) => ({ fsPath: `${base.fsPath}/${file}` }) },
-  window: { createTreeView: () => ({ dispose() {}, onDidCollapseElement: (listener: typeof host.collapse) => { host.collapse = listener; return { dispose() {} }; }, onDidExpandElement: (listener: typeof host.expand) => { host.expand = listener; return { dispose() {} }; } }) },
+  window: { createTreeView: () => Object.assign(host.view, { dispose() {}, onDidCollapseElement: (listener: typeof host.collapse) => { host.collapse = listener; return { dispose() {} }; }, onDidExpandElement: (listener: typeof host.expand) => { host.expand = listener; return { dispose() {} }; } }) },
   workspace: { isTrusted: true, getConfiguration: () => ({ get: () => host.defaultMode }) },
   commands: { executeCommand: host.execute, registerCommand: (id: string, handler: (...args: any[]) => any) => { host.handlers.set(id, handler); return { dispose() {} }; } },
 }));
@@ -71,6 +72,35 @@ describe('Native Review model', () => {
 });
 
 describe('Native Review provider', () => {
+  it('badges pending files and clears the badge when review is empty or unavailable', () => {
+    const { tree, state } = fixture();
+    expect(host.view.badge).toEqual({ value: 4, tooltip: '4 files pending review' });
+    state.review = { ...review, files: [file('one.ts')] };
+    tree.update();
+    expect(host.view.badge).toEqual({ value: 1, tooltip: '1 file pending review' });
+    state.review = { ...review, files: [] };
+    tree.update();
+    expect(host.view.badge).toBeUndefined();
+    state.review = review;
+    tree.update();
+    expect(host.view.badge).toMatchObject({ value: 4 });
+    state.review = undefined;
+    tree.update();
+    expect(host.view.badge).toBeUndefined();
+    tree.dispose();
+  });
+  it('uses provider icons for conversation groups even when their saved chat is unavailable', () => {
+    const { tree, state } = fixture();
+    state.review = { ...review, files: [file('claude.ts'), file('codex.ts', [codex]), file('shared.ts', [claude, codex]), file('unassigned.ts', [])] };
+    tree.update();
+    const groups = tree.getChildren();
+    expect(groups.map(node => tree.getTreeItem(node).iconPath)).toEqual([
+      { id: 'agent-tandem-claude' }, { id: 'agent-tandem-codex' }, { id: 'git-merge' }, { id: 'folder-opened' },
+    ]);
+    expect(groups[0]!.conversation).toBeUndefined();
+    expect(groups[1]!.conversation).toBeUndefined();
+    tree.dispose();
+  });
   it('uses resource URIs and themed file/folder icons, with disambiguating list paths', async () => {
     const { tree } = fixture();
     const group = tree.getChildren()[0]!, node = group.children.find(node => node.path === 'tests/a.ts')!;

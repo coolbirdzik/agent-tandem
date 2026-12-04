@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { ReviewFile, ReviewRequest, ReviewState } from './review';
+import type { ReviewConversation } from './review-conversations';
 import { fileConversations, hasManualConversationLink, hasUnassignedCaptures, reviewGroup } from './review-groups';
 
 export type ReviewViewMode = 'list' | 'tree';
@@ -12,6 +13,7 @@ export interface ReviewNode {
   files: ReviewFile[];
   children: ReviewNode[];
   conversation?: string;
+  provider?: ReviewConversation['provider'];
   canLink?: boolean;
   canUnlink?: boolean;
 }
@@ -32,7 +34,8 @@ export function reviewTree(project: string, review: ReviewState, mode: ReviewVie
     const named = group !== 'shared' && group !== 'unassigned';
     const request = { project, revision: review.revision, group };
     const id = JSON.stringify([project, group]);
-    const root: ReviewNode = { id, kind: 'group', label: named ? source!.title : group === 'shared' ? 'Shared workspace changes' : 'Unassigned workspace changes', request, files, children: [], conversation: named && available.includes(group) ? group : undefined, canLink: files.some(hasUnassignedCaptures), canUnlink: files.some(hasManualConversationLink) };
+    const root: ReviewNode = { id, kind: 'group', label: named ? source!.title : group === 'shared' ? 'Shared' : 'Unassigned', request, files, children: [], conversation: named && available.includes(group) ? group : undefined, canLink: files.some(hasUnassignedCaptures), canUnlink: files.some(hasManualConversationLink) };
+    if (named) root.provider = source!.provider;
     const folders = new Map<string, ReviewNode>();
     for (const file of files) {
       let parent = root;
