@@ -19,6 +19,9 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Changed
 
+- Storage conversation history shows 10 more rows automatically as you scroll, replacing the **Show more** button.
+- Conversation cleanup shows Archived and Protected chips beside each conversation title for more compact rows.
+- Dashboard, Accounts, Preferences, chat, and Review share compact controls and theme colors. Filters and tabs use the sidebar’s neutral selection, and Review’s file and block actions use the same accent. Dashboard filters wrap, Refresh stays in the header, and charts leave room for value labels. Narrow Review panels keep the file picker visible, and image comparisons offer an **Actual size** toggle.
 - The sidebar shows the current chat or section title and offers **Back** where available. **New chat**, **Conversation history**, and **Review changes** are in the title bar, with **Open in tab** and **Getting started** in its **⋯** menu. The dashboard’s **Open chat** icon works with any chat placement.
 - Conversation history uses compact rows grouped by the local day each chat was last updated. Expand a day manually or search to expand matching days. Hover to see full titles and timestamps. The workspace picker and provider filters stay together in narrow panels.
 - Chat groups messages by local day and shows timestamps on hover. User messages are labeled **You**, with **Restore code** and **Edit and resend** below. Consecutive calls and results appear in a collapsed **Tools** section, and image previews fill their cards without a filename label.
@@ -35,14 +38,20 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Removed
 
+- Removed the **Quick Accounts** button from the Accounts page header. The account picker remains available through its keyboard shortcut and the command palette.
 - Removed the standalone Diagnostics page and CLI picker, the duplicate workspace path in Conversations, and the duplicate Change tracking button in Review. Use **Change tracking…** from the **⋯** menu.
 - Removed the explanatory text and diff icon from the pending review header and provider badges from chat tools. Storage details moved from quota hovers to **Settings → Storage**.
 
 ### Fixed
 
+- Storage summary text and the App data notice match Dashboard cards, and **View usage** uses the standard button height.
+- Storage’s Conversations tab uses the same content width as the other Dashboard tabs.
+- Accounts and Storage child tab bars match Dashboard’s padding, content spacing, and tab gaps, including in narrow panels.
+- Single-line inputs and search fields match the height of buttons and selection triggers across the sidebar, Dashboard, Accounts, and dialogs.
 - Saved Claude Code accounts no longer expire unexpectedly when you manage several of them. Claude refresh tokens are single-use, and two copies of one sign-in could revoke each other. Now the account the default CLI is signed in to is always read and refreshed through the CLI, and its saved copy only takes newer tokens. A saved account is never overwritten with another account's sign-in after a switch in another window or a terminal login. A saved account that already holds another account's sign-in shows "belongs to a different account" and is not refreshed; select **Sign in** on that account to fix it.
 - Saved accounts survive a power loss or system crash. Before, a crash shortly after an account refresh could leave the account list and saved sign-ins unreadable, so every account action failed with "Invalid native account JSON". If the account list itself is damaged, the error now names `accounts.json` and its location.
 - Codex and Claude Code quota hovers restore direct account switching and Quick Accounts, with a compact layout and a **Use 1 reset** action for available Codex banked resets.
+- Quota hovers show usage in two columns with wider progress bars matching Dashboard’s Accounts tab and readable **5-hour** and **7-day** labels. The Preferences preview matches the hover.
 - Conversation cleanup reaches confirmation sooner and deletes batches of Codex chats faster. The Dashboard stays responsive during deletion and keeps token counts for deleted conversations.
 - Large storage cleanups keep deleting other files while temporarily locked files wait for retry. Progress updates leave the rest of the Dashboard responsive, and the time remaining reflects recent progress.
 - Large storage cleanups no longer make Settings slow or unresponsive. A full review cleanup can list over 160,000 files, and that list (30 MB) was sent and redrawn on every progress update; the preview now lists the largest 200 with the total count. Files are also removed several at a time, which is several times faster for large cleanups.

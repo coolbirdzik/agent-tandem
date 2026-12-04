@@ -15,17 +15,17 @@ const block = (html: string) => `${html}\n\n`;
 const row = (...cells: string[]) => `<tr height="24">${cells.join('')}</tr>`;
 // The first table pins a stable content width; later tables stretch to match it.
 const table = (...rows: string[]) => block(`<table width="100%">${rows.join('')}</table>`);
-const headerTable = (...rows: string[]) => block(`<table width="380">${rows.join('')}</table>`);
+const headerTable = (...rows: string[]) => block(`<table width="460">${rows.join('')}</table>`);
 const section = (title: string) => `<hr>\n\n<h5>${title}</h5>\n\n`;
 export const quotaHoverCommands = ['agentTandem.quickAccounts', 'agentTandem.quickSwitchAccount', 'agentTandem.resetCodexUsage', 'agentTandem.manageAccounts'] as const;
-/** Sanitized spans cannot be sized, so the meter is a theme-neutral SVG; the colored percentage beside it carries the value. */
+/** Sanitized spans cannot be sized, so the meter is an SVG with the same slim track as Accounts. */
 const meterFill = { green: '#2ea043', yellow: '#d29922', red: '#e5534b' } as const;
 const meter = (remaining: number, tone: keyof typeof meterFill, webview: boolean) => {
-  const width = 132, filled = Math.round(width * Math.max(0, Math.min(100, remaining)) / 100);
-  const attributes = webview ? ` aria-hidden="true" viewBox="0 0 ${width} 6"` : '';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="6"${attributes}><rect width="${width}" height="6" rx="3" fill="#888" fill-opacity=".28"/>${filled ? `<rect width="${Math.max(6, filled)}" height="6" rx="3" fill="${meterFill[tone]}"/>` : ''}</svg>`;
+  const width = 222, height = 6, filled = Math.round(width * Math.max(0, Math.min(100, remaining)) / 100);
+  const attributes = webview ? ` aria-hidden="true" viewBox="0 0 ${width} ${height}"` : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"${attributes}><rect width="${width}" height="${height}" rx="3" fill="#888" fill-opacity=".28"/>${filled ? `<rect width="${Math.max(height, filled)}" height="${height}" rx="3" fill="${meterFill[tone]}"/>` : ''}</svg>`;
   if (webview) return svg;
-  return `<img src="data:image/svg+xml;base64,${btoa(svg)}" width="${width}" height="6" align="middle" alt="">`;
+  return `<img src="data:image/svg+xml;base64,${btoa(svg)}" width="${width}" height="${height}" align="middle" alt="">`;
 };
 
 export type QuotaAccountHoverState = Pick<UsageDashboardState, 'accounts' | 'managedAccounts' | 'accountsRefreshing' | 'accountsError' | 'accountsNotice' | 'accountSwitch' | 'accountsBusy' | 'accountSwitchBlocked'>;
@@ -51,9 +51,7 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
     const attributes = webview ? 'class="quota-hover-plan"' : 'style="color:var(--vscode-descriptionForeground);background-color:var(--vscode-editor-inactiveSelectionBackground);border-radius:4px;"';
     return `<span ${attributes}>&nbsp;${text}&nbsp;</span>`;
   };
-  // Extension-contributed quota codicons are not reliably rendered inside
-  // native Markdown hovers. Text badges keep both period names visible.
-  const windowLabel = (label: string) => label.split(/\b(5h|7d)\b/).map(part => part === '5h' || part === '7d' ? chip(part) : escape(part)).join('');
+  const windowLabel = (label: string) => escape(label.replace(/\b(5h|7d)\b/g, period => period === '5h' ? '5-hour' : '7-day'));
   // The Preferences hover is a non-interactive preview. Only the native tooltip
   // receives command URIs, generated from this fixed allowlist and encoded args.
   const action = (label: string, command: typeof quotaHoverCommands[number], args: unknown[] = [], button = false, title = '') => {
@@ -68,12 +66,15 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
     row(`<td>${providerIcon} <strong>${provider === 'Claude' ? 'Claude Code' : provider}</strong>${account?.plan ? ` &nbsp;${chip(escape(account.plan.replace(/_/g, ' ')))}` : ''}</td>`, `<td align="right">${signedIn}</td>`),
     account ? row(`<td colspan="2">${color(escape(account.email || account.method), 'muted')}</td>`) : ''));
   const windows = uniqueQuotaWindows(status?.quota?.windows);
-  if (windows.length) blocks.push(table(...windows.map(window => {
-    const remaining = remainingOf(window.usedPercent), tone = quotaTone(window.usedPercent);
-    return row(`<td width="28"><strong>${windowLabel(window.label)}</strong></td>`, `<td>${meter(remaining, tone, webview)}</td>`,
-      `<td align="right">${color(`<strong>${remaining}%</strong>`, tone)} ${color('left', 'muted')}</td>`,
-      `<td align="right">${window.resetsAt ? color(`$(clock) ${escape(resetSummary(window.resetsAt, now))}`, 'muted') : color('—', 'muted')}</td>`);
-  })));
+  if (windows.length) {
+    const cells = windows.map(window => {
+      const remaining = remainingOf(window.usedPercent), tone = quotaTone(window.usedPercent);
+      return `<td width="222" valign="top"><strong>${windowLabel(window.label)}</strong> · ${color(`<strong>${remaining}%</strong>`, tone)} ${color('left', 'muted')}<br>${meter(remaining, tone, webview)}<br>${window.resetsAt ? color(`$(clock) ${escape(resetSummary(window.resetsAt, now))}`, 'muted') : color('—', 'muted')}</td>`;
+    });
+    const rows: string[] = [];
+    for (let i = 0; i < cells.length; i += 2) rows.push(row(cells[i]!, '<td width="12"></td>', cells[i + 1] ?? '<td width="222"></td>'));
+    blocks.push(table(...rows));
+  }
   if (!status?.quota?.windows.length) blocks.push(block(`<div>${color(escape(status?.quota?.detail || status?.error || 'Quota unavailable'), 'muted')}</div>`));
   if (status?.quotaCached) blocks.push(block(`<div>${color(`$(history) Cached quota${status.updatedAt ? ` · ${escape(new Date(status.updatedAt).toLocaleString())}` : ''}${status.error ? ` · ${escape(status.error)}` : ''}`, 'muted')}</div>`));
   if (provider === 'Codex' && account?.signedIn && account.method === 'ChatGPT') {

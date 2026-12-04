@@ -1,0 +1,57 @@
+/* Shared webview foundation. Each surface may choose its host background and layout. */
+:root {
+  color-scheme: light dark;
+  --tandem-bg: var(--vscode-editor-background);
+  --tandem-foreground: var(--vscode-foreground);
+  --tandem-line: var(--vscode-widget-border, color-mix(in srgb, var(--vscode-foreground) 10%, var(--tandem-bg)));
+  --tandem-muted: var(--vscode-descriptionForeground, var(--vscode-foreground));
+  --tandem-surface: color-mix(in srgb, var(--vscode-foreground) 4%, var(--tandem-bg));
+  --tandem-control: var(--vscode-input-background, var(--tandem-surface));
+  --tandem-hover: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 8%, var(--tandem-bg)));
+  /* Resolve action colors once so all webview controls share the same palette. */
+  --tandem-accent: var(--vscode-button-background, #0078d4);
+  --tandem-accent-foreground: var(--vscode-button-foreground, #fff);
+  --tandem-accent-hover: var(--vscode-button-hoverBackground, var(--tandem-accent));
+  --tandem-focus: var(--vscode-focusBorder);
+  --tandem-selection-background: var(--tandem-hover);
+  --tandem-selection-foreground: var(--vscode-foreground);
+  --tandem-font-body: var(--vscode-font-size, 13px);
+  --tandem-font-small: 12px;
+  --tandem-font-control: 12px;
+  --tandem-font-caption: 11px;
+  --tandem-font-heading: 20px;
+  --tandem-space-xs: 4px;
+  --tandem-space-sm: 8px;
+  --tandem-space-md: 12px;
+  --tandem-space-lg: 16px;
+  --tandem-space-xl: 24px;
+  --tandem-radius-sm: 4px;
+  --tandem-radius-control: 6px;
+  --tandem-radius: 8px;
+  --tandem-control-height: 28px;
+  --tandem-ease: cubic-bezier(.2, .7, .2, 1);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 0; background: var(--tandem-bg); color: var(--tandem-foreground); font: var(--tandem-font-body)/1.5 var(--vscode-font-family, system-ui); }
+button, input, select, textarea { font: inherit; }
+/* Single-line fields share the button/picker size; checkboxes and multiline editors keep their own sizing. */
+input:where(:not([type]), [type=text], [type=search], [type=email], [type=password], [type=url], [type=tel], [type=number], [type=date], [type=time], [type=datetime-local], [type=month], [type=week]), select:where(:not([multiple], [size])) { height: var(--tandem-control-height); padding: 4px 8px; font-size: var(--tandem-font-control); line-height: 1.5; }
+button { cursor: pointer; border: 1px solid transparent; border-radius: var(--tandem-radius-control); background: transparent; color: inherit; font-size: var(--tandem-font-control); transition: background-color 160ms var(--tandem-ease), color 160ms var(--tandem-ease), border-color 160ms var(--tandem-ease); }
+button:disabled { opacity: .5; cursor: default; }
+:is(button, input, select, textarea, summary, a):focus-visible { outline: 1px solid var(--tandem-focus); outline-offset: 2px; }
+/* Filters and navigation use the sidebar's neutral selection, not action blue. */
+.tandem-segments { display: flex; gap: 4px; }
+.tandem-segments > button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; min-height: var(--tandem-control-height); padding: 4px 8px; border: 0; border-radius: var(--tandem-radius-control); background: transparent; color: var(--tandem-muted); font-size: var(--tandem-font-control); line-height: 1.5; white-space: nowrap; box-shadow: none; }
+.tandem-segments > button:focus-visible { outline-offset: -1px; }
+.tandem-segments > button:hover:not(:disabled) { background: var(--tandem-hover); color: var(--tandem-selection-foreground); }
+.tandem-segments > button:is([aria-pressed=true], [aria-selected=true]) { background: var(--tandem-selection-background); color: var(--tandem-selection-foreground); }
+body.vscode-light, body.vscode-high-contrast-light { color-scheme: light; }
+body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
+@media (forced-colors: active) {
+  :root { --tandem-line: CanvasText; --tandem-control: Canvas; --tandem-hover: Highlight; --tandem-selection-background: Highlight; --tandem-selection-foreground: HighlightText; }
+  .tandem-segments > button:is([aria-pressed=true], [aria-selected=true]) { forced-color-adjust: none; }
+  button { border-color: ButtonText; }
+  button:disabled { color: GrayText; opacity: 1; }
+}

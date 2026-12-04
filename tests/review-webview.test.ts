@@ -143,6 +143,18 @@ describe('Shared Webview review', () => {
     render({ ...fixture(), revision: 'image', file: { ...fixture().file!, binary: true, hunks: [], notice: 'Image snapshots', images: { before: { size: 2, src: 'data:image/png;base64,AAE=' }, after: { size: 2, src: 'data:image/png;base64,AAI=' } } } });
     const images = [...document.querySelectorAll('.image-comparison img')];
     expect(images.map(image => image.getAttribute('src'))).toEqual(['data:image/png;base64,AAE=', 'data:image/png;base64,AAI=']);
+    const zoom = document.querySelector<HTMLButtonElement>('.image-zoom')!, previews = document.querySelectorAll<HTMLElement>('.image-viewport');
+    zoom.click();
+    expect(zoom.getAttribute('aria-pressed')).toBe('true');
+    expect(previews[0]!.dataset.size).toBe('actual');
+    expect(previews[0]!.tabIndex).toBe(0);
+    expect(previews[1]!.dataset.size).toBeUndefined();
+    previews[0]!.scrollLeft = 100;
+    zoom.click();
+    expect(zoom.getAttribute('aria-pressed')).toBe('false');
+    expect(previews[0]!.dataset.size).toBe('fit');
+    expect(previews[0]!.hasAttribute('tabindex')).toBe(false);
+    expect(previews[0]!.scrollLeft).toBe(0);
     expect(document.querySelectorAll('.diff-block')).toHaveLength(0);
     document.querySelector<HTMLButtonElement>('.reject')!.click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'reject', revision: 'image', file: 'first.ts' });
@@ -150,8 +162,10 @@ describe('Shared Webview review', () => {
   it('shows missing image sides and decode failures without hiding the other side or file actions', () => {
     render({ ...fixture(), revision: 'added-image', file: { ...fixture().file!, hunks: [], notice: 'Image snapshots', images: { before: { size: 0, missing: true }, after: { size: 2, src: 'data:image/png;base64,AAI=' } } } });
     expect(document.querySelector('.image-side')!.textContent).toContain('file added');
+    expect(document.querySelector('.image-side .image-zoom')).toBeNull();
     document.querySelector('img')!.dispatchEvent(new Event('error'));
     expect(document.querySelectorAll('img')).toHaveLength(0);
+    expect(document.querySelector('.image-zoom')).toBeNull();
     expect(document.querySelector('.image-comparison')!.textContent).toContain('could not be displayed');
     expect(document.querySelector<HTMLButtonElement>('.accept')!.disabled).toBe(false);
   });

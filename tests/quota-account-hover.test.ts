@@ -13,13 +13,17 @@ function fixture(): UsageDashboardState {
 }
 describe('Account status hover', () => {
   afterEach(() => vi.restoreAllMocks());
-  it('uses badges inside model-specific quota labels while escaping the surrounding provider text', () => {
+  it('uses full period names inside model-specific labels while escaping the surrounding provider text', () => {
     const state = fixture();
     state.accounts!.Codex!.quota!.windows.push({ id: 'model', label: 'Sonnet <model> $(zap) · 7d', usedPercent: 50 });
     const text = quotaAccountHover('Codex', state).value;
-    expect(text).toContain('Sonnet &#60;model&#62; &#36;&#40;zap&#41; · <span');
-    expect(text).toContain('&nbsp;7d&nbsp;');
+    expect(text).toContain('<strong>5-hour</strong>');
+    expect(text).toContain('Sonnet &#60;model&#62; &#36;&#40;zap&#41; · 7-day');
+    expect(text).not.toContain('$(agent-tandem-quota-window-');
+    expect(text).not.toContain('&nbsp;7d&nbsp;');
     expect(text).not.toContain('$(zap)');
+    expect(text.match(/<td width="222" valign="top">/g)).toHaveLength(2);
+    expect(text.match(/width="222" height="6" align="middle"/g)).toHaveLength(2);
   });
   it('never puts a personal Plus plan or cached quota under a saved Pro Lite account label', () => {
     const state = fixture(), profile = state.managedAccounts![1]!;
@@ -37,7 +41,7 @@ describe('Account status hover', () => {
     state.managedAccounts![1]!.status = { status: 'error', account: identity, quotaCached: true, updatedAt: 1, quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 100 }] } };
     state.managedAccounts!.push({ ...state.managedAccounts![1]!, id: 'two-current', label: 'Work updated', status: { status: 'ready', account: identity, updatedAt: 2, quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 20 }] } } });
     const menu = quotaAccountHover('Codex', state);
-    expect(menu.value.match(/&nbsp;5h&nbsp;/g)).toHaveLength(2); expect(menu.value).toContain('<strong>54%</strong>'); expect(menu.value).not.toContain('<strong>10%</strong>');
+    expect(menu.value.match(/5-hour/g)).toHaveLength(2); expect(menu.value).toContain('<strong>54%</strong>'); expect(menu.value).not.toContain('<strong>10%</strong>');
     expect(menu.value.match(/Work updated/g)).toHaveLength(1);
     expect(menu.value).toContain('Work updated'); expect(menu.value).toContain('<strong>80%</strong> left'); expect(menu.value).not.toContain('<strong>0%</strong> left');
   });
@@ -66,6 +70,7 @@ describe('Account status hover', () => {
   it('keeps the Preferences preview free of executable command links', () => {
     const preview = quotaAccountHoverHtml('Codex', fixture(), 'webview');
     expect(preview).toContain('Use 1 reset'); expect(preview).toContain('Quick Accounts');
+    expect(preview).toContain('<strong>5-hour</strong>');
     expect(preview).not.toMatch(/<a\b|command:/);
   });
   it('hides mutation links during an account operation or active agent turn', () => {

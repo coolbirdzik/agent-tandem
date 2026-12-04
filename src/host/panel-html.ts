@@ -22,7 +22,7 @@ export function panelHtml(resources: PanelResources, editorTab = false) {
   <section id="history-view" hidden>${editorTab ? `<header class="section-heading"><button id="history-close" class="icon-button" title="Back to conversation" aria-label="Back to conversation">${icon('arrow-left')}</button><h2>Conversations</h2>${conversationCount}${historyRefresh}</header>` : ''}
     <div class="history-controls">
       <div class="history-workspace"><select id="history-workspace" aria-label="Filter conversations by workspace"><option value="">Current workspace</option></select></div>
-      <div class="history-filters" role="group" aria-label="Filter conversations"><button data-provider="all" aria-pressed="true">All</button><button data-provider="Claude" aria-pressed="false">Claude Code</button><button data-provider="Codex" aria-pressed="false">Codex</button></div>
+      <div class="history-filters tandem-segments" role="group" aria-label="Filter conversations"><button data-provider="all" aria-pressed="true">All</button><button data-provider="Claude" aria-pressed="false">Claude Code</button><button data-provider="Codex" aria-pressed="false">Codex</button></div>
     </div>
     <label class="history-search">${icon('search')}<input id="conversation-search" type="search" aria-label="Search conversations" placeholder="Search conversations" autocomplete="off"></label><nav id="conversations" aria-label="Project conversations"></nav>
   </section>

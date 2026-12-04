@@ -353,7 +353,6 @@ function storagePage(value: string) {
 document.querySelectorAll<HTMLButtonElement>('[data-storage-page]').forEach(button => { button.onclick = () => storagePage(button.dataset.storagePage!); });
 document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => { button.onclick = () => { page(button.dataset.page!); if (button.dataset.page === 'storage') send('storage'); if (button.dataset.page === 'accounts') send('accountAction', { action: 'refresh' }); }; });
 el('accounts-refresh').onclick = () => send('accountAction', { action: 'refresh' });
-el('accounts-quick').onclick = () => send('quickAccounts');
 el('account-switch-view').onclick = showSwitchDialog;
 el('account-switch-close').onclick = hideSwitchDialog;
 el('account-switch-dialog').addEventListener('cancel', event => { event.preventDefault(); hideSwitchDialog(); });
@@ -419,7 +418,13 @@ for (const id of ['native-history-provider', 'native-history-age', 'native-histo
 }
 el('native-history-select').onclick = () => { nativeHistoryRange.reset(); for (const row of visibleNativeHistory(state?.conversationCleanup).slice(0, nativeHistoryLimit)) if (!row.blocked) selectedNativeHistory.add(row.key); renderNativeHistory(state?.conversationCleanup); };
 el('native-history-clear').onclick = () => { selectedNativeHistory.clear(); nativeHistoryRange.reset(); renderNativeHistory(state?.conversationCleanup); };
-el('native-history-more').onclick = () => { nativeHistoryLimit += 100; renderNativeHistory(state?.conversationCleanup); };
+el('native-history-list').addEventListener('scroll', () => {
+  const list = el('native-history-list'), value = state?.conversationCleanup;
+  if (list.hidden || !list.clientHeight || value?.status === 'loading' || value?.status === 'cleaning' || nativeDeletePending || value?.plan) return;
+  if (list.scrollHeight - list.scrollTop - list.clientHeight > 160 || visibleNativeHistory(value).length <= nativeHistoryLimit) return;
+  nativeHistoryLimit += 10;
+  renderNativeHistory(value);
+}, { passive: true });
 function deleteNativeHistory(request: { keys: string[]; before: number } | { filter: ConversationFilter } | { token: string }, scope: string) {
   if (nativeDeletePending || ('keys' in request && !request.keys.length) || !['ready'].includes(state?.conversationCleanup?.status ?? '')) return;
   nativeDeletePending = true; nativeDialog = { scope, startedAt: Date.now() };
@@ -1672,7 +1677,7 @@ function renderNativeHistory(value: UsageDashboardState['conversationCleanup']) 
   const selected = () => all.filter(row => selectedNativeHistory.has(row.key));
   const keys = new Set(all.filter(row => !row.blocked).map(row => row.key));
   if (scanned) for (const key of selectedNativeHistory) if (!keys.has(key)) selectedNativeHistory.delete(key);
-  for (const id of ['native-history-provider', 'native-history-age', 'native-history-before', 'native-history-year', 'native-history-archive', 'native-history-search', 'native-history-more', 'native-history-sort']) el<HTMLInputElement>(id).disabled = locked;
+  for (const id of ['native-history-provider', 'native-history-age', 'native-history-before', 'native-history-year', 'native-history-archive', 'native-history-search', 'native-history-sort']) el<HTMLInputElement>(id).disabled = locked;
   renderNativeYears(all);
   el<HTMLButtonElement>('native-history-select').disabled = locked || !visible.some(row => !row.blocked && !selectedNativeHistory.has(row.key));
   el<HTMLButtonElement>('native-history-clear').disabled = locked || !selectedNativeHistory.size;
@@ -1716,10 +1721,11 @@ function renderNativeHistory(value: UsageDashboardState['conversationCleanup']) 
       checkbox.setAttribute('aria-label', `Select ${row.provider} conversation: ${row.title}`);
       nativeHistoryRange.bind(checkbox, label, row.key, rangeRows, selectedNativeHistory, () => { renderNativeHistory(state?.conversationCleanup); [...list.querySelectorAll<HTMLInputElement>('input')].find(input => input.dataset.nativeKey === row.key)?.focus({ preventScroll: true }); });
       const icon = node('img', undefined, 'native-provider-icon'); icon.src = (row.provider === 'Codex' ? document.body.dataset.codexIcon : document.body.dataset.claudeIcon) ?? ''; icon.alt = '';
-      const copy = node('span', undefined, 'storage-history-copy'), title = node('strong', row.title), meta = node('small');
+      const copy = node('span', undefined, 'storage-history-copy'), heading = node('span', undefined, 'native-row-heading'), title = node('strong', row.title), meta = node('small');
       title.title = row.title; const project = row.project.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/');
-      meta.textContent = `${row.provider === 'Claude' ? 'Claude Code' : row.provider} · ${project}`; meta.title = row.project; copy.append(title, meta);
-      if (row.archived || row.blocked) { const badge = node('span', row.blocked ? 'Protected' : 'Archived', 'native-row-badge'); badge.title = row.blocked ?? 'Archived in Codex'; copy.append(badge); }
+      meta.textContent = `${row.provider === 'Claude' ? 'Claude Code' : row.provider} · ${project}`; meta.title = row.project; heading.append(title);
+      if (row.archived || row.blocked) { const badge = node('span', row.blocked ? 'Protected' : 'Archived', 'native-row-badge'); badge.title = row.blocked ?? 'Archived in Codex'; heading.append(badge); }
+      copy.append(heading, meta);
       label.classList.toggle('native-protected', !!row.blocked);
       const last = new Date(row.lastMessageAt ?? row.updatedAt);
       const date = node('span', `${row.lastMessageAt === undefined ? '~ ' : ''}${last.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`, 'native-row-date');
@@ -1728,7 +1734,6 @@ function renderNativeHistory(value: UsageDashboardState['conversationCleanup']) 
     }
     list.scrollTop = scroll;
   }
-  el('native-history-more').hidden = locked || visible.length >= rows.length;
   const plan = value?.plan; el('native-history-plan').hidden = !plan;
   const conversations = el('native-history-plan-conversations'), files = el('native-history-plan-files'); conversations.replaceChildren(); files.replaceChildren();
   if (plan) {

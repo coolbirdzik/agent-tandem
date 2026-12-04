@@ -131,6 +131,33 @@ describe('Settings usage dashboard', () => {
     render({ ...fixture, conversationCleanup: { ...fixture.conversationCleanup, status: 'error', error: 'Locked' } });
     expect(document.querySelector('#native-history-errors')!.textContent).toContain('Locked');
   });
+  it('loads more conversation rows near the scroll bottom and resets the batch when filtering', () => {
+    const old = Date.now() - 60 * 86400000;
+    const conversations = Array.from({ length: 115 }, (_, index) => ({ key: `Codex:${index}`, id: String(index), provider: 'Codex' as const,
+      title: `Chat ${index}`, project: '/repo', archived: false, updatedAt: old + index, bytes: 100, files: [] }));
+    const conversationCleanup = { status: 'ready' as const, roots: { Codex: '/codex', Claude: '/claude' }, conversations };
+    render({ ...value, conversationCleanup });
+    const list = document.querySelector<HTMLElement>('#native-history-list')!;
+    Object.defineProperties(list, { clientHeight: { value: 500 }, scrollHeight: { configurable: true, value: 6000 } });
+    const scroll = (top: number) => { list.scrollTop = top; list.dispatchEvent(new Event('scroll')); };
+    const count = () => list.querySelectorAll('input').length;
+    expect(document.querySelector('#native-history-more')).toBeNull();
+    expect(count()).toBe(100);
+    list.querySelector<HTMLInputElement>('input')!.click();
+    scroll(5000); expect(count()).toBe(100);
+    render({ ...value, conversationCleanup: { ...conversationCleanup, status: 'loading' } });
+    scroll(5400); expect(count()).toBe(100);
+    render({ ...value, conversationCleanup });
+    scroll(5400); expect(count()).toBe(110);
+    expect(list.scrollTop).toBe(5400);
+    expect(list.querySelector<HTMLInputElement>('input')!.checked).toBe(true);
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 12000 });
+    scroll(5400); expect(count()).toBe(110);
+    scroll(11400); expect(count()).toBe(115);
+    scroll(11500); expect(count()).toBe(115);
+    choose('native-history-provider', 'Codex'); expect(count()).toBe(100);
+    expect(list.querySelector<HTMLInputElement>('input')!.checked).toBe(false);
+  });
   it('follows a deletion in a result dialog from date reading to the kept and deleted lists', () => {
     const old = Date.now() - 60 * 86400000;
     const conversations = [{ key: 'Codex:a', id: 'a', provider: 'Codex' as const, title: 'Old chat', project: '/repo', archived: false, updatedAt: old, bytes: 2048, files: [] }];
@@ -485,7 +512,10 @@ describe('Settings usage dashboard', () => {
       expect(hint.hidden).toBe(false);
       expect(item.getAttribute('aria-describedby')).toBe(hint.id);
       expect(hint.querySelector('svg rect')).not.toBeNull();
-      expect([...hint.querySelectorAll('.quota-hover-plan')].some(e => e.textContent?.trim() === '5h')).toBe(true);
+      expect(hint.textContent).toContain('5-hour');
+      expect(hint.querySelector('.quota-window-badge')).toBeNull();
+      expect(hint.querySelector('svg')?.getAttribute('width')).toBe('222');
+      expect(hint.querySelector('svg')?.getAttribute('height')).toBe('6');
       expect(hint.querySelector('.codicon-zap')).toBeNull();
       for (const text of ['codex@example.test', 'Active', '36%', 'resets in 3h', '1 earned reset available', 'Full reset', 'SWITCH ACCOUNT', 'Work <acct> $(zap)', 'Refreshing…', 'Use 1 reset', 'Quick Accounts']) expect(hint.textContent).toContain(text);
       expect(hint.querySelector('a')).toBeNull();
