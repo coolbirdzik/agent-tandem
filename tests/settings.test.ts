@@ -597,7 +597,7 @@ describe('Settings usage dashboard', () => {
     document.querySelector<HTMLButtonElement>('[data-storage-page="restore"]')!.click();
     expect((document.querySelector('#storage-conversations-page') as HTMLElement).hidden).toBe(true);
     expect((document.querySelector('#storage-restore-page') as HTMLElement).hidden).toBe(false);
-    // Status, errors and Refresh serve Restore history; the policy list is App data only.
+    // Status, errors and Refresh serve Restore history; the policy list is Extension data only.
     expect((document.querySelector('#storage-extension-summary') as HTMLElement).hidden).toBe(false);
     expect((document.querySelector('#data-app') as HTMLElement).hidden).toBe(true);
     document.querySelector<HTMLButtonElement>('[data-storage-page="unused"]')!.click();

@@ -40,6 +40,12 @@ export class ReviewTree implements vscode.TreeDataProvider<ReviewNode>, vscode.D
       if (!request) throw new Error('Choose a pending change.');
       return vscode.commands.executeCommand(`agentTandem.${command}`, request);
     });
+    this.register('openFile', async node => {
+      if (!node || !this.isCurrent(node, this.state()) || node.kind !== 'file' || !node.path || node.files[0]?.kind === 'deleted') {
+        throw new Error('Choose a current workspace file.');
+      }
+      return vscode.commands.executeCommand('vscode.open', vscode.Uri.joinPath(vscode.Uri.file(node.request.project), node.path));
+    });
     this.register('conversation', async node => {
       if (!node || !this.isCurrent(node, this.state()) || !node.conversation) throw new Error('Choose a current conversation group.');
       return vscode.commands.executeCommand('agentTandem.openPreferredConversation', node.conversation);
@@ -84,6 +90,7 @@ export class ReviewTree implements vscode.TreeDataProvider<ReviewNode>, vscode.D
       item.tooltip = node.path;
       if (node.kind === 'file') {
         const file = node.files[0]!;
+        if (file.kind !== 'deleted') item.contextValue += ';openable';
         const parent = path.posix.dirname(file.path);
         item.description = this.mode === 'list' && parent !== '.' ? parent : undefined;
         item.tooltip = `${file.path}\n${file.kind}${file.binary ? ' · Binary' : ''}${file.additions !== undefined ? ` · +${file.additions} −${file.deletions ?? 0}` : ''}`;

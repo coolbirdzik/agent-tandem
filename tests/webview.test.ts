@@ -461,7 +461,9 @@ describe('Single tandem webview', () => {
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'acceptChanges', selection: { project: '/project', revision: 'groups' } });
     document.querySelector<HTMLButtonElement>('[data-focus-key="workspace-review:previewRevert"]')!.click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewRevert', selection: { project: '/project', revision: 'groups' } });
-    document.querySelector<HTMLButtonElement>('[data-focus-key="workspace-review:previewReview"]')!.click();
+    const viewAll = document.querySelector<HTMLButtonElement>('[data-focus-key="workspace-review:previewReview"]')!;
+    expect(viewAll.querySelector('.codicon-diff-multiple')).not.toBeNull();
+    viewAll.click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewReview', selection: { project: '/project', revision: 'groups' } });
     render({ ...state, review, screen: 'changes', reviewBusy: true });
     expect(document.querySelector<HTMLButtonElement>('[data-focus-key="workspace-review:acceptChanges"]')!.disabled).toBe(true);

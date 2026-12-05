@@ -52,7 +52,10 @@ export class ConversationTree implements vscode.TreeDataProvider<Node>, vscode.D
     }
     const c = node.conversation, pinned = this.pins().includes(c.key);
     const item = new vscode.TreeItem(c.title, vscode.TreeItemCollapsibleState.None);
-    item.id = c.key; item.iconPath = new vscode.ThemeIcon(c.provider === 'Claude' ? 'agent-tandem-claude' : 'agent-tandem-codex');
+    item.id = c.key;
+    item.iconPath = new vscode.ThemeIcon(
+      c.provider === 'Claude' ? 'agent-tandem-conversation-claude' : 'agent-tandem-conversation-codex',
+    );
     const minutes = Math.max(0, Math.floor((Date.now() - c.updatedAt) / 60000));
     item.description = minutes < 1 ? 'now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
     item.tooltip = `${c.title}\n${c.provider === 'Claude' ? 'Claude Code' : 'Codex'} · ${new Date(c.updatedAt).toLocaleString()}\n${c.cwd}`;

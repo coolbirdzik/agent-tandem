@@ -518,8 +518,7 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .preference-checkbox input { flex: none; margin: 0; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .account-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 0 0 20px; }
-.account-toolbar label, .conversation-search { display: grid; gap: 5px; font-size: 11px; color: var(--muted); }
-.conversation-search input { min-width: 220px; }
+.account-toolbar label { display: grid; gap: 5px; font-size: 11px; color: var(--muted); }
 .account-platforms { overflow-x: auto; }
 .account-platform small { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 12px; }
 .account-platform .provider-icon, .account-platform .account-app-mark { width: 16px; height: 16px; font-size: 15px; }
@@ -532,10 +531,10 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 #accounts-notice:empty, #cli-manager-status:empty { display: none; }
 .account-list-tools h2 { margin: 0; font-weight: 500; font-size: 14px; }
 .account-list-tools h2 span { margin-left: 8px; font-variant-numeric: tabular-nums; font-size: 11px; }
-.account-search { display: flex; align-items: center; gap: 8px; height: var(--tandem-control-height); color: var(--muted); border: 1px solid var(--line); border-radius: var(--tandem-radius-control); background: var(--vscode-input-background); padding: 0 8px; }
-.account-search:focus-within { outline: 1px solid var(--tandem-focus); }
-.account-search input { height: 100%; padding: 0; border: none; background: transparent; min-width: 0; width: 190px; }
-.account-search input:focus { outline: none; }
+.settings-search { display: flex; align-items: center; gap: 8px; height: var(--tandem-control-height); color: var(--muted); border: 1px solid var(--line); border-radius: var(--tandem-radius-control); background: var(--vscode-input-background); padding: 0 8px; }
+.settings-search:focus-within { outline: 1px solid var(--tandem-focus); }
+.settings-search input { height: 100%; padding: 0; border: none; background: transparent; min-width: 0; width: 190px; }
+.settings-search input:focus { outline: none; }
 .managed-account-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
 .managed-account { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; min-width: 0; background: var(--surface); transition: border-color 150ms; }
 .managed-account:hover { border-color: var(--vscode-inputOption-activeBorder, var(--tandem-focus)); }
@@ -611,7 +610,7 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-empty > .codicon { font-size: 28px; color: var(--muted); }
 .account-empty h3 { font-size: 17px; font-weight: 500; margin: 12px 0 6px; }
 .account-empty p { margin: 0 0 20px; }
-@media (max-width: 500px) { #managed-accounts .page-heading { flex-wrap: wrap; gap: 18px; } .account-search { width: 100%; } .account-search input { width: 100%; } .account-connection .account-toolbar label { width: 100%; } }
+@media (max-width: 500px) { #managed-accounts .page-heading { flex-wrap: wrap; gap: 18px; } .settings-search { width: 100%; } .settings-search input { width: 100%; } .account-connection .account-toolbar label { width: 100%; } }
 .quota-pace-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 24px; }
 .quota-pace-card > strong { display: block; font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums; margin: 8px 0 4px; }
 .quota-pace-card p { font-size: 11px; margin: 0; }
@@ -707,8 +706,8 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
   .chart-date { font-size: 10px; }
   .activity-panel, .accounts-panel { padding: 16px; }
   .tab-panel > .section { padding: 16px; }
-  .conversation-search { width: 100%; }
-  .conversation-search input { min-width: 0; width: 100%; }
+  #panel-conversations .settings-search { width: 100%; }
+  #panel-conversations .settings-search input { width: 100%; }
   .account-group { padding: 16px; }
   .account-group[data-active=true] { padding-top: 15px; }
   .provider-breakdown { gap: 16px; }

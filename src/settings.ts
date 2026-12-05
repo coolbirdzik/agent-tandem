@@ -385,7 +385,7 @@ function storagePage(value: string) {
   currentStoragePage = value;
   el('storage-conversations-page').hidden = value !== 'conversations';
   el('storage-extension-summary').hidden = value === 'conversations';
-  // The policy list belongs to App data; the status, errors and Refresh above it serve both tabs.
+  // The policy list belongs to Extension data; the status, errors and Refresh above it serve both tabs.
   el('data-intro').hidden = el('data-app').hidden = value !== 'unused';
   el('storage-restore-page').hidden = value !== 'restore'; el('storage-unused-page').hidden = value !== 'unused';
   datePickers.sync();
@@ -2011,7 +2011,7 @@ function renderStorageOverview(value: UsageDashboardState) {
     const level = storageUsageLevel(usage); health.dataset.level = level;
     const icon = node('span', undefined, `codicon codicon-${level === 'critical' ? 'error' : level === 'warning' ? 'warning' : 'database'}`); icon.setAttribute('aria-hidden', 'true');
     const text = node('div'); text.append(node('strong', usage.total === undefined ? 'Measuring extension data…' : `AgentTandem data · ${storageSize(usage.total)}`),
-      node('p', usage.error || (level === 'warning' || level === 'critical' ? `Above your ${storageSize(usage.warningBytes)} alert threshold. Open App data to see what uses the space and what is cleaned automatically.` : 'Snapshots, restore history, attachments and usage data stored by this extension.')));
+      node('p', usage.error || (level === 'warning' || level === 'critical' ? `Above your ${storageSize(usage.warningBytes)} alert threshold. Open Extension data to see what uses the space and what is cleaned automatically.` : 'Snapshots, restore history, attachments and usage data stored by this extension.')));
     const manage = node('button', 'Manage extension data', 'quiet'); manage.onclick = () => { storagePage('unused'); send('storage'); };
     health.replaceChildren(icon, text, manage);
   }

@@ -42,7 +42,9 @@ describe('native Conversations host', () => {
   it('uses provider glyphs and stable key routing and reflects shared pin changes', async () => {
     const { tree, setPins } = await fixture();
     const item = tree.getTreeItem({ conversation: codex, project: '/workspace' });
-    expect(item.iconPath).toMatchObject({ id: 'agent-tandem-codex' });
+    expect(item.iconPath).toMatchObject({ id: 'agent-tandem-conversation-codex' });
+    expect(tree.getTreeItem({ conversation: claude, project: '/workspace' }).iconPath)
+      .toMatchObject({ id: 'agent-tandem-conversation-claude' });
     expect(item.command).toMatchObject({ command: 'agentTandem.conversations.open', arguments: [codex.key] });
     expect(item.contextValue).toBe('conversation');
     setPins([codex.key]);

@@ -192,9 +192,9 @@ Open **Settings → Preferences** to show both agents, the selected chat agent, 
 
 Open **Settings → Storage** to see what agent history takes up and how much cleanup has reclaimed.
 
-The **App data** tab shows AgentTandem's measured storage size and data categories, how each kind of saved data is cleaned up, and previews of the files available for cleanup. AgentTandem checks its own data folder in the background every five minutes and refreshes after cleanup. Native Codex/Claude transcripts are managed in **Conversations**.
+The **Extension data** tab shows AgentTandem's measured storage size and data categories, how each kind of saved data is cleaned up, and previews of the files available for cleanup. AgentTandem checks its own data folder in the background every five minutes and refreshes after cleanup. Native Codex/Claude transcripts are managed in **Conversations**.
 
-At **1 GB** by default, the Storage page shows a warning and a notification offers **Manage storage**, which opens **App data**. Notifications appear at most once per day. Change **AgentTandem: Storage Warning MB** (`agentTandem.storageWarningMB`) in VS Code Settings. Set it to `0` to disable size warnings. Monitoring does not delete anything.
+At **1 GB** by default, the Storage page shows a warning and a notification offers **Manage storage**, which opens **Extension data**. Notifications appear at most once per day. Change **AgentTandem: Storage Warning MB** (`agentTandem.storageWarningMB`) in VS Code Settings. Set it to `0` to disable size warnings. Monitoring does not delete anything.
 
 Two headline cards stay visible on every Storage tab:
 
@@ -203,7 +203,7 @@ Two headline cards stay visible on every Storage tab:
 
 ![Storage overview with In use now and Freed so far cards above the conversation cleanup list](media/screenshots/storage.png)
 
-The **App data** tab lists each kind of data AgentTandem keeps with its size, a policy label and its main action:
+The **Extension data** tab lists each kind of data AgentTandem keeps with its size, a policy label and its main action:
 
 - **Review snapshots** are **cleaned automatically**. Snapshots and blobs that no tracking baseline, pending change, Undo, active capture or restore point refers to, for example after you accept changes, are removed once they are at least an hour old. A pass runs shortly after VS Code starts, every few hours and after you accept or revert, never during an agent turn or other storage work, and holds the storage lock only briefly. The first run can free a lot of space, so it shows one notification with the amount and a **Turn off auto-clean** button. Switch it off with **Clean automatically** here or `agentTandem.autoCleanReviewData`; **Clean now** runs it once, and **Preview unused files…** lists them first (the preview includes files from ten minutes old, the automatic pass only those over an hour).
 - **Restore points** follow a rolling **Size limit** for AgentTandem's data folder, 5 GB by default (`agentTandem.storageLimitGB`, 0 turns it off). Above it, unused review snapshots and then the oldest restore points are removed, oldest first, until the data is back to about 90% of the limit. Pending changes, tracking baselines, the last restore backup, token usage history, accounts and attachments are never removed to meet it. Codex and Claude Code chats are not counted.

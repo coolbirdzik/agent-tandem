@@ -20,6 +20,9 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Changed
 
+- The usage dashboard’s **Conversations** search matches the **Saved accounts** search, with a search icon and a prompt to find a conversation or project.
+- Renamed the **App data** tab in **Storage** to **Extension data** to make clear that it shows storage used by AgentTandem.
+
 - **Add account** opens a dialog using the existing modal style. It closes after the account action finishes successfully and shows errors inside the dialog for retry.
 - Dashboard **Overview** account cards group actions in a horizontal row matching Accounts, with **View usage** first and **Assign history** beside it.
 - **Tokens per 1% quota** account cards show **5-hour** text instead of the 5h icon.
@@ -28,17 +31,17 @@ Historical release dates and boundaries are reconstructed from package version c
 
 - Native Conversations uses the comment-discussion icon in the sidebar and standalone tabs.
 - Dashboard summary cards appear inside **Overview**, below the tab bar, and are hidden on the other dashboard tabs.
-- Native Conversations section titles show an icon only for **Pinned**.
+- Native Conversations uses smaller Codex and Claude Code icons in conversation rows and shows a section icon only for **Pinned**.
 - Native Review group titles are shortened to **Shared** and **Unassigned**.
 - Native Review uses a dedicated diff icon, matching Native Conversations’ SVG icon styling.
 - Native Review conversation groups show their Codex or Claude Code provider icon.
 - Review menu labels omit the **AgentTandem:** prefix; commands keep their AgentTandem category in the Command Palette.
-- Native Review’s **Revert all changes** action uses the custom discard-all icon in light and dark themes.
+- Native Review file rows offer **Open file** with a go-to-file icon. Click a file row to view its diff. **View changes** uses a multi-file diff icon on groups. Both Review sidebars use the multi-file diff icon for **View all**, and Native Review uses the themed discard-all icon for **Revert group** and **Revert all changes**.
 - **Review latest** is now an icon-only button in the Review header, immediately before Refresh.
 - Review keeps its original webview in the Agent Tandem sidebar. Use **Open native review** in the Review header to open the native sidebar panel with a diff icon, **View as Tree / View as List**, and workspace-specific layout persistence. Native file rows show change status only at the end; **Review Latest Changes** has its own menu section above bulk actions. Native Revert uses a confirmation, and Undo remains in its menu.
 - The dashboard’s **CLIs** page separates Codex and Claude Code into tabs, with **Scan**, **Check versions**, and **Add** at the end of the tab bar. Diagnostics follow the selected provider, and installation cards use a single expand arrow on the right.
 - Dashboard navigation now uses a collapsible sidebar with Dashboard, Accounts, CLIs, Preferences, and Storage. Collapsed entries show their titles on hover, and **Open Chat** is in the dashboard editor’s **⋯** menu.
-- Buttons with icons use tighter, consistent icon padding and label gaps. Dashboard navigation keeps icons aligned when collapsed or expanded, removes the sidebar branding, and shows the app icon on the editor tab.
+- Buttons with icons use tighter, consistent icon padding and label gaps. Dashboard navigation keeps icons aligned when collapsed or expanded, removes the sidebar branding, and shows the extension icon on the editor tab.
 - Storage conversation history shows 10 more rows automatically as you scroll, replacing the **Show more** button.
 - Conversation cleanup shows Archived and Protected chips beside each conversation title for more compact rows.
 - Dashboard, Accounts, Preferences, chat, and Review share compact controls and theme colors. Filters and tabs use the sidebar’s neutral selection, and Review’s file and block actions use the same accent. Dashboard filters wrap, Refresh stays in the header, and charts leave room for value labels. Narrow Review panels keep the file picker visible, and image comparisons offer an **Actual size** toggle.
@@ -53,7 +56,7 @@ Historical release dates and boundaries are reconstructed from package version c
 - **Manage CLIs** now includes **Diagnostics**. Set a provider’s **Default** to **Automatic** or a saved installation, and use **This project** to inherit the default or replace an existing PATH override. **Choose Codex CLI** and **Choose Claude Code CLI** offer the same project choices, with unavailable installations disabled.
 - Dashboard and Review share the chat picker style, and dashboard date fields use a themed calendar. Preferences groups settings into **Status bar**, **Dashboard**, and **Extension tools**. Panel headers and settings descriptions are more compact, with **Refresh** on the right in Conversations, Review, and Manage CLIs.
 - Status bar hovers put pending files first for Review and show quota reset and earned-reset expiry countdowns for Codex and Claude Code. The Preferences preview matches the live quota hover.
-- **Review snapshots** in **Storage → App data** now has one **Clean all review data…** button that removes every review snapshot, restore point and change tracking copy. Your code and chat messages stay, and change tracking stops in every tracked project. The row says how much change tracking is holding, since **Clean now** only removes data nothing uses. Clearing pending review is a checkbox inside the preview; the three preset buttons under the technical breakdown are gone.
+- **Review snapshots** in **Storage → Extension data** now has one **Clean all review data…** button that removes every review snapshot, restore point and change tracking copy. Your code and chat messages stay, and change tracking stops in every tracked project. The row says how much change tracking is holding, since **Clean now** only removes data nothing uses. Clearing pending review is a checkbox inside the preview; the three preset buttons under the technical breakdown are gone.
 - Storage deletions show numbered steps (check references, update history, remove files, refresh totals). Steps that wait show elapsed time and what is happening, file removal shows space freed and time left, and the result shows how much space was freed. Steps do not animate when reduced motion is on.
 
 ### Removed
@@ -75,7 +78,7 @@ Historical release dates and boundaries are reconstructed from package version c
 - Checkboxes across Preferences, Storage, and chat questions share rounded styling and focus rings, with consistent sizing and centered label alignment.
 - Dashboard pages show scroll shadows below pinned tab bars instead of around the outer page. The Codex icon in CLIs follows the same theme styling as Accounts.
 - Codex and Claude sign-in changes detected from terminals or other windows now offer **Restart Extension Host**, including signing in, signing out, and changing authentication methods. Account switches in AgentTandem use the same prompt without duplicate notifications on refresh.
-- Storage summary text and the App data notice match Dashboard cards, and **View usage** uses the standard button height.
+- Storage summary text and the **Extension data** notice match Dashboard cards, and **View usage** uses the standard button height.
 - Storage’s Conversations tab uses the same content width as the other Dashboard tabs.
 - Accounts, CLIs, and Storage child tab bars match Dashboard’s padding, content spacing, and tab gaps, including in narrow panels. CLIs no longer leaves an empty status-message gap above its provider tabs.
 - Single-line inputs and search fields match the height of buttons and selection triggers across the sidebar, Dashboard, Accounts, and dialogs.
@@ -615,7 +618,7 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.54...HEAD
+[Unreleased]: https://github.com/nh-kng/agent-tandem/compare/0021366a4263ec2ab7cdb8314839dac97a92d1d9...HEAD
 [0.1.50]: https://github.com/nh-kng/agent-tandem/compare/9aa7bba7a77259fe1280cd7e6e6469053216ab67...30c2c28e53ddb2479b0b41bf4ded121908230f03
 [0.1.49]: https://github.com/nh-kng/agent-tandem/compare/638a3a648243f46c0eab9fe835ec7698e97157ad...9aa7bba7a77259fe1280cd7e6e6469053216ab67
 [0.1.48]: https://github.com/nh-kng/agent-tandem/compare/731b062092e8a8a8bfc647c37f1711a777e1fbe9...638a3a648243f46c0eab9fe835ec7698e97157ad

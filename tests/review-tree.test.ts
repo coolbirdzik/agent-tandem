@@ -125,6 +125,10 @@ describe('Native Review provider', () => {
   it('routes exact group/file selections and rejects stale rows after a revision or project change', async () => {
     const { tree, state, report } = fixture();
     const group = tree.getChildren()[0]!, leaf = group.children[0]!;
+    await host.handlers.get('agentTandem.reviewTree.openFile')!(leaf);
+    expect(host.execute).toHaveBeenLastCalledWith('vscode.open', expect.objectContaining({ fsPath: '/project/' + leaf.path }));
+    await host.handlers.get('agentTandem.reviewTree.open')!(leaf);
+    expect(host.execute).toHaveBeenLastCalledWith('agentTandem.previewReview', leaf.request);
     await host.handlers.get('agentTandem.reviewTree.accept')!(leaf);
     expect(host.execute).toHaveBeenLastCalledWith('agentTandem.acceptChanges', leaf.request);
     await host.handlers.get('agentTandem.reviewTree.revert')!(group);

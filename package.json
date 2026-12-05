@@ -76,6 +76,20 @@
           "fontCharacter": "\\E002"
         }
       },
+      "agent-tandem-conversation-codex": {
+        "description": "AgentTandem Codex conversation row icon",
+        "default": {
+          "fontPath": "./media/conversation-icons.ttf",
+          "fontCharacter": "\\E001"
+        }
+      },
+      "agent-tandem-conversation-claude": {
+        "description": "AgentTandem Claude Code conversation row icon",
+        "default": {
+          "fontPath": "./media/conversation-icons.ttf",
+          "fontCharacter": "\\E002"
+        }
+      },
       "agent-tandem-quota-window-5h": {
         "description": "AgentTandem boxed five-hour quota window",
         "default": {
@@ -488,7 +502,14 @@
         "command": "agentTandem.reviewTree.open",
         "title": "View changes",
         "category": "AgentTandem Review",
-        "icon": "$(diff)",
+        "icon": "$(diff-multiple)",
+        "enablement": "agentTandem.reviewHasFiles"
+      },
+      {
+        "command": "agentTandem.reviewTree.openFile",
+        "title": "Open file",
+        "category": "AgentTandem Review",
+        "icon": "$(go-to-file)",
         "enablement": "agentTandem.reviewHasFiles"
       },
       {
@@ -502,7 +523,10 @@
         "command": "agentTandem.reviewTree.revert",
         "title": "Revert group",
         "category": "AgentTandem Review",
-        "icon": "$(discard)",
+        "icon": {
+          "light": "media/discard-all-light.svg",
+          "dark": "media/discard-all-dark.svg"
+        },
         "enablement": "agentTandem.reviewCanDecide"
       },
       {
@@ -535,7 +559,7 @@
         "command": "agentTandem.reviewTree.openAll",
         "title": "View all changes",
         "category": "AgentTandem Review",
-        "icon": "$(diff)",
+        "icon": "$(diff-multiple)",
         "enablement": "agentTandem.reviewHasFiles"
       },
       {
@@ -937,6 +961,10 @@
           "when": "false"
         },
         {
+          "command": "agentTandem.reviewTree.openFile",
+          "when": "false"
+        },
+        {
           "command": "agentTandem.reviewTree.accept",
           "when": "false"
         },
@@ -1043,9 +1071,9 @@
           "group": "1_review@3"
         },
         {
-          "command": "agentTandem.reviewTree.open",
-          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/",
-          "group": "inline@1"
+          "command": "agentTandem.reviewTree.openFile",
+          "when": "view == agentTandem.review && viewItem =~ /^file(;|$)/ && viewItem =~ /;openable(;|$)/",
+          "group": "inline@0"
         },
         {
           "command": "agentTandem.reviewTree.revertFile",

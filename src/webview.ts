@@ -550,7 +550,7 @@ function renderConversationChanges(state: ViewState, disabled: boolean) {
   bulk.setAttribute('role', 'group'); bulk.setAttribute('aria-label', 'Workspace review actions');
   const requestAll = (): ReviewRequest => ({ project: state.project!, revision: review!.revision });
   for (const [type, label, mark, description] of [
-    ['previewReview', 'View all', 'diff', 'View all pending workspace changes in the editor'],
+    ['previewReview', 'View all', 'diff-multiple', 'View all pending workspace changes in the editor'],
     ['previewRevert', 'Revert all', 'discard-all', 'Preview reverting all pending workspace changes across conversation groups'],
     ['acceptChanges', 'Accept all', 'check-all', 'Keep the code and mark all pending workspace changes reviewed across conversation groups'],
   ]) {
