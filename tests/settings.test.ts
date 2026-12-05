@@ -563,7 +563,15 @@ describe('Settings usage dashboard', () => {
     const visible = (id: string) => { for (let node: HTMLElement | null = document.getElementById(id); node; node = node.parentElement) if (node.hidden) return false; return true; };
     expect(visible('storage-error')).toBe(true); expect(document.querySelector('#storage-error')!.textContent).toContain('Saved history changed');
     expect(visible('storage-refresh')).toBe(true); expect(visible('storage-clean-all')).toBe(true); expect(visible('data-policies')).toBe(false);
+    const refresh = document.querySelector<HTMLButtonElement>('.storage-toolbar #storage-refresh')!;
+    expect(document.querySelector('.storage-toolbar #storage-clean-all')!.textContent).toBe('Cleanup');
+    refresh.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage' });
+    document.querySelector<HTMLButtonElement>('[data-storage-page="conversations"]')!.click();
+    expect(visible('storage-refresh')).toBe(true); expect(visible('storage-clean-all')).toBe(false);
+    refresh.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'scanConversations' });
     document.querySelector<HTMLButtonElement>('[data-storage-page="unused"]')!.click();
+    expect(visible('storage-clean-all')).toBe(true);
+    refresh.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage' });
     render({ ...value, storage: { status: 'ready', root: 'root', categories: [] }, autoClean: { enabled: true, running: false, total: { bytes: 0, conversations: 0, files: 0, runs: 0 }, error: 'Snapshot storage is still in use.' } });
     const review = document.querySelector<HTMLElement>('[data-policy="review"]')!;
     expect(review.textContent).toContain('Cleanup blocked'); expect(review.textContent).not.toContain('Cleaned automatically'); expect(review.textContent).toContain('could not finish: Snapshot storage is still in use.');
@@ -793,6 +801,8 @@ describe('Settings usage dashboard', () => {
       const hint = document.querySelector<HTMLElement>('#tandem-hover-hint')!;
       expect(hint.hidden).toBe(false);
       expect(item.getAttribute('aria-describedby')).toBe(hint.id);
+      expect(hint.querySelector('img.quota-hover-avatar')?.getAttribute('src')).toBe(resources.codex);
+      expect(hint.querySelector('.quota-hover-reset .codicon-clock')).not.toBeNull();
       expect(hint.querySelector('svg rect')).not.toBeNull();
       expect(hint.textContent).toContain('5-hour');
       expect(hint.querySelector('.quota-window-badge')).toBeNull();
@@ -1131,20 +1141,24 @@ describe('Settings usage dashboard', () => {
   });
   it('opens conversation usage details, respects dashboard filters and safely renders native titles', () => {
     const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
-    const codex = row('2026-10-13', 'Codex', 'codex-model', 1200), claude = row('2026-10-13', 'Claude', 'claude-model', 2400);
+    const codex = row('2026-10-13', 'Codex', 'codex-model', 1200), claude = { ...row('2026-10-13', 'Claude', 'claude-model', 2400), accountSource: 'matched' as const };
     render({ ...value, conversationTitles: { 'Codex:one': '<img src=x onerror=alert(1)>', 'Claude:two': 'Fix dashboard' }, data: { ...value.data!, days: [codex, claude], conversations: [
       { key: 'Codex:one', id: 'one', provider: 'Codex', project: 'L:/one', firstAt: now - 600000, lastAt: now, days: [codex] },
       { key: 'Claude:two', id: 'two', provider: 'Claude', project: 'L:/two', firstAt: now - 1200000, lastAt: now, days: [claude] },
     ] } });
     expect(document.querySelectorAll('#conversation-breakdown tbody tr')).toHaveLength(2);
     const link = document.querySelector<HTMLButtonElement>('#conversation-breakdown tbody tr:first-child button')!; link.click();
-    expect(document.querySelector<HTMLElement>('#conversation-detail')!.hidden).toBe(false);
+    const detail = document.querySelector<HTMLDialogElement>('#conversation-detail')!;
+    expect(detail.open).toBe(true);
+    expect(Array.from(detail.querySelectorAll('.actions button'), button => button.textContent)).toEqual(['Close', 'Assign this conversation']);
     expect(document.querySelector('#conversation-title')!.textContent).toBe('Fix dashboard');
+    expect(document.querySelector('#conversation-meta')!.textContent).toMatch(/^L:\/two · .* → /);
+    expect(document.querySelector('#conversation-meta')!.textContent).not.toContain('Matched from quota changes');
     expect(document.querySelector('#conversation-totals strong')!.getAttribute('title')).toBe('2,400');
     expect(document.querySelector('#conversation-quota')!.textContent).toContain('120 tokens / min');
     expect(document.querySelector('#conversation-models')!.textContent).toContain('claude-model');
     choose('filter-provider', 'Codex'); expect(document.querySelectorAll('#conversation-breakdown tbody tr')).toHaveLength(1);
-    expect(document.querySelector<HTMLElement>('#conversation-detail')!.hidden).toBe(true);
+    expect(detail.open).toBe(false);
     document.querySelector<HTMLButtonElement>('#conversation-breakdown button')!.click(); expect(document.querySelector('#conversation-title img')).toBeNull();
     const search = document.querySelector<HTMLInputElement>('#conversation-search')!; search.value = 'missing'; search.dispatchEvent(new Event('input'));
     expect(document.querySelectorAll('#conversation-breakdown tbody tr')).toHaveLength(0);
@@ -1335,6 +1349,9 @@ describe('Settings usage dashboard', () => {
     expect(latestCell(document, 'start').textContent).toContain('Partial');
     expect(document.querySelector('.quota-interval-chart')?.textContent).toContain('100% start not observed');
     expect(document.querySelector('.quota-interval-chart')?.textContent).toContain('70% → 60%');
+    expect([...document.querySelectorAll('.quota-chart-axis span')].map(label => label.textContent)).toEqual(['0%', '100% remaining']);
+    expect(document.querySelector<HTMLElement>('.quota-interval-remaining')?.style.width).toBe('60%');
+    expect(document.querySelector<HTMLElement>('.quota-interval-delta')?.style.width).toBe('10%');
     expect(document.querySelector('#quota-estimates')?.textContent).toMatch(/≈ 6[kK] tokens left/);
   });
   it('shows persisted API baseline progress and then the API ratio without local attribution', () => {
@@ -1447,23 +1464,29 @@ describe('Settings usage dashboard', () => {
   });
   it('lets the storage heading choose what to clean up and confirms it from the same preview', () => {
     const histories = [{ id: 'one', projectId: 'one', project: 'project', label: 'Codex:one', kind: 'checkpoints' as const, count: 3, bytes: 1, reclaimable: 1, createdAt: 1, updatedAt: 2 }];
-    const button = document.querySelector<HTMLButtonElement>('#storage-clean-all')!, chooser = document.querySelector<HTMLElement>('#storage-clean-choices')!;
+    const button = document.querySelector<HTMLButtonElement>('#storage-clean-all')!, chooser = document.querySelector<HTMLDialogElement>('#storage-clean-choices')!;
     const review = document.querySelector<HTMLButtonElement>('#storage-clean-review')!;
     const kind = (name: string) => document.querySelector<HTMLInputElement>(`input[data-clean-kind="${name}"]`)!;
     render({ ...value, storage: { status: 'ready', root: 'root', histories: [], cleanable: { files: 0, bytes: 0 } } }); expect(button.disabled).toBe(true);
     const storage = { status: 'ready' as const, root: 'root', histories, cleanable: { files: 2, bytes: 2048 } };
-    render({ ...value, storage }); expect(button.disabled).toBe(false); expect(chooser.hidden).toBe(true);
-    button.click(); expect(chooser.hidden).toBe(false); expect(button.getAttribute('aria-expanded')).toBe('true');
+    render({ ...value, storage }); expect(button.disabled).toBe(false); expect(chooser.open).toBe(false);
+    document.querySelector<HTMLButtonElement>('[data-page="storage"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-storage-page="unused"]')!.click();
+    button.click(); expect(chooser.open).toBe(true);
+    chooser.dispatchEvent(new Event('cancel', { cancelable: true })); expect(chooser.open).toBe(false);
+    expect(document.activeElement).toBe(button);
+    button.click(); expect(chooser.open).toBe(true);
     expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'previewCleanAll' }));
     expect(kind('checkpoints').checked).toBe(true); expect(kind('unused').checked).toBe(true);
     expect(kind('undo').disabled).toBe(true); expect(chooser.textContent).toContain('3 restore points in 1 conversation');
     kind('unused').click(); expect(kind('unused').checked).toBe(false);
-    review.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewCleanAll', value: { kinds: ['checkpoints'] } });
     kind('checkpoints').click(); expect(review.disabled).toBe(true);
-    kind('checkpoints').click(); kind('unused').click();
+    kind('checkpoints').click();
+    review.click(); expect(chooser.open).toBe(false);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewCleanAll', value: { kinds: ['checkpoints'] } });
     const historyPlan = { token: 'chosen', createdAt: Date.now(), histories, records: [], files: [], bytes: 0, kinds: ['checkpoints' as const, 'unused' as const] };
     render({ ...value, storage: { ...storage, historyPlan } });
-    expect(chooser.hidden).toBe(true); expect(button.disabled).toBe(true);
+    expect(chooser.open).toBe(false); expect(button.disabled).toBe(true);
     expect(document.querySelector('#storage-history-plan-heading')!.textContent).toBe('Clean up message checkpoints and unused snapshots');
     expect(document.querySelector('#storage-history-impact')!.textContent).toContain('Every message checkpoint will be permanently unavailable');
     expect(document.querySelector('#storage-history-impact')!.textContent).not.toContain('restore backup');
@@ -1546,18 +1569,44 @@ describe('Settings usage dashboard', () => {
     render({ ...value, data: { ...value.data!, files: value.data!.files + 1 } });
     expect(document.querySelector('#period-breakdown tr.model-row')).not.toBe(row);
   });
-  it('shows storage location, cleanup preview and failures, and sends only the approved preview token', () => {
-    render({ ...value, storage: { status: 'ready', root: 'C:/profile/globalStorage/agent-tandem', total: 4096, categories: [{ label: 'Review snapshots & tracking', bytes: 4096, files: 3 }], cleanable: { bytes: 1024, files: 1 }, plan: { token: 'preview', createdAt: Date.now(), bytes: 1024, files: [{ relative: 'reviews/history/blobs/old', bytes: 1024, modified: 0, changed: 0, inode: 1 }] } } });
-    postMessage.mockClear(); document.querySelector<HTMLButtonElement>('[data-page="storage"]')!.click();
-    expect(document.querySelector<HTMLElement>('#storage')!.hidden).toBe(false); expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage', value: undefined });
+  it('opens the shared cleanup picker from the unused-files card and shows cleanup failures', () => {
+    const histories = [{ id: 'one', projectId: 'one', project: 'project', label: 'Codex:one', kind: 'checkpoints' as const, count: 1, bytes: 1024, reclaimable: 1024, createdAt: 1, updatedAt: 2 }];
+    render({ ...value, storage: { status: 'ready', root: 'C:/profile/globalStorage/agent-tandem', histories, cleanable: { bytes: 1024, files: 1 } } });
+    postMessage.mockClear();
+    document.querySelector<HTMLButtonElement>('[data-page="storage"]')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage', value: undefined });
+    document.querySelector<HTMLButtonElement>('[data-storage-page="unused"]')!.click();
     expect(document.querySelector('#storage-path')!.textContent).toContain('globalStorage');
-    expect(document.querySelector('#storage-plan-files')!.textContent).toContain('reviews/history/blobs/old');
-    expect(document.querySelector('#storage')!.textContent).toContain('checkpoints');
-    document.querySelector<HTMLButtonElement>('#storage-clean')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'cleanup', value: { token: 'preview' } });
+
+    const preview = document.querySelector<HTMLButtonElement>('#storage-preview')!;
+    const chooser = document.querySelector<HTMLDialogElement>('#storage-clean-choices')!;
+    const checked = () => [...chooser.querySelectorAll<HTMLInputElement>('input:checked')].map(input => input.dataset.cleanKind);
+    expect(preview.closest('.storage-card')!.textContent).toContain('Clean up unused files');
+    preview.click();
+    expect(chooser.open).toBe(true);
+    expect(checked()).toEqual(['unused']);
+    document.querySelector<HTMLInputElement>('input[data-clean-kind="checkpoints"]')!.click();
+    document.querySelector<HTMLButtonElement>('#storage-clean-choices-cancel')!.click();
+    expect(document.activeElement).toBe(preview);
+    preview.click();
+    expect(checked()).toEqual(['unused']);
+    document.querySelector<HTMLButtonElement>('#storage-clean-review')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewCleanAll', value: { kinds: ['unused'] } });
+    expect(document.querySelector('#storage-plan')).toBeNull();
+
+    const historyPlan = { token: 'unused-preview', createdAt: Date.now(), histories: [], records: [], kinds: ['unused' as const], bytes: 1024,
+      files: [{ relative: 'reviews/history/blobs/old', bytes: 1024, modified: 0, changed: 0, inode: 1 }] };
+    render({ ...value, storage: { status: 'ready', root: 'root', histories, cleanable: { files: 1, bytes: 1024 }, historyPlan } });
+    expect(document.querySelector('#storage-history-plan-heading')!.textContent).toBe('Clean up unused snapshots');
+    expect(document.querySelector('#storage-history-plan-summary')!.textContent).toBe('1.0 KB reclaimable · 1 snapshot file');
+    expect(document.querySelector('#storage-history-plan-files')!.textContent).toContain('reviews/history/blobs/old');
+    document.querySelector<HTMLButtonElement>('#storage-history-delete')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'deleteHistory', value: { token: 'unused-preview' } });
+
     render({ ...value, storage: { status: 'ready', root: 'root', total: 0, cleanable: { files: 0, bytes: 0 }, result: { removed: 1, bytes: 1024, skipped: 2, failures: ['locked: EBUSY'] } } });
     expect(document.querySelector('#storage-result')!.textContent).toContain('locked: EBUSY');
     expect(document.querySelector('#storage-result')!.textContent).toContain('2 changed or newly protected');
-    expect(document.querySelector<HTMLButtonElement>('#storage-clean')!.disabled).toBe(true);
+    expect(preview.disabled).toBe(true);
   });
   it('disables cleanup while loading or when metadata protection cannot be verified', () => {
     render({ ...value, storage: { status: 'loading', root: 'root' } });
@@ -1779,9 +1828,15 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#period-title')!.textContent).toBe('Monthly breakdown by model');
     expect(document.querySelectorAll('#period-breakdown tr.period-row')).toHaveLength(2);
     const toggle = document.querySelector<HTMLButtonElement>('#period-breakdown .period-toggle')!, models = document.querySelectorAll('#period-breakdown tr.model-row').length;
-    expect(toggle.getAttribute('aria-expanded')).toBe('true'); toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    toggle.closest('tr')!.querySelector<HTMLElement>('.quota-share-cell')!.click();
     expect(document.querySelectorAll('#period-breakdown tr.model-row').length).toBeLessThan(models);
-    expect(document.querySelector('#period-breakdown .period-toggle')!.getAttribute('aria-expanded')).toBe('false');
+    const collapsedToggle = document.querySelector<HTMLButtonElement>('#period-breakdown .period-toggle')!;
+    expect(collapsedToggle.getAttribute('aria-expanded')).toBe('false');
+    collapsedToggle.focus();
+    collapsedToggle.click();
+    expect(document.activeElement?.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(models);
     document.getElementById('period-toggle-all')!.click(); expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(0);
     document.getElementById('period-toggle-all')!.click(); expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(models);
     choose('filter-group', 'week'); expect(document.querySelector('#period-caption')!.textContent).toContain('Monday');
@@ -1792,6 +1847,9 @@ describe('Settings usage dashboard', () => {
   });
   it('edits preferences through the host bridge and a repeated status-bar open returns to Dashboard', () => {
     render(); document.querySelector<HTMLButtonElement>('[data-page="preferences"]')!.click();
+    const sections = [...document.querySelectorAll('#preferences > section')];
+    expect(sections.map(section => section.querySelectorAll('.preference-card').length)).toEqual([1, 1, 1]);
+    expect(sections.map(section => section.querySelectorAll('.preference-card > .preference-row').length)).toEqual([9, 1, 2]);
     const toggle = document.getElementById('show-status-quota') as HTMLInputElement; toggle.checked = false; toggle.dispatchEvent(new Event('change'));
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { showQuotaInStatusBar: false } });
     choose('default-grouping', 'month'); expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { grouping: 'month' } });

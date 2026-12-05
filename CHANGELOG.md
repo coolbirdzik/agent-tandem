@@ -20,13 +20,29 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Changed
 
+- Each **Preferences** section uses one card with dividers between settings. In **Extension tools**, **All extension settings** sits at the right edge of the **VS Code settings** row, centered beside its title and description.
+- The **Storage** tab bar has a **Refresh** button for the selected tab. **Cleanup** opens a dialog to choose what to clean on **Restore history** and **Extension data**.
+- The **AgentTandem data** card shows the path beneath **Data folder** in the dashboard accent color and places action buttons at the bottom right of each row.
+- The **Clean up unused files** card in **Storage → Extension data** opens the shared cleanup dialog with only **Unused snapshots** selected.
+- **Restore history** and **Extension data** show the storage status only while loading or cleaning up.
+- In **Storage → Conversations**, the match and protected counts appear below the selection title, with **Select visible** centered vertically beside both rows. The bottom bar shows the selected count, size, and actions when conversations are selected.
+- Conversation filters share a card with **Delete all matching** beside the explanation at the bottom.
+
+- Cards within dashboard sections use the same spacing as Preferences.
+- Removed the divider above **Data & pricing details** in the dashboard.
+- In **Details**, each API token activity metric has its own card. Reporting coverage and the **View local breakdown** shortcut share a separate card.
+- The **Quota**, **Conversations**, and **Details** tabs use shared section headings above their content and remove the outer borders around section groups. The estimated API cost summary in **Details** has its own card.
+- The dashboard’s activity chart and **Account overview** use standard section headings, with descriptions directly below their titles and the activity heading above the chart card.
 - The usage dashboard’s **Conversations** search matches the **Saved accounts** search, with a search icon and a prompt to find a conversation or project.
+- Dashboard conversation rows show the provider icon, title, and provider and project together. Click anywhere on a row to open its usage details in a dialog, with **Close** and **Assign this conversation** in the footer. The dialog header shows the conversation title, project, and dates.
+- Click anywhere on a period row in the dashboard’s breakdown by model to expand or collapse it. The quota estimate column no longer has a vertical divider.
 - Renamed the **App data** tab in **Storage** to **Extension data** to make clear that it shows storage used by AgentTandem.
 
 - **Add account** opens a dialog using the existing modal style. It closes after the account action finishes successfully and shows errors inside the dialog for retry.
 - Dashboard **Overview** account cards group actions in a horizontal row matching Accounts, with **View usage** first and **Assign history** beside it.
 - **Tokens per 1% quota** account cards show **5-hour** text instead of the 5h icon.
 - Usage progress bars in account views and the status bar’s progress style show **5-hour** and **weekly** text instead of period icons. Other period icons are unchanged.
+- Quota reset countdowns in the status bar and its preview read `· in 56m`.
 - Account cards and quota hovers show email and plan together, with provider and account details beneath. Active cards use an accent top border and an **Active** chip; Quota hovers use a compact two-line heading with larger provider logos; Codex icons match the monochrome icons elsewhere.
 
 - Native Conversations uses the comment-discussion icon in the sidebar and standalone tabs.
@@ -70,6 +86,15 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Fixed
 
+- The status bar preview hover displays the provider logo and aligns each reset clock with its countdown text.
+- Shift-clicking a conversation row selects or clears a range while skipping protected conversations.
+- In **Storage → Conversations**, selecting an age under **Last message** activates **Old chats** or keeps **Archived** selected when browsing archived chats.
+- The **Technical breakdown** in **Storage → Extension data** shows a single chevron when expanded or collapsed and uses the same 8 px spacing between cards and above the table as other sections.
+- The **Restore points** size limit matches other Dashboard inputs and hides the browser’s spinner arrows.
+
+- The usage dashboard keeps the chart and provider totals aligned when switching between empty results and results with a model legend.
+- The recorded quota cycle bar reads from 0% to 100% remaining and uses separate colors for the remaining quota and the drop recorded during the cycle.
+- The quota estimate summary reflows from one to two to four columns as the card widens, keeping four stats in a 2×2 grid at intermediate widths.
 - Account quota cards show `0% / hour` after a reset or while a measured usage rate is unavailable, instead of leaving the rate blank.
 - Native Conversations uses the unpin icon for **Unpin conversation**.
 - Native sidebar and standalone tab badges count only pending Review changes; Conversations no longer adds a conversation-history badge.

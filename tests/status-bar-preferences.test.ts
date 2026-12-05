@@ -23,7 +23,7 @@ it('follows the conversation provider in active mode', () => {
 });
 it('customizes text and field order while retaining all quota and banked reset details on hover', () => {
   const status = quotaStatuses(state, statusBarPreferences({ providers: 'codex', fields: ['account', 'plan', 'reset', 'quota'], quotaWindows: 'main' }))[0]!;
-  expect(status.text).toContain('$(agent-tandem-codex) codex@test · plus · $(agent-tandem-quota-window-5h) 75% $(watch)'); expect(status.text).not.toContain('reset'); expect(status.text).not.toContain('Reserve'); expect(status.text).not.toContain('banked');
+  expect(status.text).toContain('$(agent-tandem-codex) codex@test · plus · $(agent-tandem-quota-window-5h) 75% · in '); expect(status.text).not.toContain('reset'); expect(status.text).not.toContain('Reserve'); expect(status.text).not.toContain('banked');
   expect(status.tooltip).toContain('Reserve: 100% remaining'); expect(status.tooltip).toContain('Banked resets: 2 available');
   expect(quotaStatuses(state, statusBarPreferences({ fields: [] }))[1]!.text).toBe('$(agent-tandem-claude)');
 });
@@ -34,9 +34,9 @@ it('puts each reset countdown on its own quota window in compact styles and keep
   const now = Date.now(), windows = [{ id: '5h', label: '5h', usedPercent: 25, resetsAt: now + 134 * 60000 + 30000 }, { id: '7d', label: '7d', usedPercent: 60, resetsAt: now + (3 * 1440 + 240) * 60000 + 30000 }];
   const accounts = { Codex: { status: 'ready' as const, quota: { status: 'available' as const, windows } } };
   const show = (style: 'compact' | 'minimal' | 'text', fields: ('quota' | 'reset')[] = ['quota', 'reset']) => quotaStatuses({ accounts }, statusBarPreferences({ providers: 'codex', style, fields }))[0]!.label;
-  expect(show('compact')).toBe('$(agent-tandem-quota-window-5h) 75% $(watch)2h14m · $(agent-tandem-quota-window-7d) 40% $(watch)3d4h');
-  expect(show('minimal')).toBe('$(agent-tandem-quota-level-6)$(agent-tandem-quota-level-3) 40% $(watch)3d4h');
-  expect(show('compact', ['reset'])).toBe('$(agent-tandem-quota-window-5h) $(watch)2h14m · $(agent-tandem-quota-window-7d) $(watch)3d4h');
+  expect(show('compact')).toBe('$(agent-tandem-quota-window-5h) 75% · in 2h14m · $(agent-tandem-quota-window-7d) 40% · in 3d4h');
+  expect(show('minimal')).toBe('$(agent-tandem-quota-level-6)$(agent-tandem-quota-level-3) 40% · in 3d4h');
+  expect(show('compact', ['reset'])).toBe('$(agent-tandem-quota-window-5h) · in 2h14m · $(agent-tandem-quota-window-7d) · in 3d4h');
   expect(show('text')).toBe('5h 75% · 7d 40% · 5h reset 2h 14m · 7d reset 3d 4h');
 });
 it.each([[0, 'now'], [30000, '<1m'], [5 * 60000, '5m'], [60 * 60000, '1h'], [61 * 60000, '1h1m'], [25 * 3600000, '1d1h'], [2 * 86400000, '2d']] as const)('shortens a reset %s ms away to %s', (ms, text) => {

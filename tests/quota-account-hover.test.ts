@@ -28,7 +28,7 @@ describe('Account status hover', () => {
     expect(native).not.toContain('charts-blue'); expect(native).not.toContain('charts-green');
     const preview = quotaAccountHoverHtml('Codex', state, 'webview').split('\n\n')[0]!;
     expect(preview).toContain('<strong>one@example.test</strong>'); expect(preview).toContain('Codex · Personal · ChatGPT');
-    expect(preview).toContain('class="quota-hover-active"'); expect(preview).toContain('class="quota-hover-avatar" data-provider="Codex"');
+    expect(preview).toContain('class="quota-hover-active"'); expect(preview).toContain('<span class="quota-hover-avatar"></span>');
   });
   it('uses the canonical monochrome Codex SVG for each native hover theme', () => {
     for (const [theme, fill] of [['light', 'black'], ['dark', 'white']] as const) {

@@ -54,6 +54,10 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
     return `<span ${attributes}>&nbsp;${text}&nbsp;</span>`;
   };
   const windowLabel = (label: string) => escape(label.replace(/\b(5h|7d)\b/g, period => period === '5h' ? '5-hour' : 'weekly'));
+  const resetTime = (at: number) => {
+    const text = escape(resetSummary(at, now));
+    return webview ? `<span class="quota-hover-reset">$(clock) <span>${text}</span></span>` : `$(clock) ${text}`;
+  };
   // The Preferences hover is a non-interactive preview. Only the native tooltip
   // receives command URIs, generated from this fixed allowlist and encoded args.
   const action = (label: string, command: typeof quotaHoverCommands[number], args: unknown[] = [], button = false, title = '') => {
@@ -63,8 +67,9 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
   const busy = quotaAccountActionsBlocked(state);
   const blocks: string[] = [];
   // Markdown hovers strip font sizing. A sized image keeps the real provider mark legible.
-  const svg = provider === 'Codex' ? codexIcon.replace('fill="black"', `fill="${!webview && theme === 'dark' ? 'white' : 'black'}"`) : claudeIcon;
-  const providerIcon = `<img src="data:image/svg+xml;base64,${btoa(svg)}" width="24" height="24" align="middle" alt=""${webview ? ` class="quota-hover-avatar" data-provider="${provider}"` : ''}>`;
+  const svg = provider === 'Codex' ? codexIcon.replace('fill="black"', `fill="${theme === 'dark' ? 'white' : 'black'}"`) : claudeIcon;
+  const providerIcon = webview ? '<span class="quota-hover-avatar"></span>'
+    : `<img src="data:image/svg+xml;base64,${btoa(svg)}" width="24" height="24" align="middle" alt="">`;
   const display = accountHeading(provider, account, accountDisplayProfile(provider, account, state.managedAccounts)?.label, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded');
   const signedIn = account ? account.signedIn
     ? `<span ${webview ? 'class="quota-hover-active"' : 'style="color:var(--vscode-button-background);background-color:var(--vscode-editor-inactiveSelectionBackground);border-radius:4px;"'}>&nbsp;$(pass-filled) Active&nbsp;</span>`
@@ -75,7 +80,7 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
   if (windows.length) {
     const cells = windows.map(window => {
       const remaining = remainingOf(window.usedPercent), tone = quotaTone(window.usedPercent);
-      return `<td width="222" valign="top"><strong>${windowLabel(window.label)}</strong> · ${color(`<strong>${remaining}%</strong>`, tone)} ${color('left', 'muted')}<br>${meter(remaining, tone, webview)}<br>${window.resetsAt ? color(`$(clock) ${escape(resetSummary(window.resetsAt, now))}`, 'muted') : color('—', 'muted')}</td>`;
+      return `<td width="222" valign="top"><strong>${windowLabel(window.label)}</strong> · ${color(`<strong>${remaining}%</strong>`, tone)} ${color('left', 'muted')}<br>${meter(remaining, tone, webview)}<br>${window.resetsAt ? color(resetTime(window.resetsAt), 'muted') : color('—', 'muted')}</td>`;
     });
     const rows: string[] = [];
     for (let i = 0; i < cells.length; i += 2) rows.push(row(cells[i]!, '<td width="12"></td>', cells[i + 1] ?? '<td width="222"></td>'));
@@ -103,7 +108,7 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
       const saved = accountProfileStatus(profile), identity = saved?.account || profile.identity, quota = uniqueQuotaWindows(saved?.quota?.windows);
       const email = identity?.email && profile.label.trim().toLowerCase() !== identity.email.trim().toLowerCase() ? escape(identity.email) : '';
       // One line per window keeps each countdown readable.
-      const quotaLines = quota.slice(0, 2).map(window => `${windowLabel(window.label)} ${color(`<strong>${remainingOf(window.usedPercent)}%</strong> left`, quotaTone(window.usedPercent))}${window.resetsAt ? color(` · $(clock) ${escape(resetSummary(window.resetsAt, now))}`, 'muted') : ''}`);
+      const quotaLines = quota.slice(0, 2).map(window => `${windowLabel(window.label)} ${color(`<strong>${remainingOf(window.usedPercent)}%</strong> left`, quotaTone(window.usedPercent))}${window.resetsAt ? color(` · ${resetTime(window.resetsAt)}`, 'muted') : ''}`);
       const detail = [email, saved?.quotaCached ? '$(history) cached' : '', saved?.error ? escape(saved.error) : ''].filter(Boolean).join(color(' · ', 'muted'));
       const lines = [...(quotaLines.length ? quotaLines : [color('Quota unavailable', 'muted')]), ...(detail ? [color(detail, 'muted')] : [])].join('<br>');
       const switchAction = busy ? color('$(lock) Unavailable', 'muted') : action('Switch', 'agentTandem.quickSwitchAccount', [profile.id], true);

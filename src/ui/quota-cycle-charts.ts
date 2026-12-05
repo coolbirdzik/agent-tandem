@@ -59,11 +59,15 @@ export function quotaCycleCharts(cycles: QuotaCycle[], weightedRate: number, sco
   interval.append(element('figcaption', `${latest.active ? 'Current cycle recorded' : 'Latest recorded cycle'}${latest.cycleStartKnown === false ? ' · 100% start not observed' : ''}`, 'muted'));
   const facts = element('div', undefined, 'quota-interval-facts');
   facts.append(element('strong', range(latest)), element('span', `${number(latest.observedTokens)} tokens`)); interval.append(facts);
-  if (latest.remainingFrom !== undefined) {
-    const track = element('div', undefined, 'quota-interval-track'), fill = element('span');
-    fill.style.left = `${100 - latest.remainingFrom}%`; fill.style.width = `${latest.usedPercent}%`; track.append(fill);
+  if (latest.remainingFrom !== undefined && latest.remainingTo !== undefined) {
+    const track = element('div', undefined, 'quota-interval-track');
+    const remaining = element('span', undefined, 'quota-interval-remaining');
+    const delta = element('span', undefined, 'quota-interval-delta');
+    remaining.style.width = `${latest.remainingTo}%`;
+    delta.style.width = `${latest.remainingFrom - latest.remainingTo}%`;
+    track.append(remaining, delta);
     track.setAttribute('role', 'img'); track.setAttribute('aria-label', `${range(latest)}: ${number(latest.observedTokens)} recorded tokens`);
-    const axis = element('div', undefined, 'quota-chart-axis'); axis.append(element('span', '100%'), element('span', '0% remaining'));
+    const axis = element('div', undefined, 'quota-chart-axis'); axis.append(element('span', '0%'), element('span', '100% remaining'));
     interval.append(track, axis);
   }
   interval.append(element('small', latest.source === 'API' ? 'API counter increase over this interval' : 'Local recorded subset · account usage may be higher', 'muted'));
