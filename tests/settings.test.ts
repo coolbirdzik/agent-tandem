@@ -470,6 +470,7 @@ describe('Settings usage dashboard', () => {
     document.querySelector<HTMLButtonElement>('#native-cleanup-close')!.click(); expect(dialog.open).toBe(false);
   });
   it('filters and deletes by local calendar year, listing years with counts', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 1, 15, 12).getTime());
     const at = (date: string) => new Date(`${date}T12:00:00`).getTime();
     const conversations = [['a', '2024-06-01'], ['b', '2025-01-01'], ['c', '2025-12-31'], ['d', '2023-03-03']].map(([id, date]) => ({ key: `Codex:${id}`, id: id!, provider: 'Codex' as const,
       title: `Chat ${id}`, project: '/repo', archived: false, updatedAt: at(date!), lastMessageAt: at(date!), bytes: 100, files: [] }));
@@ -478,7 +479,7 @@ describe('Settings usage dashboard', () => {
     expect([...year.options].map(option => option.textContent)).toEqual(['All years', '2025 (2)', '2024 (1)', '2023 (1)']);
     choose('native-history-year', '2025');
     expect([...document.querySelectorAll<HTMLInputElement>('#native-history-list input')].map(input => input.dataset.nativeKey)).toEqual(['Codex:b', 'Codex:c']);
-    expect(document.querySelector('[data-native-preset="old"]')!.getAttribute('aria-pressed')).toBe('false');
+    expect(document.querySelector('[data-native-preset="old"]')!.getAttribute('aria-pressed')).toBe('true');
     document.querySelector<HTMLButtonElement>('#native-history-delete-matching')!.click();
     expect(postMessage.mock.lastCall![0].value.filter).toEqual({ after: new Date(2025, 0, 1).getTime(), before: new Date(2026, 0, 1).getTime() });
     expect(document.querySelector('#native-cleanup-scope')!.textContent).toBe('All matching · both agents · last message 30+ days ago · year 2025');
@@ -770,13 +771,13 @@ describe('Settings usage dashboard', () => {
     render(); choose('status-bar-style', 'progress');
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { statusBar: { style: 'progress' } } });
     const items = [...document.querySelectorAll<HTMLElement>('.status-bar-preview-item')];
-    expect(items.map(item => item.textContent)).toEqual(['Quota —', '\uE030 ███▊░ 75%']);
+    expect(items.map(item => item.textContent)).toEqual(['Quota —', '5-hour ███▊░ 75%']);
     expect(items[1]!.getAttribute('aria-label')).toContain('Claude Code');
     expect(items[1]!.getAttribute('aria-label')).toContain('5h: 75% remaining');
     expect(document.querySelector<HTMLInputElement>('[data-status-field="quota"]')!.disabled).toBe(false);
     render({ ...value, preferences: { ...value.preferences, statusBar: { providers: 'claude', fields: ['quota'], quotaWindows: 'all', alignment: 'right', style: 'progress', codexColor: '', claudeColor: '' } } });
     expect(document.querySelector<HTMLSelectElement>('#status-bar-style')!.value).toBe('progress');
-    expect(document.querySelector('#status-bar-preview')!.textContent).toBe('\uE030 ███▊░ 75%');
+    expect(document.querySelector('#status-bar-preview')!.textContent).toBe('5-hour ███▊░ 75%');
     choose('status-bar-style', 'compact');
     expect(document.querySelector('#status-bar-preview')!.textContent).toBe('\uE030 75%');
     choose('status-bar-style', 'rings');
@@ -875,7 +876,7 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelectorAll('#account-platforms button')).toHaveLength(5);
     expect(document.querySelectorAll('.managed-account')).toHaveLength(3);
     [...document.querySelectorAll<HTMLButtonElement>('#account-platforms button')].find(button => button.textContent?.includes('Cursor'))!.click();
-    expect(document.querySelectorAll('.managed-account')).toHaveLength(1); expect(document.querySelector('.account-state')?.textContent).toBe('Saved');
+    expect(document.querySelectorAll('.managed-account')).toHaveLength(1); expect(document.querySelector('.managed-account .account-state')?.textContent).toBe('Saved');
     [...document.querySelectorAll<HTMLButtonElement>('.managed-account button')].find(button => button.textContent === 'Open app')!.click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'open', id: 'Cursor-opaque-id' } });
     document.querySelector<HTMLButtonElement>('#account-connect')!.click(); expect(document.querySelector<HTMLDialogElement>('#account-connection')!.open).toBe(true);
@@ -949,6 +950,7 @@ describe('Settings usage dashboard', () => {
     const historical = { signedIn: true, email: 'history@example.test', method: 'ChatGPT' };
     const day = { ...row('2026-10-09', 'Codex', 'model', 100), account: usageAccount('Codex', historical)! };
     render({ ...value, data: { ...value.data!, days: [day] }, managedAccounts: [{ id: 'desktop', provider: 'Antigravity', label: 'Work IDE', identity: { signedIn: true, method: 'Antigravity account' }, createdAt: 1, active: true }] });
+    choose('filter-range', 'all');
     const history = [...document.querySelectorAll<HTMLElement>('.account-group')].find(card => card.textContent?.includes(historical.email))!;
     expect(history.dataset.active).toBe('false'); expect(history.querySelector('.account-state')).toBeNull(); expect(history.querySelector('.account-plan')).toBeNull();
     for (const selector of ['.managed-account', '.account-group[data-kind=ide]']) {
@@ -1195,8 +1197,8 @@ describe('Settings usage dashboard', () => {
     render({ ...state, accountsBusy: true }); expect(document.querySelector<HTMLButtonElement>('#account-add')!.disabled).toBe(true);
     render({ ...state, accountsError: 'Native CLI rejected sign-in.' }); expect(document.querySelector<HTMLElement>('#accounts-error')!.hidden).toBe(false);
     render({ ...state, managedAccounts: [{ ...profile, status: { ...status, quotaCached: true } }] });
-    expect(document.querySelector('#managed-account-list')!.textContent).toContain('\uE030 · 50% left');
-    expect(document.querySelector('#managed-account-list .quota-window-badge')?.getAttribute('aria-label')).toBe('5h');
+    expect(document.querySelector('#managed-account-list .managed-account-quota')!.textContent).toContain('5-hour · 50% left');
+    expect(document.querySelector('#managed-account-list progress')?.getAttribute('aria-label')).toBe('Work 5h quota remaining');
     expect(document.querySelector('#managed-account-list .account-checked')!.textContent).toContain('Cached quota');
   });
   it('shows Device fallback and compares reset cycles without assigning unknown token history to an account', () => {

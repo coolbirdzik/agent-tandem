@@ -161,9 +161,12 @@ describe('Shared Webview review', () => {
   });
   it('shows missing image sides and decode failures without hiding the other side or file actions', () => {
     render({ ...fixture(), revision: 'added-image', file: { ...fixture().file!, hunks: [], notice: 'Image snapshots', images: { before: { size: 0, missing: true }, after: { size: 2, src: 'data:image/png;base64,AAI=' } } } });
-    expect(document.querySelector('.image-side')!.textContent).toContain('file added');
-    expect(document.querySelector('.image-side .image-zoom')).toBeNull();
-    document.querySelector('img')!.dispatchEvent(new Event('error'));
+    const before = document.querySelector('[aria-label="Before image"]')!;
+    const after = document.querySelector('[aria-label="After image"]')!;
+    expect(before.textContent).toContain('file added');
+    expect(before.querySelector('.image-zoom')).toBeNull();
+    expect(after.querySelector('.image-zoom')).toBeInstanceOf(HTMLButtonElement);
+    after.querySelector('img')!.dispatchEvent(new Event('error'));
     expect(document.querySelectorAll('img')).toHaveLength(0);
     expect(document.querySelector('.image-zoom')).toBeNull();
     expect(document.querySelector('.image-comparison')!.textContent).toContain('could not be displayed');

@@ -104,7 +104,7 @@ describe('Native Review provider', () => {
   it('uses resource URIs and themed file/folder icons, with disambiguating list paths', async () => {
     const { tree } = fixture();
     const group = tree.getChildren()[0]!, node = group.children.find(node => node.path === 'tests/a.ts')!;
-    expect(tree.getTreeItem(node)).toMatchObject({ label: 'a.ts', description: 'tests · M', resourceUri: { fsPath: '/project/tests/a.ts' }, iconPath: { id: 'file' } });
+    expect(tree.getTreeItem(node)).toMatchObject({ label: 'a.ts', description: 'tests', resourceUri: { fsPath: '/project/tests/a.ts' }, iconPath: { id: 'file' } });
     await host.handlers.get('agentTandem.reviewTree.viewAsTree')!();
     expect(tree.getTreeItem(tree.getChildren()[0]!.children[0]!)).toMatchObject({ label: 'src', iconPath: { id: 'folder' }, collapsibleState: 2 });
     tree.dispose();
