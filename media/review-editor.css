@@ -1,15 +1,10 @@
+@import url("./theme.css");
 @import url("./hover-hints.css");
 @import url("./dropdown.css");
 @import url("./review-icons.css");
-:root{color-scheme:light dark;--review-border:var(--vscode-panel-border,transparent);--tandem-line:var(--vscode-dropdown-border,var(--review-border));--tandem-muted:var(--vscode-descriptionForeground);--tandem-surface:var(--vscode-editor-background);--tandem-control:var(--vscode-dropdown-background,var(--tandem-surface));--tandem-hover:var(--vscode-list-hoverBackground,var(--vscode-toolbar-hoverBackground))}
-*{box-sizing:border-box}
-body{margin:0;padding:0;background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font:13px var(--vscode-font-family);line-height:1.5}
-button{font:inherit;color:inherit}
-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 10px;border:1px solid transparent;border-radius:6px;background:transparent;cursor:pointer;white-space:nowrap;line-height:20px;transition:background-color .15s,border-color .15s,color .15s}
-button:hover:not(:disabled){background:var(--vscode-toolbar-hoverBackground)}
-button:active:not(:disabled){transform:translateY(1px)}
-button:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:2px}
-button:disabled{opacity:.55;cursor:default}
+:root{--review-border:var(--tandem-line);--tandem-foreground:var(--vscode-editor-foreground,var(--vscode-foreground))}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--tandem-control-height);padding:4px 10px;white-space:nowrap;line-height:1.5}
+button:hover:not(:disabled){background:var(--tandem-hover)}
 .codicon{font-size:16px;flex:none}
 .review-header{z-index:3;padding:8px 12px;background:var(--vscode-editor-background);border-bottom:1px solid var(--review-border);flex-shrink:0}
 .file-toolbar,.navigation,.block-meta,.block-actions{display:flex;align-items:center;gap:8px}
@@ -20,18 +15,17 @@ button:disabled{opacity:.55;cursor:default}
 .file-picker .dropdown-trigger{border-color:var(--tandem-line)}
 .file-picker .dropdown-option .dropdown-copy>span:first-child{white-space:normal;overflow-wrap:anywhere}
 .file-buttons{display:flex;gap:4px;flex:none}.navigation{min-width:0}
-.file-buttons button,.navigation button,#review-more{padding:5px 7px}
+.file-buttons button,.navigation button,#review-more{width:var(--tandem-control-height);padding:0}
 #block-count{font-variant-numeric:tabular-nums;min-width:42px;text-align:center;white-space:nowrap}
-#error,#status{margin:12px 20px;padding:10px 12px;border-left:3px solid var(--vscode-focusBorder);background:var(--vscode-textBlockQuote-background)}
-#status.updating{position:absolute;inset-inline-end:16px;bottom:12px;z-index:4;margin:0;pointer-events:none}
+#error{margin:12px 20px;padding:10px 12px;border-left:3px solid var(--tandem-focus);background:var(--vscode-textBlockQuote-background)}
 #error{border-color:var(--vscode-errorForeground);color:var(--vscode-errorForeground)}
 [hidden]{display:none!important}
 main{padding:12px 16px 16px}
 .diff-block{margin:0;border:0;border-radius:0;scroll-margin-top:115px}
-.diff-block:focus{outline:none}.diff-block.current>.block-toolbar{border-left-color:var(--vscode-focusBorder)}
-.diff-block:focus-visible>.block-toolbar{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}
-.block-toolbar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-left:2px solid transparent;background:var(--vscode-editor-background);min-height:44px;width:100%}
-.block-label{font-weight:500;color:var(--vscode-descriptionForeground)}
+.diff-block:focus{outline:none}.diff-block.current>.block-toolbar{border-left-color:var(--tandem-focus)}
+.diff-block:focus-visible>.block-toolbar{outline:1px solid var(--tandem-focus);outline-offset:-1px}
+.block-toolbar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-left:2px solid transparent;background:var(--vscode-editor-background);min-height:36px;width:100%}
+.block-label{font-weight:500;color:var(--tandem-muted)}
 .block-meta{gap:6px;min-width:0;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .block-meta>span{overflow:hidden;text-overflow:ellipsis}
 .added-count{color:var(--vscode-gitDecoration-addedResourceForeground,var(--vscode-charts-green))}.deleted-count{color:var(--vscode-gitDecoration-deletedResourceForeground,var(--vscode-charts-red))}
@@ -40,25 +34,33 @@ main{padding:12px 16px 16px}
 .decision-actions{flex:none}
 .block-navigation{padding-left:8px;border-left:1px solid var(--review-border);gap:4px}
 .file-decisions{display:flex;align-items:center;gap:5px;flex:none}
-.accept,.reject,.file-accept-all,.file-reject-all{gap:5px;font-size:12px;line-height:1.4;padding:5px 9px}
+.accept,.reject,.file-accept-all,.file-reject-all{gap:var(--tandem-button-icon-gap);font-size:12px;line-height:1.4;padding:5px var(--tandem-button-icon-padding)}
 :is(.accept,.reject,.file-accept-all,.file-reject-all) .codicon{font-size:12px}
-.accept,.file-accept-all{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
-:is(.accept,.file-accept-all):hover:not(:disabled){background:var(--vscode-button-hoverBackground)}
+.accept,.file-accept-all{background:var(--tandem-accent);color:var(--tandem-accent-foreground)}
+:is(.accept,.file-accept-all):hover:not(:disabled){background:var(--tandem-accent-hover)}
 .reject,.file-reject-all{color:var(--vscode-foreground)}
-:is(.reject,.file-reject-all):hover:not(:disabled){background:color-mix(in srgb,var(--vscode-foreground) 8%,var(--vscode-editor-background))}
-.next-block,.next-file-block{font-weight:500;color:var(--vscode-descriptionForeground)}
+:is(.reject,.file-reject-all):hover:not(:disabled){background:var(--tandem-hover)}
+.next-block,.next-file-block{font-weight:500;color:var(--tandem-muted)}
 .next-block:hover:not(:disabled),.next-file-block:hover:not(:disabled){color:var(--vscode-editor-foreground)}
 .empty,.file-review{padding:48px 20px;text-align:center;color:var(--vscode-descriptionForeground)}
 .file-review h2{color:var(--vscode-editor-foreground);font-size:14px;font-weight:600;overflow-wrap:anywhere;margin:0}.file-review .block-actions{justify-content:center;margin-top:20px}
 .file-review-heading{display:flex;align-items:center;justify-content:center;gap:8px}.file-review-heading>.codicon{font-size:18px;color:var(--vscode-descriptionForeground)}
 .file-review-meta p{margin:6px 0;font-size:12px}.file-review-meta .file-size{font-size:11px}
 .image-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.image-side{min-width:0;border:1px solid var(--review-border);border-radius:4px;overflow:hidden}
+.image-side{min-width:0;border:1px solid var(--review-border);border-radius:var(--tandem-radius);overflow:hidden}
 .image-side h3{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0;padding:10px 12px;font-size:13px;background:var(--vscode-editorWidget-background)}
 .image-size{margin-left:auto;color:var(--vscode-descriptionForeground);font-size:12px;font-weight:400}
 .image-viewport{display:flex;align-items:center;justify-content:center;min-height:220px;padding:16px;background-color:var(--vscode-editor-background);background-image:conic-gradient(var(--vscode-editorWidget-background) 25%,transparent 0 50%,var(--vscode-editorWidget-background) 0 75%,transparent 0);background-size:20px 20px}
 .image-viewport img{display:block;max-width:100%;max-height:65vh;object-fit:contain}
 .image-notice{color:var(--vscode-descriptionForeground);text-align:center}
+.image-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.image-file-title{flex:1;min-width:0;margin:0;font-size:var(--tandem-font-body);font-weight:500;overflow-wrap:anywhere}
+.image-header .header-actions{display:flex;flex-wrap:wrap;gap:4px}
+.image-zoom{font-size:var(--tandem-font-small);font-weight:400;border-color:var(--review-border)}
+.image-zoom[aria-pressed=true]{background:var(--tandem-hover);border-color:var(--tandem-focus)}
+.image-viewport[data-size=actual]{display:block;max-height:65vh;overflow:auto}
+.image-viewport[data-size=actual] img{max-width:none;max-height:none}
+.image-viewport:focus-visible{outline:1px solid var(--tandem-focus);outline-offset:-2px}
 .file-review.image-file-review{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:4px 0 20px;text-align:left}
 .image-file-review .file-review-heading{justify-content:flex-start}
 .image-file-review .file-review-meta{min-width:0}.image-file-review .block-actions{margin:0;flex:none}
@@ -71,12 +73,12 @@ footer{padding:12px 20px;border-top:1px solid var(--review-border);font-size:12p
 /* Monaco owns scrolling and source layout; toolbars are real editor view zones. */
 html,body{height:100%;overflow:hidden}
 body{display:flex;flex-direction:column}
-.review-header,.file-toolbar,footer,#error,#status{flex-shrink:0;position:static}
+.review-header,.file-toolbar,footer,#error{flex-shrink:0;position:static}
 main{flex:1;min-height:0;overflow:auto}
 main.monaco-review{padding:0;overflow:hidden}
-.monaco-review .diff-block{font:14px var(--vscode-font-family);color:var(--vscode-editor-foreground);overflow:visible;z-index:1}
+.monaco-review .diff-block{font:var(--tandem-font-body) var(--vscode-font-family);color:var(--vscode-editor-foreground);overflow:visible;z-index:1}
 .monaco-review .block-toolbar{max-width:var(--review-content-width,100%)}
-.monaco-review .block-actions button{font-size:12px;min-height:32px;padding:5px 10px}
+.monaco-review .block-actions button{font-size:12px;min-height:var(--tandem-control-height);padding:5px var(--tandem-button-icon-padding)}
 
 @media(max-width:640px){
   .review-header,.block-toolbar{padding-inline:8px}
@@ -88,7 +90,9 @@ main.monaco-review{padding:0;overflow:hidden}
   .file-picker>.codicon{display:none}
 }
 @media(max-width:360px){
-  .file-picker{display:none}
+  .file-toolbar{flex-wrap:wrap}
+  .file-picker{flex-basis:100%}
+  .file-buttons{margin-inline-start:auto}
 }
 @media(max-width:300px){
   .review-header,.block-toolbar{padding-inline:4px}

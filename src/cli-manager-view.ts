@@ -16,24 +16,34 @@ const cliOrigin = (executable: string) => {
   if (/\/(?:lib\/node_modules\/(?:@openai\/codex|@anthropic-ai\/claude-code)|\.local\/(?:bin|share\/(?:claude|codex))|\.claude\/local|\.codex\/bin)(?:\/|$)/i.test(file) || /^(?:\/usr\/(?:local\/)?bin\/|\/opt\/homebrew\/|[a-z]:\/Users\/[^/]+\/AppData\/(?:Roaming\/npm|Local\/(?:Programs|Microsoft\/WinGet))\/)/i.test(file)) return { label: 'Global installation', icon: 'terminal-compact' };
   return { label: 'Local executable' };
 };
+export type CLIManagerViewState = Pick<ViewState, 'project' | 'cliManager' | 'error'> & { busy?: boolean; visible?: boolean };
+
 /** Keep editable fields stable while history sync and CLI checks update the panel. */
 export class CLIManagerView {
-  private state?: ViewState;
+  private state?: CLIManagerViewState;
   private signature = '';
   private editing = new Set<string>();
   private drafts = new Map<string, string>();
+  private provider: ConversationProvider = 'Codex';
+  get selectedProvider() { return this.provider; }
   private pending?: { revision: string; project?: string; seenBusy: boolean; action: CLIRequest['action']; id?: string };
   constructor(private root: HTMLElement, private status: HTMLElement, private send: (request: CLIRequest) => void,
-    private copyPath: (executable: string) => void) {}
+    private copyPath: (executable: string) => void, private syncControls: () => void = () => {}, private providerChanged: () => void = () => {}) {}
+  private selectProvider(provider: ConversationProvider, focus = false) {
+    this.provider = provider;
+    if (this.state) this.render(this.state);
+    this.providerChanged();
+    if (focus) this.root.querySelector<HTMLElement>(`#cli-tab-${provider}`)?.focus({ preventScroll: true });
+  }
   private request(provider: ConversationProvider, action: CLIRequest['action'], details: Partial<CLIRequest> = {}) {
     const state = this.state, manager = state?.cliManager;
-    if (!manager || manager.busy || this.pending) return;
+    if (!manager || manager.busy || this.pending || state.busy || !manager.trusted || !manager.registry.initialized) return;
     this.pending = { revision: manager.registry.revision, project: state.project, seenBusy: false, action, id: details.id };
     this.send({ project: state.project, revision: manager.registry.revision, provider, action, ...details });
     this.render(state);
   }
-  render(state: ViewState) {
-    if (state.screen === 'cli' && (this.state?.screen !== 'cli' || this.state.project !== state.project)) {
+  render(state: CLIManagerViewState) {
+    if (state.visible && (!this.state?.visible || this.state.project !== state.project)) {
       for (const row of this.root.querySelectorAll<HTMLDetailsElement>('.cli-entry[open]')) row.open = false;
     }
     this.state = state;
@@ -47,30 +57,44 @@ export class CLIManagerView {
       }
       this.pending = undefined;
     }
-    const busy = !!manager?.busy || !!this.pending || state.chat?.status === 'running' || state.chat?.phase === 'finishing' || !!state.reviewBusy || !!state.review?.busy;
+    const busy = !!manager?.busy || !!this.pending || !!state.busy;
     const locked = busy || !manager?.trusted || !manager.registry.initialized;
-    this.status.textContent = manager?.error ?? (!manager ? 'Loading CLI list…' : !manager.trusted ? 'Trust the workspace to manage local CLIs.' : busy ? 'Wait for the current action to finish.' : '');
-    const signature = JSON.stringify([state.project, manager, locked, [...this.editing]]);
+    this.status.textContent = manager?.error ?? state.error ?? (!manager ? 'Loading CLI list…' : !manager.trusted ? 'Trust the workspace to manage local CLIs.' : busy ? 'Wait for the current action to finish.' : '');
+    const signature = JSON.stringify([state.project, manager, locked, [...this.editing], this.provider]);
     if (signature === this.signature) return;
     this.signature = signature;
+    const focused = document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement) ? document.activeElement : undefined;
+    const focusKey = focused?.dataset.focusKey;
+    const selection = focused instanceof HTMLInputElement ? [focused.selectionStart, focused.selectionEnd] as const : undefined;
     const expanded = new Set([...this.root.querySelectorAll<HTMLDetailsElement>('.cli-entry[open]')].map(row => row.dataset.cliId));
     for (const input of this.root.querySelectorAll<HTMLInputElement>('[data-cli-draft]')) this.drafts.set(input.dataset.cliDraft!, input.value);
     this.root.replaceChildren();
-    if (!manager) return;
+    const toolbar = node('div', undefined, 'cli-toolbar settings-subnav');
+    const tabs = node('div', undefined, 'cli-tabs tandem-segments'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'CLI providers');
+    toolbar.append(tabs); this.root.append(toolbar);
     for (const provider of ['Codex', 'Claude'] as const) {
+      const tab = this.button(provider === 'Claude' ? 'Claude Code' : 'Codex', () => this.selectProvider(provider), false);
+      tab.id = `cli-tab-${provider}`; tab.dataset.focusKey = tab.id; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', `cli-panel-${provider}`);
+      tab.setAttribute('aria-selected', String(this.provider === provider)); tab.tabIndex = this.provider === provider ? 0 : -1;
+      const icon = node('img', undefined, 'provider-icon'); icon.alt = ''; icon.dataset.provider = provider; icon.src = provider === 'Codex' ? document.body.dataset.codexIcon! : document.body.dataset.claudeIcon!; tab.prepend(icon);
+      tab.onkeydown = event => {
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        this.selectProvider(event.key === 'Home' ? 'Codex' : event.key === 'End' ? 'Claude' : provider === 'Codex' ? 'Claude' : 'Codex', true);
+      };
+      tabs.append(tab);
       const group = node('section', undefined, 'cli-group'); group.setAttribute('aria-label', `${provider} CLI installations`);
-      const heading = node('div', undefined, 'cli-group-heading'), title = node('h3', provider === 'Claude' ? 'Claude Code' : 'Codex');
-      const logo = node('img'); logo.className = 'provider-icon'; logo.dataset.provider = provider; logo.alt = '';
-      logo.src = provider === 'Codex' ? document.body.dataset.codexIcon! : document.body.dataset.claudeIcon!;
-      title.prepend(logo); heading.append(title);
+      group.id = `cli-panel-${provider}`; group.setAttribute('role', 'tabpanel'); group.setAttribute('aria-labelledby', tab.id); group.hidden = this.provider !== provider;
       const actions = node('div', undefined, 'cli-group-actions');
+      actions.dataset.cliProvider = provider; actions.hidden = this.provider !== provider;
       actions.append(
-        this.button('Scan', () => this.request(provider, 'scan'), locked, 'secondary', 'search'),
-        this.button('Check versions', () => this.request(provider, 'refresh'), locked, 'secondary', 'refresh'),
+        this.button('Scan', () => this.request(provider, 'scan'), locked, 'quiet', 'search'),
+        this.button('Check versions', () => this.request(provider, 'refresh'), locked, 'quiet', 'refresh'),
         this.button('Add', () => this.request(provider, 'add'), locked, 'primary', 'add'),
       );
-      heading.append(actions);
-      group.append(heading);
+      toolbar.append(actions);
+      this.root.append(group);
+      if (!manager) continue;
       const rows = manager.registry.entries.filter(row => row.provider === provider), active = manager.active[provider];
       const selections = node('div', undefined, 'cli-selections');
       const defaultSelect = this.select('Default', `cli-default-${provider}`, [['', 'Automatic'], ...rows.map(row => [row.id, row.name, !row.enabled || !!row.error] as [string, string, boolean])], manager.registry.defaults[provider], locked,
@@ -82,7 +106,12 @@ export class CLIManagerView {
       if (active?.error) group.append(node('p', active.error, 'cli-entry-error'));
       if (!rows.length) group.append(node('p', 'No CLI entries. Add an executable or scan installed CLIs.', 'meta'));
       for (const row of rows) group.append(this.entry(row, locked, active?.id === row.id, manager.registry.defaults[provider] === row.id, expanded.has(row.id)));
-      this.root.append(group);
+    }
+    this.syncControls();
+    if (focusKey) {
+      const target = [...this.root.querySelectorAll<HTMLElement>('[data-focus-key]')].find(element => element.dataset.focusKey === focusKey);
+      target?.focus({ preventScroll: true });
+      if (target instanceof HTMLInputElement && selection) target.setSelectionRange(...selection);
     }
   }
   private renderAndFocus(key: string) {
@@ -101,7 +130,7 @@ export class CLIManagerView {
     const input = node('input'); input.type = 'text'; input.value = this.drafts.get(key) ?? initial; input.placeholder = label; input.setAttribute('aria-label', label); input.disabled = disabled;
     input.dataset.cliDraft = key; input.dataset.focusKey = `cli:${key}`; input.autocomplete = 'off'; input.spellcheck = false; return input;
   }
-  private button(text: string, action: () => void, disabled: boolean, className = 'secondary', iconName?: string) {
+  private button(text: string, action: () => void, disabled: boolean, className = 'quiet', iconName?: string) {
     const button = node('button', text, className); button.type = 'button'; button.disabled = disabled; button.onclick = action;
     if (iconName) {
       const icon = node('span', undefined, `codicon codicon-${iconName}`);

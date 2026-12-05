@@ -18,7 +18,7 @@ Keep working in your native agent or use the built-in chat. AgentTandem brings s
 
 1. Install **AgentTandem** in VS Code and open your project. For chat, install and sign in to the Codex or Claude Code CLI you want to use.
 2. Select **AgentTandem** in the Activity Bar. Check **Tracking on** in the status bar before asking an agent to edit. If tracking is off, click it, choose **Resume tracking** and wait until it is ready.
-3. Work in your usual agent tool, or select **+** to start a built-in chat. **Manage CLIs** lets you choose an installed CLI.
+3. Work in your usual agent tool, or select **+** to start a built-in chat. **Dashboard → CLIs** lets you manage installations and choose which CLI this project uses.
 4. Save your changes, open **Review** and select a file. **Accept** keeps the code and marks it reviewed; **Reject / Revert** restores the saved baseline. Accept does not create a Git commit.
 
 Tracking captures saved, non-ignored files, including manual edits. It cannot reconstruct changes made before tracking starts. Running agents requires a trusted workspace and an authenticated CLI.
@@ -163,6 +163,7 @@ Select **+**, choose **Codex** or **Claude Code**, then choose a model and acces
 - Paste images, drag files into the composer or use the paperclip. Preview and remove attachments before sending; attachment-only messages are supported.
 - Queue follow-ups while the agent works. Edit, delete, pause or resume the queue; saved queues require Resume after reloading.
 - Open **History** to search and resume project conversations from either provider. **Edit and resend** branches an earlier message while preserving the original conversation and current files.
+- Claude Code history items and Review’s **Open conversation** button open the saved chat in the official Claude Code extension by default. Choose **Agent Tandem** in **Dashboard → Preferences → Extension tools → Claude conversation target**, or set `agentTandem.claudeConversationTarget` to `agentTandem` in VS Code settings, to use the built-in chat. If the official extension is unavailable or the link cannot open, you can choose **Open in Agent Tandem**. Codex conversation opening is unchanged.
 - **Restore code** previews a checkpoint saved before a turn started in AgentTandem. **Undo restore** recovers the code from before the latest restore. External CLI messages and older history may have no checkpoint.
 
 ![Built-in chat with model and access controls, context usage and pending file changes](media/screenshots/chat.png)
@@ -191,9 +192,9 @@ Open **Settings → Preferences** to show both agents, the selected chat agent, 
 
 Open **Settings → Storage** to see what agent history takes up and how much cleanup has reclaimed.
 
-The **App data** tab shows AgentTandem's measured storage size and data categories, how each kind of saved data is cleaned up, and previews of the files available for cleanup. AgentTandem checks its own data folder in the background every five minutes and refreshes after cleanup. Native Codex/Claude transcripts are managed in **Conversations**.
+The **Extension data** tab shows AgentTandem's measured storage size and data categories, how each kind of saved data is cleaned up, and previews of the files available for cleanup. AgentTandem checks its own data folder in the background every five minutes and refreshes after cleanup. Native Codex/Claude transcripts are managed in **Conversations**.
 
-At **1 GB** by default, the Storage page shows a warning and a notification offers **Manage storage**, which opens **App data**. Notifications appear at most once per day. Change **AgentTandem: Storage Warning MB** (`agentTandem.storageWarningMB`) in VS Code Settings. Set it to `0` to disable size warnings. Monitoring does not delete anything.
+At **1 GB** by default, the Storage page shows a warning and a notification offers **Manage storage**, which opens **Extension data**. Notifications appear at most once per day. Change **AgentTandem: Storage Warning MB** (`agentTandem.storageWarningMB`) in VS Code Settings. Set it to `0` to disable size warnings. Monitoring does not delete anything.
 
 Two headline cards stay visible on every Storage tab:
 
@@ -202,7 +203,7 @@ Two headline cards stay visible on every Storage tab:
 
 ![Storage overview with In use now and Freed so far cards above the conversation cleanup list](media/screenshots/storage.png)
 
-The **App data** tab lists each kind of data AgentTandem keeps with its size, a policy label and its main action:
+The **Extension data** tab lists each kind of data AgentTandem keeps with its size, a policy label and its main action:
 
 - **Review snapshots** are **cleaned automatically**. Snapshots and blobs that no tracking baseline, pending change, Undo, active capture or restore point refers to, for example after you accept changes, are removed once they are at least an hour old. A pass runs shortly after VS Code starts, every few hours and after you accept or revert, never during an agent turn or other storage work, and holds the storage lock only briefly. The first run can free a lot of space, so it shows one notification with the amount and a **Turn off auto-clean** button. Switch it off with **Clean automatically** here or `agentTandem.autoCleanReviewData`; **Clean now** runs it once, and **Preview unused files…** lists them first (the preview includes files from ten minutes old, the automatic pass only those over an hour).
 - **Restore points** follow a rolling **Size limit** for AgentTandem's data folder, 5 GB by default (`agentTandem.storageLimitGB`, 0 turns it off). Above it, unused review snapshots and then the oldest restore points are removed, oldest first, until the data is back to about 90% of the limit. Pending changes, tracking baselines, the last restore backup, token usage history, accounts and attachments are never removed to meet it. Codex and Claude Code chats are not counted.

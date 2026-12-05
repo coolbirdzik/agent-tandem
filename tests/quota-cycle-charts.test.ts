@@ -12,8 +12,8 @@ describe('Quota cycle charts', () => {
   it('shows the measured interval and lets keyboard users inspect individual cycles', () => {
     const root = quotaCycleCharts(quotaCycles([observation(-1, 100000), observation(0)]), 75000, 'keyboard');
     expect(root.querySelector('.quota-interval-facts')?.textContent).toBe('84% → 82% remaining200,000 tokens');
-    expect(root.querySelector<HTMLElement>('.quota-interval-track span')?.style.width).toBe('2%');
-    expect(root.querySelector<HTMLElement>('.quota-interval-track span')?.style.left).toBe('16%');
+    expect(root.querySelector<HTMLElement>('.quota-interval-delta')?.style.width).toBe('2%');
+    expect(root.querySelector<HTMLElement>('.quota-interval-remaining')?.style.width).toBe('82%');
     const marks = root.querySelectorAll('.quota-chart-hit'); expect(marks).toHaveLength(2);
     expect(marks[0]?.getAttribute('tabindex')).toBe('0');
     marks[0]!.dispatchEvent(new FocusEvent('focus'));

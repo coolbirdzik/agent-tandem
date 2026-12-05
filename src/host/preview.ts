@@ -141,22 +141,16 @@ export class TandemView implements vscode.WebviewViewProvider, vscode.Disposable
           if (action) { this.pendingAction.delete(webview); await webview.postMessage({ type: 'headerAction', action }); }
           return;
         }
-        if (data.type === 'copyCLIPath') {
-          if (typeof data.selection !== 'string' || !data.selection) throw new Error('Choose an executable path to copy.');
-          await vscode.env.clipboard.writeText(data.selection);
-          vscode.window.setStatusBarMessage('Copied executable path', 2500);
-          return;
-        }
         if (data.type === 'selectSubagent') {
           const selection = data.selection as Partial<SubagentSelection> | undefined;
           const transcript = await this.invoke('agentTandem.selectSubagent', selection);
           await webview.postMessage({ type: 'subagentTranscript', requestId: selection?.requestId, transcript });
           return;
         }
-        const commands: Record<string, string> = { demo: 'agentTandem.runDemo', stop: 'agentTandem.stop', probe: 'agentTandem.checkProviders', step: 'agentTandem.openStep', cumulative: 'agentTandem.openCumulative', file: 'agentTandem.openFile', conversation: 'agentTandem.openConversation', screen: 'agentTandem.showSection', previewFile: 'agentTandem.previewFile', 'editor-step': 'agentTandem.openStepInEditor', 'editor-file': 'agentTandem.openFileInEditor', 'editor-cumulative': 'agentTandem.openCumulativeInEditor' };
+        const commands: Record<string, string> = { demo: 'agentTandem.runDemo', stop: 'agentTandem.stop', probe: 'agentTandem.checkProviders', step: 'agentTandem.openStep', cumulative: 'agentTandem.openCumulative', file: 'agentTandem.openFile', conversation: 'agentTandem.openPreferredConversation', screen: 'agentTandem.showSection', previewFile: 'agentTandem.previewFile', 'editor-step': 'agentTandem.openStepInEditor', 'editor-file': 'agentTandem.openFileInEditor', 'editor-cumulative': 'agentTandem.openCumulativeInEditor' };
         const type = String(data.type);
         Object.assign(commands, { previewCheckpoint: 'agentTandem.previewCheckpoint', restoreCheckpoint: 'agentTandem.restoreCheckpoint', closeCheckpointPreview: 'agentTandem.closeCheckpointPreview' });
-        Object.assign(commands, { sendChat: 'agentTandem.sendChat', newChat: 'agentTandem.newChat', setAccessMode: 'agentTandem.setAccessMode', setModel: 'agentTandem.setModel', setReasoningEffort: 'agentTandem.setReasoningEffort', cliAction: 'agentTandem.cliAction', refreshCLIs: 'agentTandem.refreshCLIs', refreshModels: 'agentTandem.refreshModels', stopChat: 'agentTandem.stopChat', answerAgent: 'agentTandem.answerAgent', acceptChanges: 'agentTandem.acceptChanges', revertChanges: 'agentTandem.revertChanges', previewReview: 'agentTandem.previewReview', closeReviewPreview: 'agentTandem.closeReviewPreview', refreshReview: 'agentTandem.refreshReview' });
+        Object.assign(commands, { sendChat: 'agentTandem.sendChat', newChat: 'agentTandem.newChat', setAccessMode: 'agentTandem.setAccessMode', setModel: 'agentTandem.setModel', setReasoningEffort: 'agentTandem.setReasoningEffort', refreshModels: 'agentTandem.refreshModels', stopChat: 'agentTandem.stopChat', answerAgent: 'agentTandem.answerAgent', acceptChanges: 'agentTandem.acceptChanges', revertChanges: 'agentTandem.revertChanges', previewReview: 'agentTandem.previewReview', closeReviewPreview: 'agentTandem.closeReviewPreview', refreshReview: 'agentTandem.refreshReview' });
         commands.setFastMode = 'agentTandem.setFastMode';
         commands.refreshAccount = 'agentTandem.refreshAccount';
         commands.queueAction = 'agentTandem.queueAction';
@@ -164,12 +158,15 @@ export class TandemView implements vscode.WebviewViewProvider, vscode.Disposable
         commands.toggleExternalReview = 'agentTandem.toggleExternalReview';
         commands.gettingStarted = 'agentTandem.gettingStarted';
         commands.captureExternalChanges = 'agentTandem.captureExternalChanges';
+        commands.openNativeConversations = 'agentTandem.openNativeConversations';
+        commands.openNativeReview = 'agentTandem.openNativeReview';
         commands.previewRevert = 'agentTandem.previewRevert';
         commands.confirmRevert = 'agentTandem.confirmRevert';
         commands.cancelRevert = 'agentTandem.cancelRevert';
         commands.undoRevert = 'agentTandem.undoRevert';
         commands.reviewLatest = 'agentTandem.reviewLatest';
         commands.refreshConversations = 'agentTandem.header.refresh';
+        commands.toggleConversationPin = 'agentTandem.toggleConversationPin';
         commands.linkReviewConversation = 'agentTandem.linkReviewConversation';
         commands.unlinkReviewConversation = 'agentTandem.unlinkReviewConversation';
         if (!Object.hasOwn(commands, type)) throw new Error('Unsupported request.');

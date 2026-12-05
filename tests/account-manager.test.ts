@@ -442,7 +442,7 @@ describe('Account switching controller', () => {
       expect(await readFile(path.join(home, 'auth.json'), 'utf8')).toBe(encode('old@test'));
       expect((await store.read()).profiles.some(row => row.identity?.email === 'old@test')).toBe(true);
       mismatch = false; await manager.action({ action: 'switch', id: selected.id });
-      expect(manager.state.accountsError).toBeUndefined(); expect(changed).toHaveBeenCalledWith('Codex'); expect(switched).toHaveBeenCalledExactlyOnceWith('Codex');
+      expect(manager.state.accountsError).toBeUndefined(); expect(changed).toHaveBeenCalledWith('Codex'); expect(switched).toHaveBeenCalledExactlyOnceWith('Codex', identity('new@test'));
       expect(await readFile(path.join(home, 'auth.json'), 'utf8')).toBe(encode('new@test'));
       expect(manager.state.accountsNotice).toContain('default CLI');
       expect(manager.state.accountSwitch?.status).toBe('success'); expect(manager.state.accountSwitch?.outcome).toBe('switched');

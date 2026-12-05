@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { UsageDashboardState } from '../src/core/usage-dashboard';
-vi.mock('vscode', () => ({ MarkdownString: class { value: string; isTrusted = false; supportHtml?: boolean; constructor(value = '') { this.value = value; } appendMarkdown(text: string) { this.value += text; return this; } } }));
+vi.mock('vscode', () => ({ window: { activeColorTheme: { kind: 2 } }, ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 }, MarkdownString: class { value: string; isTrusted = false; supportHtml?: boolean; constructor(value = '') { this.value = value; } appendMarkdown(text: string) { this.value += text; return this; } } }));
 import { quotaAccountHover } from '../src/host/quota-account-hover';
 import { quotaAccountHoverHtml, quotaHoverCommands } from '../src/core/quota-account-hover';
 const identity = { signedIn: true, email: 'one@example.test', method: 'ChatGPT' };
@@ -13,13 +13,49 @@ function fixture(): UsageDashboardState {
 }
 describe('Account status hover', () => {
   afterEach(() => vi.restoreAllMocks());
-  it('uses badges inside model-specific quota labels while escaping the surrounding provider text', () => {
+  it('shares the email-first heading and provider details in native and preview hovers', () => {
+    const state = fixture(); state.accounts!.Codex!.account = { ...identity, plan: 'pro_lite' };
+    const native = quotaAccountHover('Codex', state).value.split('\n\n')[0]!;
+    expect(native).toContain('<strong>one@example.test</strong>');
+    expect(native.indexOf('one@example.test')).toBeLessThan(native.indexOf('pro lite'));
+    expect(native.match(/one@example.test/g)).toHaveLength(1);
+    expect(native).toContain('Codex · Personal · ChatGPT');
+    expect(native).toContain('width="24" height="24"');
+    expect(native.match(/<tr>/g)).toHaveLength(1); expect(native).not.toContain('rowspan');
+    const image = native.match(/data:image\/svg\+xml;base64,([^"]+)/)![1]!;
+    expect(atob(image)).toContain('fill="white"');
+    expect(native).toContain('color:var(--vscode-button-background);');
+    expect(native).not.toContain('charts-blue'); expect(native).not.toContain('charts-green');
+    const preview = quotaAccountHoverHtml('Codex', state, 'webview').split('\n\n')[0]!;
+    expect(preview).toContain('<strong>one@example.test</strong>'); expect(preview).toContain('Codex · Personal · ChatGPT');
+    expect(preview).toContain('class="quota-hover-active"'); expect(preview).toContain('<span class="quota-hover-avatar"></span>');
+  });
+  it('uses the canonical monochrome Codex SVG for each native hover theme', () => {
+    for (const [theme, fill] of [['light', 'black'], ['dark', 'white']] as const) {
+      const html = quotaAccountHoverHtml('Codex', fixture(), 'native', theme);
+      const image = html.match(/data:image\/svg\+xml;base64,([^"]+)/)![1]!;
+      expect(atob(image)).toContain(`fill="${fill}"`);
+      expect(html).not.toContain('$(agent-tandem-codex)');
+    }
+  });
+  it('escapes provider descriptions and uses organization without repeating the account email', () => {
+    const state = fixture(); state.accounts!.Claude = { status: 'ready', account: { ...identity, method: 'Claude account', organization: '<Acme> $(zap)', plan: 'pro' } };
+    const header = quotaAccountHover('Claude', state).value.split('\n\n')[0]!;
+    expect(header.match(/one@example.test/g)).toHaveLength(1);
+    expect(header).toContain('Claude Code · &#60;Acme&#62; &#36;&#40;zap&#41;');
+    expect(header).not.toContain('$(zap)'); expect(header).not.toContain('Claude account');
+  });
+  it('uses full period names inside model-specific labels while escaping the surrounding provider text', () => {
     const state = fixture();
     state.accounts!.Codex!.quota!.windows.push({ id: 'model', label: 'Sonnet <model> $(zap) · 7d', usedPercent: 50 });
     const text = quotaAccountHover('Codex', state).value;
-    expect(text).toContain('Sonnet &#60;model&#62; &#36;&#40;zap&#41; · <span');
-    expect(text).toContain('&nbsp;7d&nbsp;');
+    expect(text).toContain('<strong>5-hour</strong>');
+    expect(text).toContain('Sonnet &#60;model&#62; &#36;&#40;zap&#41; · weekly');
+    expect(text).not.toContain('$(agent-tandem-quota-window-');
+    expect(text).not.toContain('&nbsp;7d&nbsp;');
     expect(text).not.toContain('$(zap)');
+    expect(text.match(/<td width="222" valign="top">/g)).toHaveLength(2);
+    expect(text.match(/width="222" height="6" align="middle"/g)).toHaveLength(2);
   });
   it('never puts a personal Plus plan or cached quota under a saved Pro Lite account label', () => {
     const state = fixture(), profile = state.managedAccounts![1]!;
@@ -37,7 +73,7 @@ describe('Account status hover', () => {
     state.managedAccounts![1]!.status = { status: 'error', account: identity, quotaCached: true, updatedAt: 1, quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 100 }] } };
     state.managedAccounts!.push({ ...state.managedAccounts![1]!, id: 'two-current', label: 'Work updated', status: { status: 'ready', account: identity, updatedAt: 2, quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 20 }] } } });
     const menu = quotaAccountHover('Codex', state);
-    expect(menu.value.match(/&nbsp;5h&nbsp;/g)).toHaveLength(2); expect(menu.value).toContain('<strong>54%</strong>'); expect(menu.value).not.toContain('<strong>10%</strong>');
+    expect(menu.value.match(/5-hour/g)).toHaveLength(2); expect(menu.value).toContain('<strong>54%</strong>'); expect(menu.value).not.toContain('<strong>10%</strong>');
     expect(menu.value.match(/Work updated/g)).toHaveLength(1);
     expect(menu.value).toContain('Work updated'); expect(menu.value).toContain('<strong>80%</strong> left'); expect(menu.value).not.toContain('<strong>0%</strong> left');
   });
@@ -66,6 +102,7 @@ describe('Account status hover', () => {
   it('keeps the Preferences preview free of executable command links', () => {
     const preview = quotaAccountHoverHtml('Codex', fixture(), 'webview');
     expect(preview).toContain('Use 1 reset'); expect(preview).toContain('Quick Accounts');
+    expect(preview).toContain('<strong>5-hour</strong>');
     expect(preview).not.toMatch(/<a\b|command:/);
   });
   it('hides mutation links during an account operation or active agent turn', () => {

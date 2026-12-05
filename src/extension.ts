@@ -7,6 +7,11 @@ import type { Session, SubagentSelection, SubagentTranscript, ViewState } from '
 import { openChanges, TandemView, selectionFrom, SnapshotDocuments } from './host/preview';
 import { openReviewChanges, ReviewDocuments, reviewSnapshotUri } from './host/review-editor';
 import { ReviewWebview } from './host/review-webview';
+import { ReviewTree } from './host/review-tree';
+import { ConversationTree } from './host/conversation-tree';
+import { WorkspaceConversations } from './core/conversation-tree';
+import { confirmNativeRevert } from './host/review-confirmation';
+import { claudeConversationTarget, openPreferredConversation } from './host/conversation-target';
 import { registerChangeNavigation, type ChangeNavigationState } from './host/change-navigation';
 import { ImageDiff } from './host/image-diff';
 import { imageSnapshot, imageSnapshots } from './core/media-preview';
@@ -53,6 +58,7 @@ import { SettingsView } from './host/settings-view';
 import { AttachmentStore } from './core/attachment-store';
 import { UsageAccountStore } from './core/usage-account-store';
 import { ActiveSignInStore } from './core/active-sign-ins';
+import { SignInChanges } from './core/sign-in-changes';
 import { quotaResets } from './core/quota-reset-attribution';
 import { SharedAccountReads, type SharedReadMode } from './core/shared-account-reads';
 import { usageAccount } from './core/usage-account';
@@ -155,8 +161,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   let externalJob: Promise<void> | undefined;
   let externalSwitching = false;
   const state: ViewState = { sessions: [], running: false, providers: [], screen: 'changes' };
+  const pinnedConversationsKey = 'pinnedConversations';
+  state.pinnedConversations = context.workspaceState.get<unknown[]>(pinnedConversationsKey, []).filter((key): key is string => typeof key === 'string');
+  let pinSave = Promise.resolve();
   let hunkActions: ReviewHunkActions | undefined;
   let reviewEditor: ReviewWebview | undefined;
+  let reviewTree: ReviewTree | undefined;
+  let conversationTree: ConversationTree | undefined;
   state.composeProvider = 'Codex';
   let chatAbort: AbortController | undefined;
   let liveConversation: ConversationContent | undefined;
@@ -184,12 +195,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const preferences = new UISelectionStore(context.globalStorageUri.fsPath, workspaceIdentity);
   const savedSelection = await preferences.read();
   let selectedConversationKey = savedSelection.conversation;
-  function setCurrentRoot(): boolean {
+  function setCurrentRoot(preferred?: string): boolean {
     const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file');
     const activeUri = vscode.window.activeTextEditor?.document.uri;
     const activeFolder = activeUri?.scheme === 'file' ? vscode.workspace.getWorkspaceFolder(activeUri) : undefined;
     const current = folders.find(folder => folder.uri.fsPath === state.project);
-    const root = folders.find(folder => folder.uri.toString() === activeFolder?.uri.toString()) ?? current ?? folders[0];
+    const root = folders.find(folder => folder.uri.fsPath === preferred) ?? folders.find(folder => folder.uri.toString() === activeFolder?.uri.toString()) ?? current ?? folders[0];
     state.projectName = root?.name;
     if (state.project === root?.uri.fsPath) return false;
     chatAbort?.abort(); liveConversation = undefined; state.chat = undefined; composingNew = false;
@@ -242,14 +253,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     async (command, selected) => vscode.commands.executeCommand(command, selected), report);
   const attributionStore = new UsageAttributionStore(path.join(context.globalStorageUri.fsPath, 'usage'));
   const activeSignIns = new ActiveSignInStore(attributionStore.directory);
+  const signInChanges = new SignInChanges();
   // After a switch without a restart, open editor extensions may still bill the previous sign-in.
   // The same holds for a sign-in changed outside AgentTandem, such as `claude /login` in a terminal.
   const unsettledSignIns = new Set<ConversationProvider>(), startupSignIns = new Map<ConversationProvider, string | null>();
   const observeSignIn = async (provider: ConversationProvider, identity: Parameters<typeof usageAccount>[1]) => {
+    const changed = signInChanges.observe(provider, identity);
     const account = usageAccount(provider, identity) ?? null, first = startupSignIns.get(provider);
     if (first === undefined) startupSignIns.set(provider, account?.id ?? null); else if (first !== (account?.id ?? null)) unsettledSignIns.add(provider);
     await activeSignIns.observe(provider, unsettledSignIns.has(provider) ? null : account).catch(() => undefined);
+    // A managed switch offers the prompt after its account UI leaves the busy state.
+    const switching = accountManager.state.accountsBusy && accountManager.state.accountSwitch?.status === 'running' && accountManager.state.accountSwitch.provider === provider;
+    if (changed && !switching) void offerSignInRestart(provider).catch(() => undefined);
   };
+  async function offerSignInRestart(provider: ConversationProvider, managedSwitch = false) {
+    // A restart starts a new activation with a clean slate; until then, no time is attributed to either sign-in.
+    unsettledSignIns.add(provider); void activeSignIns.observe(provider, null).catch(() => undefined);
+    if (disposed || !signInChanges.offerRestart(provider, managedSwitch)) return;
+    const restart = 'Restart Extension Host';
+    const choice = await vscode.window.showInformationMessage(`${provider} sign-in changed. Restart the extension host so the ${provider} extension uses the current sign-in?`, restart, 'Later');
+    if (choice !== restart || disposed) return;
+    if (chatAbort || reviewing) { await vscode.window.showWarningMessage('Finish the active agent turn, then restart the extension host.'); return; }
+    await vscode.commands.executeCommand('workbench.action.restartExtensionHost');
+  }
   const quotaBar = new QuotaStatusBar(async () => { await accountManager.refresh(undefined, true); }), trackingBar = new TrackingStatusBar(), usageHistory = new UsageHistory(undefined, usageAccounts, path.join(context.globalStorageUri.fsPath, 'usage', 'history-cache'),
     { store: attributionStore, knownAccounts: () => knownUsageAccounts(accountProfiles, state.accounts), quotaSamples: () => savedQuotaTicks, quotaResets: () => quotaResets(savedQuotaTicks, quotaHistory), quotaMatches: new UsageAccountStore(attributionStore.directory, 'quota-matches.jsonl'), activeSignIns });
   const storage = new StorageManager(context.globalStorageUri.fsPath);
@@ -324,8 +350,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   function dashboardState(): UsageDashboardState {
     const config = vscode.workspace.getConfiguration('agentTandem');
     const grouping = config.get<UsageGrouping>('usageDashboardDefaultGrouping', 'day');
-    return { ...usageState, ...accountManager.state, conversationCleanup: conversationCleanupState, usageWindow, extensionStorage, autoClean: { enabled: autoCleanEnabled(), running: autoCleanRunning, total: storageFreed(context.globalState.get(autoCleanKey)), error: autoCleanError }, storageLimit: { bytes: storageLimit(), running: limitRunning, total: storageFreed(context.globalState.get(limitKey)), blocked: context.globalState.get<number>(limitBlockedKey) === storageLimit() || undefined, error: limitError }, tokenHistory, antivirusTip: antivirusTip(process.platform, context.globalStorageUri.fsPath, context.globalState.get(antivirusTipKey)), storageFreed: storageFreed(context.globalState.get(freedKey)), attributionBusy, attributionError, attributionNotice, accountSwitchBlocked: chatAbort || reviewing ? 'Finish the active agent turn before switching accounts.' : undefined, conversationTitles: { ...usageConversationTitles, ...Object.fromEntries((state.conversations ?? []).map(row => [row.key, row.title])) }, quotaTicks: savedQuotaTicks, storage: storageView(storageState), accounts: state.accounts, quotaHistory, quotaBaselines: quotaHistoryStore.baselines, quotaCycleStarts: quotaHistoryStore.cycleStarts, quotaHistoryError, preferences: { showQuotaInStatusBar: config.get('showQuotaInStatusBar', true),
-      grouping: ['day', 'week', 'month'].includes(grouping) ? grouping : 'day', statusBar: readStatusBarPreferences(config) }, activeProvider: state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex' };
+    return { ...usageState, ...accountManager.state, clis: { project: state.project, cliManager: state.cliManager, error: state.error, providers: state.providers, checkingProviders: state.checkingProviders, busy: !!chatAbort || reviewing || state.chat?.status === 'running' || state.chat?.phase === 'finishing' || !!state.reviewBusy || !!state.review?.busy }, conversationCleanup: conversationCleanupState, usageWindow, extensionStorage, autoClean: { enabled: autoCleanEnabled(), running: autoCleanRunning, total: storageFreed(context.globalState.get(autoCleanKey)), error: autoCleanError }, storageLimit: { bytes: storageLimit(), running: limitRunning, total: storageFreed(context.globalState.get(limitKey)), blocked: context.globalState.get<number>(limitBlockedKey) === storageLimit() || undefined, error: limitError }, tokenHistory, antivirusTip: antivirusTip(process.platform, context.globalStorageUri.fsPath, context.globalState.get(antivirusTipKey)), storageFreed: storageFreed(context.globalState.get(freedKey)), attributionBusy, attributionError, attributionNotice, accountSwitchBlocked: chatAbort || reviewing ? 'Finish the active agent turn before switching accounts.' : undefined, conversationTitles: { ...usageConversationTitles, ...Object.fromEntries((state.conversations ?? []).map(row => [row.key, row.title])) }, quotaTicks: savedQuotaTicks, storage: storageView(storageState), accounts: state.accounts, quotaHistory, quotaBaselines: quotaHistoryStore.baselines, quotaCycleStarts: quotaHistoryStore.cycleStarts, quotaHistoryError, preferences: { showQuotaInStatusBar: config.get('showQuotaInStatusBar', true),
+      grouping: ['day', 'week', 'month'].includes(grouping) ? grouping : 'day', statusBar: readStatusBarPreferences(config), claudeConversationTarget: claudeConversationTarget(config.get('claudeConversationTarget')) }, activeProvider: state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex' };
   }
   const settings = new SettingsView(context.extensionUri, dashboardState,
     async (command, value) => vscode.commands.executeCommand(command, value), report);
@@ -396,14 +422,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       return result.quota.status === 'error' ? `${notice} ${result.quota.detail}` : notice;
     },
     update: () => { settings.update(); quickAccounts.update(); quotaBar.update(state, dashboardState()); },
-    switched: async provider => {
-      // A restart starts a new activation with a clean slate; until then, no time is attributed to either sign-in.
-      unsettledSignIns.add(provider); void activeSignIns.observe(provider, null).catch(() => undefined);
-      const restart = 'Restart Extension Host';
-      const choice = await vscode.window.showInformationMessage(`${provider} account switched. Restart the extension host so the ${provider} extension uses the new sign-in?`, restart, 'Later');
-      if (choice !== restart) return;
-      if (chatAbort || reviewing) { await vscode.window.showWarningMessage('Finish the active agent turn, then restart the extension host.'); return; }
-      await vscode.commands.executeCommand('workbench.action.restartExtensionHost');
+    switched: (provider, account) => {
+      // Retain the verified identity even if the dashboard refresh failed, so the next poll does not repeat this prompt.
+      signInChanges.observe(provider, account);
+      return offerSignInRestart(provider, true);
     },
     observed: async statuses => {
       savedQuotaTicks = await quotaPaceStore.record(statuses.flatMap(status => {
@@ -426,8 +448,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     open: async page => { await vscode.commands.executeCommand(page === 'dashboard' ? 'agentTandem.openSettings' : 'agentTandem.manageAccounts'); }, report });
   context.subscriptions.push(quickAccounts, accountManager);
   function update() {
+    state.claudeConversationTarget = claudeConversationTarget(vscode.workspace.getConfiguration('agentTandem').get('claudeConversationTarget'));
     if (state.subagents && state.subagents.parentKey !== state.conversation?.conversation.key) state.subagents = undefined;
-    state.chatQueue = chatQueue.state(state.project); preview.update(); hunkActions?.update(); reviewEditor?.update(); quotaBar.update(state, dashboardState()); trackingBar.update(state); settings.update(); quickAccounts.update();
+    state.chatQueue = chatQueue.state(state.project); preview.update(); reviewTree?.update(); conversationTree?.update(); hunkActions?.update(); reviewEditor?.update(); quotaBar.update(state, dashboardState()); trackingBar.update(state); settings.update(); quickAccounts.update();
   }
   async function recordQuotaHistory(data = usageState.data) {
     try {
@@ -864,7 +887,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }
   });
   changeNavigation.imageDiff = (file, title) => imageDiff.open(file, title);
-  context.subscriptions.push(imageDiff);
+  context.subscriptions.push(imageDiff, vscode.window.onDidChangeActiveColorTheme(() => quotaBar.update(state, dashboardState())));
   context.subscriptions.push(output, preview, settings, quotaBar, trackingBar, documents, reviewDocuments,
     vscode.window.registerWebviewViewProvider('agentTandem.panel', preview, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.workspace.registerTextDocumentContentProvider('agenttandem-snapshot', documents),
@@ -891,7 +914,37 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const register = (name: string, handler: (...args: unknown[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(name, async (...args: unknown[]) => {
     try { return await handler(...args); } catch (error) { report(error); throw error; }
   }));
+  reviewTree = new ReviewTree(context.workspaceState, () => state, () => !!chatAbort || reviewing || externalSwitching || !!externalJob || !!state.reviewBusy, report);
+  context.subscriptions.push(reviewTree);
+  const workspaceConversations = new WorkspaceConversations(
+    () => new ProjectConversations(() => nativeImport(pathToFileURL(path.join(context.extensionUri.fsPath, 'dist/claude-history.mjs')).href)),
+    () => conversationTree?.update());
+  const workspaceRoots = () => (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
+  workspaceConversations.setRoots(workspaceRoots());
+  conversationTree = new ConversationTree(context.workspaceState, workspaceConversations, () => state.pinnedConversations ?? [], report);
+  context.subscriptions.push(conversationTree);
+  register('agentTandem.openNativeConversations', () => conversationTree!.focus());
+  register('agentTandem.conversations.open', async key => {
+    if (typeof key !== 'string') throw new Error('Invalid conversation selection.');
+    const row = workspaceConversations.find(key);
+    if (!row || !workspaceRoots().includes(row.project)) throw new Error('This conversation is no longer in the workspace. Refresh Conversations.');
+    return openPreferredConversation(row.conversation, claudeConversationTarget(vscode.workspace.getConfiguration('agentTandem').get('claudeConversationTarget')), async () => {
+      await changeRoot(row.project);
+      if (state.project !== row.project || !workspaceRoots().includes(row.project)) throw new Error('The workspace changed. Choose the conversation again.');
+      await syncConversations();
+      if (state.project !== row.project) throw new Error('The workspace changed. Choose the conversation again.');
+      return vscode.commands.executeCommand('agentTandem.openConversation', key);
+    });
+  });
+  for (const action of ['pin', 'unpin'] as const) register(`agentTandem.conversations.${action}`, node => {
+    const key = (node as { conversation?: { key?: unknown } } | undefined)?.conversation?.key;
+    if (typeof key !== 'string' || !workspaceConversations.find(key)) throw new Error('Choose a current workspace conversation.');
+    return saveConversationPin(key, action === 'pin');
+  });
+
+  const focusReviewView = () => reviewTree!.focus();
   register('agentTandem.open', () => { state.screen = 'changes'; update(); return preview.open(); });
+  register('agentTandem.openNativeReview', focusReviewView);
   register('agentTandem.openInTab', () => preview.openInTab());
   register('agentTandem.focusChat', () => preview.headerAction('focusChat'));
   register('agentTandem.chooseChangedFile', () => reviewEditor?.active ? reviewEditor.chooseFile() : changeNavigation.chooseFile());
@@ -1318,16 +1371,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     const selection = value as Record<string, unknown>, config = vscode.workspace.getConfiguration('agentTandem');
     if (selection.showQuotaInStatusBar !== undefined && typeof selection.showQuotaInStatusBar !== 'boolean') throw new Error('Invalid status bar preference.');
     if (selection.grouping !== undefined && !['day', 'week', 'month'].includes(String(selection.grouping))) throw new Error('Invalid dashboard grouping.');
+    if (selection.claudeConversationTarget !== undefined && !['official', 'agentTandem'].includes(String(selection.claudeConversationTarget))) throw new Error('Invalid Claude conversation target.');
     const statusChanges = selection.statusBar !== undefined ? statusBarPreferenceChanges(selection.statusBar) : [];
     if (selection.showQuotaInStatusBar !== undefined) await config.update('showQuotaInStatusBar', selection.showQuotaInStatusBar, vscode.ConfigurationTarget.Global);
     if (selection.grouping !== undefined) await config.update('usageDashboardDefaultGrouping', selection.grouping, vscode.ConfigurationTarget.Global);
+    if (selection.claudeConversationTarget !== undefined) await config.update('claudeConversationTarget', selection.claudeConversationTarget, vscode.ConfigurationTarget.Global);
     for (const change of statusChanges) await config.update(change.key, change.value, vscode.ConfigurationTarget.Global);
     update();
   });
   register('agentTandem.manageCLIs', async () => {
-    const version = ++uiGeneration;
-    state.screen = 'cli'; update(); await refreshCLIManager();
-    if (!disposed && version === uiGeneration) await preview.open();
+    uiGeneration++;
+    settings.open('clis');
+    await refreshCLIManager();
   });
   register('agentTandem.refreshCLIs', () => { cliResolver.invalidate(); return refreshCLIManager(); });
   register('agentTandem.cliAction', async value => {
@@ -1723,7 +1778,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     const latest = [...review.files].sort((a, b) => Math.max(0, ...(b.captures ?? []).map(capture => capture.to)) - Math.max(0, ...(a.captures ?? []).map(capture => capture.to)))[0]!;
     await vscode.commands.executeCommand('agentTandem.previewReview', { project, revision: review.revision, file: latest.path });
   });
-  const previewRevert = async (value: unknown) => {
+  const prepareRevert = async (value: unknown) => {
     const request = reviewRequest(value), project = state.project;
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before reviewing agent changes.');
     await settleExternalCapture();
@@ -1731,11 +1786,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     const hunk = (value as Partial<ReviewHunkRequest>).hunk;
     if (hunk !== undefined && (typeof hunk !== 'string' || !request.file || !(await reviews.hunks(request)).some(item => item.id === hunk))) throw new Error('This change is stale. Review the updated preview.');
     const files = await reviews.editorFiles(request);
-    if (disposed || project !== state.project) return;
-    state.revertPreview = { token: randomUUID(), request: { ...request }, hunk, files };
-    state.screen = 'changes'; state.error = undefined; update(); await preview.open();
+    if (disposed || project !== state.project || request.revision !== state.review?.revision) throw new Error('The project or review changed.');
+    return { token: randomUUID(), request: { ...request }, hunk, files };
   };
-  register('agentTandem.previewRevert', previewRevert);
+  register('agentTandem.previewRevert', async value => {
+    state.revertPreview = await prepareRevert(value);
+    state.error = undefined; update(); await preview.open();
+  });
   register('agentTandem.cancelRevert', () => { state.revertPreview = undefined; update(); });
   const decideReview = async (value: unknown, revert: boolean) => {
     const request = reviewRequest(value);
@@ -1788,6 +1845,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       if (!disposed && state.project === request.project) { state.reviewBusy = false; await refreshReview(request.project); update(); }
     }
   };
+  register('agentTandem.nativeRevert', async value => {
+    const plan = await prepareRevert(value), version = generation;
+    await confirmNativeRevert(plan.request, plan.files.map(file => file.path), async files => {
+      const choice = await vscode.window.showWarningMessage(`Revert ${files.length} ${files.length === 1 ? 'file' : 'files'}?`, { modal: true, detail: `Restore the saved baseline for these files:\n\n${files.join('\n')}\n\nInspect changes in the diff editor before reverting. Undo is available afterward.` }, 'Revert');
+      return choice === 'Revert';
+    }, () => !disposed && version === generation && plan.request.project === state.project && plan.request.revision === state.review?.revision, request => decideReview({ ...request, ...(plan.hunk ? { hunk: plan.hunk } : {}) }, true));
+  });
   register('agentTandem.acceptChanges', value => decideReview(value, false));
   register('agentTandem.revertChanges', value => decideReview(value, true));
   register('agentTandem.confirmRevert', async value => {
@@ -1897,11 +1961,38 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }
   });
   register('agentTandem.showSection', async screen => {
-    if (screen !== 'conversations' && screen !== 'changes' && screen !== 'cli') throw new Error('Unknown section.');
-    uiGeneration++; state.screen = screen; update(); if (screen === 'cli') void refreshCLIManager();
+    if (screen === 'cli') return vscode.commands.executeCommand('agentTandem.manageCLIs');
+    if (screen !== 'conversations' && screen !== 'changes') throw new Error('Unknown section.');
+    uiGeneration++; state.screen = screen; update();
     if (screen === 'changes') await captureExternalReview();
   });
   register('agentTandem.syncConversations', async () => { const index = await syncConversations(); await preview.open(); return index; });
+  function saveConversationPin(key: string, pinned?: boolean) {
+    const work = pinSave.catch(() => undefined).then(async () => {
+      if (!state.conversations?.some(item => item.key === key && !item.hiddenFromHistory) && !workspaceConversations.find(key)) throw new Error('Choose a current conversation.');
+      const pins = new Set(state.pinnedConversations);
+      if (pinned ?? !pins.has(key)) pins.add(key); else pins.delete(key);
+      const saved = [...pins];
+      await context.workspaceState.update(pinnedConversationsKey, saved);
+      state.pinnedConversations = saved;
+      update();
+    });
+    pinSave = work;
+    return work;
+  }
+  register('agentTandem.toggleConversationPin', key => {
+    if (typeof key !== 'string' || !state.conversations?.some(item => item.key === key && !item.hiddenFromHistory)) throw new Error('Choose a conversation from this project.');
+    return saveConversationPin(key);
+  });
+  register('agentTandem.openPreferredConversation', async key => {
+    if (typeof key !== 'string') throw new Error('Invalid conversation selection.');
+    const conversation = state.conversations?.find(item => item.key === key), project = state.project;
+    if (!conversation || !project) throw new Error('Choose a conversation from this project.');
+    return openPreferredConversation(conversation, claudeConversationTarget(vscode.workspace.getConfiguration('agentTandem').get('claudeConversationTarget')), async () => {
+      if (state.project !== project) throw new Error('The workspace changed. Choose the conversation again.');
+      return vscode.commands.executeCommand('agentTandem.openConversation', key);
+    });
+  });
   register('agentTandem.openConversation', async key => {
     if (typeof key !== 'string') throw new Error('Invalid conversation selection.');
     const version = ++uiGeneration;
@@ -1974,15 +2065,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       if (!disposed && rootGeneration === generation) { state.checkingProviders = false; update(); }
     }
   });
-  const timer = setInterval(() => { void syncConversations(true).catch(error => { state.syncErrors = [error instanceof Error ? error.message : 'Sync failed.']; update(); }); }, 5000);
+  const timer = setInterval(() => { if (conversationTree?.visible && !conversationDeleting) void workspaceConversations.refresh().catch(report); void syncConversations(true).catch(error => { state.syncErrors = [error instanceof Error ? error.message : 'Sync failed.']; update(); }); }, 5000);
   const accountTimer = setInterval(() => { void refreshAccounts(); }, 60000);
   const storageUsageTimer = setInterval(() => { void refreshStorageUsage(); }, 5 * 60000);
   const storageUsageStartup = setTimeout(() => { void refreshStorageUsage(); }, 3000);
   // A first pass shortly after start, then every few hours while the window stays open.
   scheduleAutoClean(90000);
   const autoCleanInterval = setInterval(() => { void runAutoClean(); }, 3 * 3600000);
-  const followRoot = () => {
-    if (!setCurrentRoot()) return;
+  async function changeRoot(preferred?: string) {
+    if (!setCurrentRoot(preferred)) return;
     cliResolver.invalidate();
     saveQueue();
     void Promise.all([restoreAccessModes(), restoreModels(), restoreEfforts(), restoreFastMode(), refreshCLIManager()]).then(update).catch(report);
@@ -1990,8 +2081,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     refreshAccounts();
     void refreshReview(state.project, true).catch(report);
     const previous = syncJob;
-    void (previous ? previous.catch(() => undefined) : Promise.resolve()).then(() => syncConversations()).catch(report);
-  };
+    await (previous ? previous.catch(() => undefined) : Promise.resolve());
+    await syncConversations();
+  }
+  const followRoot = () => { void changeRoot().catch(report); };
   context.subscriptions.push({ dispose: () => { disposed = true; externalWatcher?.dispose(); clearTimeout(externalTimer); chatAbort?.abort(); usageAbort?.abort(); for (const job of modelJobs.values()) job.abort.abort(); for (const job of accountJobs.values()) job.abort.abort(); generation++; selectionGeneration++; clearInterval(timer); clearInterval(accountTimer); clearInterval(storageUsageTimer); clearTimeout(storageUsageStartup); clearTimeout(autoCleanTimer); clearInterval(autoCleanInterval); clearTimeout(limitTimer); } },
     vscode.extensions.onDidChange(() => {
       const claudeRevision = claudeExtensionIdentity();
@@ -2013,7 +2106,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     vscode.workspace.onDidGrantWorkspaceTrust(() => { cliResolver.invalidate(); void refreshReview(state.project, true).catch(report); void refreshCLIManager(); refreshAccounts(); void loadModels(state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex'); }),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (event.affectsConfiguration('agentTandem.storageWarningMB')) void refreshStorageUsage(true);
-      if (event.affectsConfiguration('agentTandem.showQuotaInStatusBar') || event.affectsConfiguration('agentTandem.usageDashboardDefaultGrouping') || Object.values(STATUS_BAR_CONFIGURATION).some(key => event.affectsConfiguration(`agentTandem.${key}`))) update();
+      if (event.affectsConfiguration('agentTandem.showQuotaInStatusBar') || event.affectsConfiguration('agentTandem.usageDashboardDefaultGrouping') || event.affectsConfiguration('agentTandem.claudeConversationTarget') || Object.values(STATUS_BAR_CONFIGURATION).some(key => event.affectsConfiguration(`agentTandem.${key}`))) update();
       if (event.affectsConfiguration('agentTandem.autoTrackExternalChanges')) void refreshReview(state.project).catch(report);
       if (!['codexExecutable', 'claudeExecutable', 'codexCLISelection', 'claudeCLISelection', 'codexCLIId', 'claudeCLIId'].some(key => event.affectsConfiguration(`agentTandem.${key}`))) return;
       cliResolver.invalidate();
@@ -2023,7 +2116,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       void refreshCLIManager();
       void loadModels(state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex');
     }),
-    vscode.workspace.onDidChangeWorkspaceFolders(followRoot),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      workspaceConversations.setRoots(workspaceRoots());
+      if (conversationTree?.visible) void workspaceConversations.refresh().catch(report);
+      followRoot();
+    }),
     vscode.window.onDidChangeActiveTextEditor(followRoot));
   void syncConversations().catch(error => { state.syncErrors = [error instanceof Error ? error.message : 'Sync failed.']; update(); });
   void refreshCLIManager();

@@ -1,4 +1,5 @@
 export type Manifest = Record<string, string>;
+export type ClaudeConversationTarget = 'official' | 'agentTandem';
 /**
  * `files` is always the complete path → SHA-256 manifest. Stored review manifests may instead hold only the difference
  * from a complete `base` manifest, and may name content Git can rebuild (`refs`: SHA-256 → Git ref spec, read in `repo`)
@@ -52,6 +53,7 @@ export interface ViewState {
   project?: string;
   projectName?: string;
   conversations?: import('../providers/conversations').Conversation[];
+  pinnedConversations?: string[];
   conversation?: import('../providers/conversations').ConversationContent;
   subagents?: {
     parentKey: string;
@@ -60,8 +62,9 @@ export interface ViewState {
   syncing?: boolean;
   syncErrors?: string[];
   syncedAt?: number;
-  screen?: 'conversations' | 'changes' | 'cli';
+  screen?: 'conversations' | 'changes';
   conversationOpenRevision?: number;
+  claudeConversationTarget?: ClaudeConversationTarget;
   cliManager?: import('../providers/cli-registry').CLIManagerState;
   changePreview?: import('./change-preview').ChangePreview;
   chat?: import('../providers/chat').ChatState;

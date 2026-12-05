@@ -152,7 +152,7 @@ export class ReviewWebview implements vscode.Disposable {
       if (data.type === 'conversation') {
         const conversation = this.model.context?.conversation;
         if (!conversation || !current.conversations?.some(item => item.key === conversation.key)) throw new Error('This review has no available conversation.');
-        await this.invoke('agentTandem.openConversation', conversation.key); return;
+        await this.invoke('agentTandem.openPreferredConversation', conversation.key); return;
       }
       if (data.type === 'native') { await this.native(request); return; }
       if (editing) {

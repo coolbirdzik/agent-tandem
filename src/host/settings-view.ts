@@ -11,15 +11,16 @@ export class SettingsView implements vscode.Disposable {
   private subscriptions: vscode.Disposable[] = [];
   private lastUpdate = '';
   private lastData?: UsageDashboardState['data'];
-  private page: 'dashboard' | 'storage' | 'accounts' = 'dashboard';
+  private page: 'dashboard' | 'storage' | 'accounts' | 'clis' = 'dashboard';
   private storagePage?: 'restore' | 'unused';
   constructor(private extensionUri: vscode.Uri, private state: () => UsageDashboardState,
     private invoke: (command: string, value?: unknown) => Promise<unknown>, private report: (error: unknown) => void) {}
   get visible() { return !!this.panel?.visible; }
-  open(page: 'dashboard' | 'storage' | 'accounts' = 'dashboard', storagePage?: 'restore' | 'unused') {
+  open(page: 'dashboard' | 'storage' | 'accounts' | 'clis' = 'dashboard', storagePage?: 'restore' | 'unused') {
     this.page = page; this.storagePage = storagePage;
     if (this.panel) { this.panel.reveal(); void this.panel.webview.postMessage(page !== 'dashboard' ? { type: 'page', page, ...(storagePage ? { storagePage } : {}) } : { type: 'dashboard' }); this.update(true); return; }
     const panel = vscode.window.createWebviewPanel('agentTandem.settings', 'AgentTandem Dashboard', vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true });
+    panel.iconPath = vscode.Uri.joinPath(this.extensionUri, 'media', 'icon.png');
     this.panel = panel;
     const webview = panel.webview;
     webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist'), vscode.Uri.joinPath(this.extensionUri, 'media')] };
@@ -30,7 +31,13 @@ export class SettingsView implements vscode.Disposable {
       try {
         if (!data || typeof data !== 'object') throw new Error('Invalid settings request.');
         if (data.type === 'ready') { this.update(true); if (this.page !== 'dashboard') await webview.postMessage({ type: 'page', page: this.page, ...(this.storagePage ? { storagePage: this.storagePage } : {}) }); return; }
-        const commands: Record<string, string> = { usageAttribution: 'agentTandem.usageAttribution', accountAction: 'agentTandem.accountAction', quickAccounts: 'agentTandem.quickAccounts', refresh: 'agentTandem.refreshUsageDashboard', preferences: 'agentTandem.setDashboardPreferences', chat: 'agentTandem.focusChat', clis: 'agentTandem.manageCLIs', vscodeSettings: 'agentTandem.openVSCodeSettings', storage: 'agentTandem.refreshStorage', previewCleanup: 'agentTandem.previewStorageCleanup', cleanup: 'agentTandem.cleanupStorage', revealStorage: 'agentTandem.revealStorage', previewHistoryDeletion: 'agentTandem.previewHistoryDeletion', previewCleanAll: 'agentTandem.previewCleanAll', scanConversations: 'agentTandem.scanConversationCleanup', previewConversationCleanup: 'agentTandem.previewConversationCleanup', deleteConversations: 'agentTandem.deleteConversations', deleteHistory: 'agentTandem.deleteHistory' };
+        if (data.type === 'copyCLIPath') {
+          if (typeof data.value !== 'string' || !data.value) throw new Error('Choose an executable path to copy.');
+          await vscode.env.clipboard.writeText(data.value);
+          vscode.window.setStatusBarMessage('Copied executable path', 2500);
+          return;
+        }
+        const commands: Record<string, string> = { usageAttribution: 'agentTandem.usageAttribution', accountAction: 'agentTandem.accountAction', refresh: 'agentTandem.refreshUsageDashboard', preferences: 'agentTandem.setDashboardPreferences', chat: 'agentTandem.focusChat', cliAction: 'agentTandem.cliAction', refreshCLIs: 'agentTandem.refreshCLIs', probe: 'agentTandem.checkProviders', vscodeSettings: 'agentTandem.openVSCodeSettings', storage: 'agentTandem.refreshStorage', revealStorage: 'agentTandem.revealStorage', previewHistoryDeletion: 'agentTandem.previewHistoryDeletion', previewCleanAll: 'agentTandem.previewCleanAll', scanConversations: 'agentTandem.scanConversationCleanup', previewConversationCleanup: 'agentTandem.previewConversationCleanup', deleteConversations: 'agentTandem.deleteConversations', deleteHistory: 'agentTandem.deleteHistory' };
         commands.previewReviewCleanup = 'agentTandem.previewReviewCleanup';
         commands.antivirusTip = 'agentTandem.antivirusTip';
         commands.setAutoCleanReview = 'agentTandem.setAutoCleanReview'; commands.autoCleanNow = 'agentTandem.autoCleanNow'; commands.compressTokenHistory = 'agentTandem.compressTokenHistory';
@@ -47,7 +54,7 @@ export class SettingsView implements vscode.Disposable {
   update(force = false) {
     if (!this.panel) return;
     const state = this.state();
-    const signature = JSON.stringify([state.status, state.data?.updatedAt, state.error, state.accounts, state.storage, state.extensionStorage, state.autoClean, state.tokenHistory, state.antivirusTip, state.conversationCleanup, state.storageFreed, state.preferences, state.activeProvider, state.quotaHistory, state.quotaHistoryError, state.quotaBaselines, state.quotaCycleStarts, state.quotaTicks, state.managedAccounts, state.accountsBusy, state.accountsRefreshing, state.accountsError, state.accountsNotice, state.accountSwitch, state.accountSwitchBlocked, state.conversationTitles, state.attributionBusy, state.attributionError, state.attributionNotice]);
+    const signature = JSON.stringify([state.status, state.data?.updatedAt, state.error, state.accounts, state.storage, state.extensionStorage, state.autoClean, state.tokenHistory, state.antivirusTip, state.conversationCleanup, state.storageFreed, state.preferences, state.activeProvider, state.quotaHistory, state.quotaHistoryError, state.quotaBaselines, state.quotaCycleStarts, state.quotaTicks, state.managedAccounts, state.accountsBusy, state.accountsRefreshing, state.accountsError, state.accountsNotice, state.accountSwitch, state.accountSwitchBlocked, state.conversationTitles, state.attributionBusy, state.attributionError, state.attributionNotice, state.clis]);
     // Chat streaming, conversation sync and review capture don't change usage.
     if (!force && signature === this.lastUpdate && state.data === this.lastData) return;
     this.lastUpdate = signature; this.lastData = state.data;

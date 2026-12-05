@@ -1,4 +1,4 @@
-"""Regenerate status-bar glyphs from provider/badge SVGs and quota meters: python -m pip install fonttools."""
+"""Regenerate status bar and conversation row fonts (requires fonttools)."""
 from math import cos, hypot, pi, sin, tan
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -35,11 +35,9 @@ def capsule(pen, start, end, radius):
     pen.closePath()
 
 
-def glyph(provider):
+def glyph(provider, transform):
     svg = ET.parse(ROOT / 'media' / f'{provider}.svg').getroot()
     target = TTGlyphPen(None)
-    # Provider logos have a 32-unit margin; 16px badges carry their own padding.
-    transform = (64, 0, 0, -64, 0, 1024) if provider.startswith('quota-') else (40, 0, 0, -40, 32, 992)
     pen = TransformPen(Cu2QuPen(target, max_err=0.25), transform)
     for element in svg.iter('{http://www.w3.org/2000/svg}path'):
         if provider != 'claude':
@@ -119,23 +117,42 @@ def quota_level(eighths):
 
 QUOTA_GLYPHS = {f'quota-ring-{n}': (0xE010 + n, quota_ring(n), 1024) for n in range(9)}
 QUOTA_GLYPHS.update({f'quota-level-{n}': (0xE020 + n, quota_level(n), 512) for n in range(9)})
-QUOTA_GLYPHS.update({f'quota-window-{label}': (0xE030 + index, glyph(f'quota-{label}'), 1024) for index, label in enumerate(['5h', '7d'])})
+QUOTA_GLYPHS.update({f'quota-window-{label}': (0xE030 + index, glyph(f'quota-{label}', (64, 0, 0, -64, 0, 1024)), 1024) for index, label in enumerate(['5h', '7d'])})
 
 
 font = FontBuilder(1024, isTTF=True)
 names = ['.notdef', 'codex', 'claude', *QUOTA_GLYPHS]
 font.setupGlyphOrder(names)
 font.setupCharacterMap({0xE001: 'codex', 0xE002: 'claude', **{code: name for name, (code, _, _) in QUOTA_GLYPHS.items()}})
-font.setupGlyf({'.notdef': TTGlyphPen(None).glyph(), 'codex': glyph('codex'), 'claude': glyph('claude'),
+status_transform = (40, 0, 0, -40, 32, 992)
+font.setupGlyf({'.notdef': TTGlyphPen(None).glyph(), 'codex': glyph('codex', status_transform),
+                'claude': glyph('claude', status_transform),
                 **{name: outline for name, (_, outline, _) in QUOTA_GLYPHS.items()}})
 # Quota meters keep their drawn side bearings; provider logos keep their original metrics.
 font.setupHorizontalMetrics({name: (QUOTA_GLYPHS[name][2], font.font['glyf'][name].xMin) if name in QUOTA_GLYPHS else (1024, 0) for name in names})
-font.setupHorizontalHeader(ascent=1024, descent=0)
-font.setupNameTable({'familyName': 'AgentTandem Providers', 'styleName': 'Regular',
-                    'uniqueFontIdentifier': 'AgentTandemProviders-Regular',
-                    'fullName': 'AgentTandem Providers', 'psName': 'AgentTandemProviders-Regular', 'version': 'Version 1.0'})
-font.setupOS2(sTypoAscender=1024, sTypoDescender=0, usWinAscent=1024, usWinDescent=0)
-font.setupPost()
-font.font['head'].created = font.font['head'].modified = 2082844800
-font.font.recalcTimestamp = False
-font.save(ROOT / 'media' / 'status-bar-icons-filled.ttf')
+
+
+def save_font(font, family, identifier, filename):
+    font.setupHorizontalHeader(ascent=1024, descent=0)
+    font.setupNameTable({'familyName': family, 'styleName': 'Regular',
+                         'uniqueFontIdentifier': identifier, 'fullName': family,
+                         'psName': identifier, 'version': 'Version 1.0'})
+    font.setupOS2(sTypoAscender=1024, sTypoDescender=0, usWinAscent=1024, usWinDescent=0)
+    font.setupPost()
+    font.font['head'].created = font.font['head'].modified = 2082844800
+    font.font.recalcTimestamp = False
+    font.save(ROOT / 'media' / filename)
+
+
+save_font(font, 'AgentTandem Providers', 'AgentTandemProviders-Regular', 'status-bar-icons-filled.ttf')
+
+# Conversation rows use a 12px drawing area aligned toward the label to match file icon spacing.
+row_transform = (32, 0, 0, -32, 256, 896)
+row_glyphs = {name: glyph(name, row_transform) for name in ('codex', 'claude')}
+row_font = FontBuilder(1024, isTTF=True)
+row_font.setupGlyphOrder(['.notdef', *row_glyphs])
+row_font.setupCharacterMap({0xE001: 'codex', 0xE002: 'claude'})
+row_font.setupGlyf({'.notdef': TTGlyphPen(None).glyph(), **row_glyphs})
+row_font.setupHorizontalMetrics({'.notdef': (1024, 0),
+                                 **{name: (1024, outline.xMin) for name, outline in row_glyphs.items()}})
+save_font(row_font, 'AgentTandem Conversation Icons', 'AgentTandemConversationIcons-Regular', 'conversation-icons.ttf')
