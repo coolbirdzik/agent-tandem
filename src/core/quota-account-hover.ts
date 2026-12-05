@@ -4,11 +4,13 @@ import { profileIdentityKey } from './account-identity';
 import { bankedResetCountdown } from './banked-resets';
 import { resetSummary, quotaUsageTone } from './quota-status';
 import { uniqueQuotaWindows } from './quota-windows';
-import { uniqueAccountProfiles, accountProfileStatus } from './account-display';
+import { accountDisplayProfile, accountHeading, uniqueAccountProfiles, accountProfileStatus } from './account-display';
+import codexIcon from '../../media/codex.svg?raw';
+import claudeIcon from '../../media/claude.svg?raw';
 
 /** The hover is raw HTML blocks, so user text is entity-encoded: no tags, no markdown links, no `$(icon)` syntax, no blank lines. */
 const escape = (value: string) => value.replace(/[&<>"'$\\`*_{}\[\]()#!|]/g, char => `&#${char.charCodeAt(0)};`).replace(/[\r\n]+/g, ' ');
-const colors = { blue: 'charts-blue', orange: 'charts-orange', green: 'charts-green', yellow: 'editorWarning-foreground', red: 'errorForeground', muted: 'descriptionForeground' };
+const colors = { foreground: 'foreground', orange: 'charts-orange', green: 'charts-green', yellow: 'editorWarning-foreground', red: 'errorForeground', muted: 'descriptionForeground' };
 const quotaTone = (used: number) => ({ exhausted: 'red', warning: 'yellow', healthy: 'green' } as const)[quotaUsageTone(used)];
 const remainingOf = (used: number) => Math.round(Math.max(0, 100 - used) * 10) / 10;
 const block = (html: string) => `${html}\n\n`;
@@ -40,7 +42,7 @@ export function canUseBankedReset(state: QuotaAccountHoverState) {
     && status.status === 'ready' && !status.quotaCached && (status.quota?.bankedResets?.availableCount ?? 0) > 0;
 }
 
-export function quotaAccountHoverHtml(provider: ConversationProvider, state: QuotaAccountHoverState, surface: 'native' | 'webview') {
+export function quotaAccountHoverHtml(provider: ConversationProvider, state: QuotaAccountHoverState, surface: 'native' | 'webview', theme: 'light' | 'dark' = 'dark') {
   const status = state.accounts?.[provider], account = status?.account, now = Date.now();
   const webview = surface === 'webview';
   const color = (text: string, tone: keyof typeof colors) => {
@@ -51,7 +53,7 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
     const attributes = webview ? 'class="quota-hover-plan"' : 'style="color:var(--vscode-descriptionForeground);background-color:var(--vscode-editor-inactiveSelectionBackground);border-radius:4px;"';
     return `<span ${attributes}>&nbsp;${text}&nbsp;</span>`;
   };
-  const windowLabel = (label: string) => escape(label.replace(/\b(5h|7d)\b/g, period => period === '5h' ? '5-hour' : '7-day'));
+  const windowLabel = (label: string) => escape(label.replace(/\b(5h|7d)\b/g, period => period === '5h' ? '5-hour' : 'weekly'));
   // The Preferences hover is a non-interactive preview. Only the native tooltip
   // receives command URIs, generated from this fixed allowlist and encoded args.
   const action = (label: string, command: typeof quotaHoverCommands[number], args: unknown[] = [], button = false, title = '') => {
@@ -60,11 +62,15 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
   };
   const busy = quotaAccountActionsBlocked(state);
   const blocks: string[] = [];
-  const providerIcon = color(`$(${provider === 'Codex' ? 'agent-tandem-codex' : 'agent-tandem-claude'})`, provider === 'Codex' ? 'blue' : 'orange');
-  const signedIn = account ? account.signedIn ? color('$(pass-filled) Active', 'green') : color('$(circle-slash) Signed out', 'muted') : '';
+  // Markdown hovers strip font sizing. A sized image keeps the real provider mark legible.
+  const svg = provider === 'Codex' ? codexIcon.replace('fill="black"', `fill="${!webview && theme === 'dark' ? 'white' : 'black'}"`) : claudeIcon;
+  const providerIcon = `<img src="data:image/svg+xml;base64,${btoa(svg)}" width="24" height="24" align="middle" alt=""${webview ? ` class="quota-hover-avatar" data-provider="${provider}"` : ''}>`;
+  const display = accountHeading(provider, account, accountDisplayProfile(provider, account, state.managedAccounts)?.label, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded');
+  const signedIn = account ? account.signedIn
+    ? `<span ${webview ? 'class="quota-hover-active"' : 'style="color:var(--vscode-button-background);background-color:var(--vscode-editor-inactiveSelectionBackground);border-radius:4px;"'}>&nbsp;$(pass-filled) Active&nbsp;</span>`
+    : color('$(circle-slash) Signed out', 'muted') : '';
   blocks.push(headerTable(
-    row(`<td>${providerIcon} <strong>${provider === 'Claude' ? 'Claude Code' : provider}</strong>${account?.plan ? ` &nbsp;${chip(escape(account.plan.replace(/_/g, ' ')))}` : ''}</td>`, `<td align="right">${signedIn}</td>`),
-    account ? row(`<td colspan="2">${color(escape(account.email || account.method), 'muted')}</td>`) : ''));
+    `<tr><td width="32" valign="middle">${providerIcon}</td><td valign="middle"><strong>${escape(display.title)}</strong>${display.plan ? ` &nbsp;${chip(escape(display.plan))}` : ''}<br>${color(escape(display.description), 'muted')}</td><td align="right" valign="top">${signedIn}</td></tr>`));
   const windows = uniqueQuotaWindows(status?.quota?.windows);
   if (windows.length) {
     const cells = windows.map(window => {

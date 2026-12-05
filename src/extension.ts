@@ -887,7 +887,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }
   });
   changeNavigation.imageDiff = (file, title) => imageDiff.open(file, title);
-  context.subscriptions.push(imageDiff);
+  context.subscriptions.push(imageDiff, vscode.window.onDidChangeActiveColorTheme(() => quotaBar.update(state, dashboardState())));
   context.subscriptions.push(output, preview, settings, quotaBar, trackingBar, documents, reviewDocuments,
     vscode.window.registerWebviewViewProvider('agentTandem.panel', preview, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.workspace.registerTextDocumentContentProvider('agenttandem-snapshot', documents),

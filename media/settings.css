@@ -336,8 +336,6 @@ h2 { font-size: 14px; font-weight: 600; margin: 0; letter-spacing: -.2px; }
 .api-cost-parts strong { display: block; margin-top: 5px; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .quota-estimates { display: grid; gap: 32px; }
 .quota-estimate-windows { display: grid; grid-template-columns: minmax(0, 1fr); }
-.quota-estimate-provider h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin: 0 0 6px; }
-.quota-estimate-account { margin: 0 0 12px; }
 .quota-estimate-provider { min-width: 0; }
 .quota-estimate-row { min-width: 0; border-top: 1px solid var(--line); padding: 14px 0; }
 .quota-estimate-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -427,13 +425,10 @@ h2 { font-size: 14px; font-weight: 600; margin: 0; letter-spacing: -.2px; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .section-heading p { margin: 4px 0 0; }
 .dashboard-accounts { display: grid; gap: 20px; }
-.dashboard-accounts article + article { border-top: 1px solid var(--line); padding-top: 20px; }
-.dashboard-account-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font-weight: 600; }
+.account-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; background: var(--surface); }
 .provider-icon { width: 17px; height: 17px; object-fit: contain; }
 .provider-icon[data-provider=Codex] { filter: brightness(0); }
 body.vscode-dark .provider-icon[data-provider=Codex], body.vscode-high-contrast .provider-icon[data-provider=Codex] { filter: brightness(0) invert(1); }
-.dashboard-account-heading .muted { margin-left: auto; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; font-weight: 400; }
-.dashboard-account-identity { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .account-windows { display: grid; gap: 12px; margin-top: 14px; }
 .account-window { min-width: 0; }
 .account-window-label { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -528,11 +523,11 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-platforms { overflow-x: auto; }
 .account-platform small { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 12px; }
 .account-platform .provider-icon, .account-platform .account-app-mark { width: 16px; height: 16px; font-size: 15px; }
-.account-connection { padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 16px; }
-.account-connection h2 { margin: 0; font-size: 15px; font-weight: 600; }
-.account-connection p { margin: 5px 0 16px; font-size: 12px; }
+.account-connection-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.account-connection h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.account-connection p { margin: 6px 0 20px; font-size: 12px; line-height: 1.5; }
 .account-connection .account-toolbar { margin: 0; gap: 10px; align-items: end; }
-.account-connection #account-connect-close { margin-left: auto; padding-inline: 7px; }
+#account-connection-status:empty { display: none; }
 .account-list-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 12px; }
 #accounts-notice:empty, #cli-manager-status:empty { display: none; }
 .account-list-tools h2 { margin: 0; font-weight: 500; font-size: 14px; }
@@ -544,10 +539,14 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .managed-account-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
 .managed-account { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; min-width: 0; background: var(--surface); transition: border-color 150ms; }
 .managed-account:hover { border-color: var(--vscode-inputOption-activeBorder, var(--tandem-focus)); }
-.managed-account[data-active=true] { border-color: var(--vscode-testing-iconPassed, #73a783); }
+.managed-account[data-active=true], .account-card[data-active=true] { border-top: 2px solid var(--accent); padding-top: 11px; }
+.managed-account[data-active=true]:hover { border-color: var(--line); border-top-color: var(--accent); }
 .managed-account-heading, .quota-pace-heading { display: flex; align-items: center; gap: 8px; }
 .managed-account-heading { align-items: start; gap: 12px; }
 .managed-account-heading h3 { margin: 0 0 3px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.account-heading-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.account-heading-identity { min-width: 0; overflow-wrap: anywhere; }
+.account-heading-title .account-plan { flex: none; font-size: 11px; font-weight: 400; line-height: 1.4; }
 .managed-account-copy { min-width: 0; flex: 1; }
 .managed-account-copy > span { display: block; font-size: 11px; overflow-wrap: anywhere; }
 .account-app-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border: 1px solid var(--line); background: var(--vscode-editor-background); border-radius: 8px; }
@@ -555,11 +554,10 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-app-mark { display: inline-grid; place-items: center; width: 22px; height: 22px; font-size: 22px; line-height: 1; font-weight: 600; color: var(--vscode-foreground); }
 .account-app-mark[data-provider=Antigravity] { font-size: 18px; font-weight: 500; }
 .account-state { font-size: 10px; white-space: nowrap; padding: 3px 6px; border-radius: 3px; background: var(--vscode-editor-background); color: var(--muted); }
-.account-state[data-state=active] { color: var(--vscode-testing-iconPassed, #73a783); }
-.vscode-light .account-state[data-state=active] { color: var(--vscode-testing-iconPassed, #287844); }
+.account-state[data-state=active] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .account-state[data-state=error] { color: var(--vscode-errorForeground); }
-.managed-account-meta { display: flex; gap: 8px; align-items: center; font-size: 11px; margin: 18px 0; }
 .account-plan { padding: 1px 6px; background: var(--vscode-editor-background); color: var(--muted); border-radius: 3px; }
+.managed-account > .managed-account-heading { margin-bottom: 18px; }
 .managed-account-quota { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; min-height: 48px; }
 .managed-account-quota > p { grid-column: 1 / -1; font-size: 11px; margin: 0; align-self: center; overflow-wrap: anywhere; }
 .managed-account-quota > div { display: grid; gap: 5px; font-variant-numeric: tabular-nums; }
@@ -569,9 +567,9 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .managed-account-quota progress::-webkit-progress-value { background: var(--codex); border-radius: 2px; }
 .managed-account[data-provider=Claude] progress { accent-color: var(--claude); }
 .managed-account[data-provider=Claude] progress::-webkit-progress-value { background: var(--claude); }
-.managed-account .actions button { font-size: 11px; }
+.managed-account .actions button, .account-group .actions button { font-size: 11px; }
 .managed-account[data-active=true] .actions > button:first-child { background: transparent; color: var(--muted); }
-.managed-account .actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--line); }
+.managed-account .actions, .account-group .actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--line); }
 .managed-account .account-remove { margin-left: auto; color: var(--muted); }
 .managed-account .account-remove:hover { color: var(--vscode-errorForeground); }
 .account-checked { display: block; font-size: 10px; margin-top: 12px; }
@@ -613,7 +611,7 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-empty > .codicon { font-size: 28px; color: var(--muted); }
 .account-empty h3 { font-size: 17px; font-weight: 500; margin: 12px 0 6px; }
 .account-empty p { margin: 0 0 20px; }
-@media (max-width: 500px) { #managed-accounts .page-heading { flex-wrap: wrap; gap: 18px; } .account-search { width: 100%; } .account-search input { width: 100%; } .account-connection { padding: 12px; } .account-connection .account-toolbar label { width: 100%; } }
+@media (max-width: 500px) { #managed-accounts .page-heading { flex-wrap: wrap; gap: 18px; } .account-search { width: 100%; } .account-search input { width: 100%; } .account-connection .account-toolbar label { width: 100%; } }
 .quota-pace-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 24px; }
 .quota-pace-card > strong { display: block; font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums; margin: 8px 0 4px; }
 .quota-pace-card p { font-size: 11px; margin: 0; }
@@ -657,19 +655,14 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-group-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
 .account-group { min-width: 0; display: flex; flex-direction: column; align-items: stretch; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .account-group[data-active=true] { border-top: 2px solid var(--accent); padding-top: 15px; }
-.account-group .managed-account-heading { align-items: center; gap: 10px; }
-.account-group .managed-account-heading h3 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; }
-.account-group .provider-icon { width: 22px; height: 22px; flex-shrink: 0; }
-.account-group .muted { font-size: 12px; overflow-wrap: anywhere; }
+.account-group .managed-account-heading { align-items: start; gap: 12px; }
+.account-group > .muted { font-size: 12px; overflow-wrap: anywhere; }
 .account-group > p { margin: 10px 0 0; }
-.account-group-state { flex-shrink: 0; color: var(--vscode-foreground); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); border-radius: 4px; font-size: 11px; padding: 2px 7px; white-space: nowrap; }
+.account-group > p:last-of-type { margin-bottom: 12px; }
 .account-group-totals { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .account-group-totals > strong { font-size: 36px; line-height: 1.15; letter-spacing: -1px; font-weight: 600; }
 .account-group-meta { display: grid; gap: 3px; }
-.account-group > button:not(.account-group-open) { align-self: start; margin-bottom: 12px; }
-.account-group-open { align-self: start; margin-top: auto; }
-.account-group[data-active=true] .account-group-open { background: var(--tandem-accent); color: var(--tandem-accent-foreground); border-color: transparent; }
-.account-group[data-active=true] .account-group-open:hover { background: var(--tandem-accent-hover); }
+.account-group > .actions { margin-top: auto; }
 .account-group[data-kind=ide] { min-height: 170px; }
 .account-group[data-kind=ide] > p:last-of-type { margin-bottom: 20px; }
 .tab-panel { scroll-margin-top: 92px; }
@@ -770,10 +763,14 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .quota-account-hover hr{margin:6px -9px 2px;border:0;border-top:1px solid var(--vscode-editorHoverWidget-border,var(--line))}
 .quota-account-hover .codicon,.quota-hover-provider-icon{font-size:12px;vertical-align:-1px}
 .quota-hover-provider-icon{font-family:'AgentTandem Providers'}
+.quota-hover-avatar{display:block;width:24px;height:24px;object-fit:contain}
+.quota-hover-avatar[data-provider=Codex]{filter:brightness(0)}
+body.vscode-dark .quota-hover-avatar[data-provider=Codex],body.vscode-high-contrast .quota-hover-avatar[data-provider=Codex]{filter:brightness(0) invert(1)}
 .quota-hover-plan{color:var(--vscode-descriptionForeground);background:var(--vscode-editor-inactiveSelectionBackground);border-radius:4px}
 .quota-hover-link{color:var(--vscode-textLink-foreground)}
 .quota-hover-action{color:var(--tandem-accent-foreground);background:var(--tandem-accent);border-radius:4px;white-space:nowrap}
-.quota-account-hover [data-tone=blue]{color:var(--vscode-charts-blue)}
+.quota-account-hover [data-tone=foreground]{color:var(--vscode-foreground)}
+.quota-hover-active{color:var(--vscode-button-background);background:var(--vscode-editor-inactiveSelectionBackground);border-radius:4px;white-space:nowrap}
 .quota-account-hover [data-tone=orange]{color:var(--vscode-charts-orange)}
 .quota-account-hover [data-tone=green]{color:var(--vscode-charts-green)}
 .quota-account-hover [data-tone=yellow]{color:var(--vscode-editorWarning-foreground)}
@@ -785,7 +782,7 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
   .native-selection-bar > div { flex-basis: calc(100% - 50px); }
   #native-history-preview { width: 100%; }
 }
-@media (forced-colors: active) { .chart-stack, .provider-meter > span, .model-mix, .model-share { border: 1px solid CanvasText; } .burn-actual, .burn-projection, .burn-assumed { stroke: Highlight; } .burn-ideal { stroke: CanvasText; } .model-swatch { forced-color-adjust: none; } .account-window progress { appearance: auto; border: 1px solid CanvasText; } .account-group[data-active=true], .usage-total:first-child { border-top-color: Highlight; } .managed-account[data-active=true] { border-color: Highlight; } .account-group-state { border-color: CanvasText; } }
+@media (forced-colors: active) { .chart-stack, .provider-meter > span, .model-mix, .model-share { border: 1px solid CanvasText; } .burn-actual, .burn-projection, .burn-assumed { stroke: Highlight; } .burn-ideal { stroke: CanvasText; } .model-swatch { forced-color-adjust: none; } .account-window progress { appearance: auto; border: 1px solid CanvasText; } .account-group[data-active=true], .usage-total:first-child, .managed-account[data-active=true], .managed-account[data-active=true]:hover, .account-card[data-active=true] { border-top-color: Highlight; } .account-state[data-state=active], .quota-hover-active { color: Highlight; } }
 
 /* Native scrollbar styling cannot force overlays across operating systems.
    Hide the native gutter only while the interactive overlay is installed. */

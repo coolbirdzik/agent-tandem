@@ -4,7 +4,7 @@ import { autoHideScrollbars } from './ui/scrollbars';
 import { dashboardAccountGroups, emptyTotals, localDay, modelColorSlots, periodKey, usageBreakdown, type TokenTotals, type UsageDay, type UsageDashboardState, type UsageFilters, type UsageGrouping } from './core/usage-dashboard';
 import { emptyApiCost } from './core/api-pricing';
 import { quotaCycleRanges, type QuotaCycleRange, type QuotaCycleWindow } from './core/quota-cycle-ranges';
-import type { ProviderAccountStatus } from './providers/account-status';
+import type { AccountIdentity, ProviderAccountStatus } from './providers/account-status';
 import type { ConversationProvider } from './providers/conversations';
 import { PRICING_CHECKED_AT, PRICING_SOURCES, type ApiCost } from './core/api-pricing';
 import { mergeQuotaObservations, observeQuotaMeters, quotaCycles, quotaEstimates, quotaMeters, sameQuotaCycle, quotaObservations, quotaTrends, type QuotaTrend } from './core/quota-estimate';
@@ -13,6 +13,8 @@ import { apiActivityBreakdown } from './core/api-token-activity';
 import { quotaBurnDown, quotaPace, quotaTicks, quotaWindowDuration } from './core/quota-pace';
 import { bankedResetDetails } from './core/banked-resets';
 import { compactCountdown, quotaGlyphCharacter, quotaStatuses, resetClock } from './core/quota-status';
+import { accountDisplayProfile, accountHeading } from './core/account-display';
+import { sameAccountIdentity } from './core/account-identity';
 import { quotaAccountHoverHtml } from './core/quota-account-hover';
 import { statusBarPreferences, type StatusBarField, type StatusBarPreferences } from './core/status-bar-preferences';
 import { ACCOUNT_PROVIDERS, accountProviderName, accountProviderDetail, isChatAccount, type AccountProvider } from './core/account-providers';
@@ -24,6 +26,7 @@ import { quotaCycleCharts } from './ui/quota-cycle-charts';
 import { observeQuotaCycleStarts, quotaCycleScope } from './core/quota-cycle-start';
 import { storageUsageLevel, storageSize } from './core/storage-usage';
 import { quotaWindowLabel } from './ui/quota-window-label';
+import { quotaWindowText } from './core/quota-windows';
 import { Dropdowns } from './ui/dropdown';
 import { DatePickers } from './ui/date-picker';
 import { setModalOpen } from './ui/modal';
@@ -397,20 +400,30 @@ el('accounts-refresh').onclick = () => send('accountAction', { action: 'refresh'
 el('account-switch-view').onclick = showSwitchDialog;
 el('account-switch-close').onclick = hideSwitchDialog;
 el('account-switch-dialog').addEventListener('cancel', event => { event.preventDefault(); hideSwitchDialog(); });
+let accountConnectionPending = false;
 function accountConnection(open: boolean) {
-  const connection = el('account-connection');
-  connection.hidden = !open; el('account-connect').setAttribute('aria-expanded', String(open));
+  const connection = el<HTMLDialogElement>('account-connection');
+  dropdowns.close();
+  setModalOpen(connection, open); el('account-connect').setAttribute('aria-expanded', String(open));
   if (open) {
+    el('account-connection-error').hidden = true;
     const provider = el<HTMLSelectElement>('account-provider');
     if (accountPlatform) provider.value = accountPlatform;
     renderAccountConnection(); dropdowns.focus(provider);
-  } else dropdowns.closeWithin(connection);
+  } else { accountConnectionPending = false; el('account-connect').focus(); }
 }
-el('account-connect').onclick = () => accountConnection(el('account-connection').hidden);
-el('account-connect-close').onclick = () => { accountConnection(false); el('account-connect').focus(); };
+el('account-connect').onclick = () => accountConnection(true);
+el('account-connect-close').onclick = () => accountConnection(false);
+el('account-connection').addEventListener('cancel', event => { event.preventDefault(); accountConnection(false); });
+let accountConnectionBackdropPress = false;
+el('account-connection').addEventListener('mousedown', event => { accountConnectionBackdropPress = event.target === event.currentTarget; });
+el('account-connection').addEventListener('click', event => { if (accountConnectionBackdropPress && event.target === event.currentTarget) accountConnection(false); accountConnectionBackdropPress = false; });
 el('account-provider').onchange = renderAccountConnection;
 el('account-search').oninput = renderManagedAccounts;
-for (const [id, action] of [['account-add', 'add'], ['account-save', 'importCurrent'], ['account-import', 'importFile']]) el(id!).onclick = () => send('accountAction', { action, provider: el<HTMLSelectElement>('account-provider').value });
+for (const [id, action] of [['account-add', 'add'], ['account-save', 'importCurrent'], ['account-import', 'importFile']]) el(id!).onclick = () => {
+  accountConnectionPending = true; el('account-connection-error').hidden = true;
+  send('accountAction', { action, provider: el<HTMLSelectElement>('account-provider').value });
+};
 el('conversation-close').onclick = () => { selectedUsageConversation = undefined; el('conversation-detail').hidden = true; };
 el('conversation-search').oninput = () => { conversationLimit = 20; renderConversations(usageFilters()); };
 el('attribution-provider').onchange = renderAttribution;
@@ -736,30 +749,42 @@ function codexResetControls(provider: string, status?: ProviderAccountStatus) {
   if (message) { const notice = node('p', message, state?.accountsError ? 'quota-history-error' : 'muted'); notice.setAttribute('role', state?.accountsError ? 'alert' : 'status'); root.append(notice); }
   return root;
 }
+function renderAccountHeading(provider: AccountProvider, identity?: AccountIdentity, label?: string, status?: { text: string; state: string }, fallback?: string) {
+  const display = accountHeading(provider, identity, label ?? accountDisplayProfile(provider, identity, state?.managedAccounts)?.label, fallback);
+  const heading = node('div', undefined, 'managed-account-heading'), icon = node('div', undefined, 'account-app-icon'); icon.append(accountAppIcon(provider));
+  const copy = node('div', undefined, 'managed-account-copy'), title = node('h3', undefined, 'account-heading-title');
+  title.append(node('span', display.title, 'account-heading-identity'));
+  if (display.plan) title.append(node('span', display.plan, 'account-plan'));
+  copy.append(title, node('span', display.description, 'muted account-heading-description')); heading.append(icon, copy);
+  if (status) { const chip = node('span', status.text, 'account-state'); chip.dataset.state = status.state; heading.append(chip); }
+  return heading;
+}
+function currentAccountActive(provider: ConversationProvider, identity?: AccountIdentity) {
+  const current = state?.accounts?.[provider]?.account;
+  return !!identity?.signedIn && (identity === current || sameAccountIdentity(identity, current));
+}
 function renderAccounts() {
   const root = el('accounts'); root.replaceChildren();
   for (const provider of ['Codex', 'Claude'] as const) {
     if (!accountInScope(provider)) continue;
     const status = dashboardAccountStatus(provider), account = status?.account, item = node('article');
-    const heading = node('div', undefined, 'dashboard-account-heading'); heading.append(providerIcon(provider), node('span', provider === 'Claude' ? 'Claude Code' : provider));
-    if (account?.plan) heading.append(node('span', account.plan.replace(/_/g, ' '), 'muted'));
-    item.append(heading, node('div', account?.email || account?.method || (status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'), 'dashboard-account-identity'));
+    const active = currentAccountActive(provider, account); item.classList.add('account-card'); item.dataset.active = String(active);
+    item.append(renderAccountHeading(provider, account, undefined, active ? { text: 'Active', state: 'active' } : undefined, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'));
     if ((!state || status?.status === 'loading' || (state.status === 'loading' && !status)) && !account && !status?.quota) {
-      item.querySelector('.dashboard-account-identity')!.replaceChildren(skeleton('caption'));
+      item.querySelector('.account-heading-identity')!.replaceChildren(skeleton('caption'));
       const loading = node('div', undefined, 'account-windows'); loadingAccount(loading); item.append(loading); root.append(item); continue;
     }
     const windows = node('div', undefined, 'account-windows');
     for (const window of status?.quota?.windows ?? []) {
       const row = node('div', undefined, 'account-window'); row.dataset.low = String(window.usedPercent >= 90);
-      const remaining = Math.max(0, 100 - window.usedPercent), label = node('div', undefined, 'account-window-label'); label.append(quotaWindowLabel(window.label), node('span', `${Math.round(remaining * 10) / 10}% left`));
+      const remaining = Math.max(0, 100 - window.usedPercent), label = node('div', undefined, 'account-window-label'); label.append(node('span', quotaWindowText(window.label)), node('span', `${Math.round(remaining * 10) / 10}% left`));
       const meter = node('progress'); meter.max = 100; meter.value = remaining; meter.setAttribute('aria-label', `${provider} ${window.label} quota remaining`);
       row.append(label, meter); if (window.resetsAt) row.append(node('span', `Resets ${new Date(window.resetsAt).toLocaleString()}`, 'muted'));
       windows.append(row);
     }
-    { const banked = bankedResetPopover(status?.quota?.bankedResets); if (banked) windows.append(banked); }
     if (!windows.children.length) windows.append(node('span', status?.quota?.detail || status?.error || 'Quota unavailable', 'muted'));
     if (status?.status === 'loading') windows.append(node('span', 'Updating…', 'muted'));
-    item.append(windows); const reset = codexResetControls(provider, status); if (reset) item.append(reset); root.append(item);
+    item.append(windows); root.append(item);
   }
 }
 function dashboardStatuses() {
@@ -796,34 +821,33 @@ function renderAccountGroups(filters: UsageFilters) {
   for (const group of dashboardGroups(filters)) {
     const id = group.account?.id ?? UNKNOWN_ACCOUNT, item = node('article', undefined, 'account-group'); item.dataset.provider = group.provider;
     item.dataset.active = String(!!group.active);
-    const heading = node('div', undefined, 'managed-account-heading'); heading.append(providerIcon(group.provider), node('h3', group.label || group.account?.email || 'Unknown account'));
-    if (group.active) heading.append(node('span', 'Active CLI', 'account-group-state'));
-    const identity = node('p', `${group.provider} · ${group.account ? usageAccountLabel(group.account) : 'Unattributed history'}`, 'muted');
+    const historical = group.account;
+    const identity = group.status?.account ?? (historical ? { signedIn: true, email: historical.email, method: historical.method, organization: historical.organization, id: historical.nativeAccountId } : undefined);
+    const heading = renderAccountHeading(group.provider, identity, group.label, group.active ? { text: 'Active', state: 'active' } : undefined);
     const totals = node('div', undefined, 'account-group-totals'), amount = node('strong', compact(group.totals.total)); amount.title = number(group.totals.total);
     const meta = node('div', undefined, 'account-group-meta');
     meta.append(node('span', 'Local tokens', 'muted'), node('span', `${number(group.totals.requests)} requests · ${costLabel(group.cost)}`, 'muted'));
     totals.append(amount, meta);
-    item.append(heading, identity, totals);
+    item.append(heading, totals);
     const source = attributionCaption(usageDays(), { ...filters, provider: group.provider, accountId: id });
     if (source) item.append(node('p', source, 'muted'));
+    const actions = node('div', undefined, 'actions');
     if (!group.account || source) {
       if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity remain unknown. Assign history to the account used for these conversations.', 'muted'));
-      const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider); item.append(assign);
+      const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider); actions.append(assign);
     }
-    const open = node('button', selected ? 'Viewing usage' : 'View usage', 'quiet'); open.disabled = selected;
+    const open = node('button', selected ? 'Viewing usage' : 'View usage'); open.disabled = selected;
     open.onclick = () => {
       el<HTMLSelectElement>('filter-provider').value = group.provider; el<HTMLSelectElement>('filter-model').value = '';
       renderUsage(); el<HTMLSelectElement>('filter-account').value = id;
       renderUsage(); renderAccounts(); renderQuotaEstimates(); renderQuotaPace(); el('dashboard').scrollIntoView?.({ block: 'start' });
     };
-    open.classList.add('account-group-open'); item.append(open); root.append(item);
+    open.classList.add('account-group-open'); actions.prepend(open); item.append(actions); root.append(item);
   }
   if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) if (!isChatAccount(profile.provider)) {
-    const item = node('article', undefined, 'account-group'), heading = node('div', undefined, 'managed-account-heading');
-    item.dataset.kind = 'ide';
-    heading.append(accountAppIcon(profile.provider), node('h3', profile.label)); if (profile.active) heading.append(node('span', 'Active IDE', 'account-group-state'));
-    item.append(heading, node('p', `${profile.provider} · ${profile.status?.account?.email || profile.identity?.email || 'Saved native sign-in'}`, 'muted'), node('p', 'Usage and quota are available in the app.', 'muted'));
-    const open = node('button', 'Manage account', 'quiet'); open.classList.add('account-group-open'); open.onclick = () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; item.append(open); root.append(item);
+    const item = node('article', undefined, 'account-group'); item.dataset.kind = 'ide'; item.dataset.active = String(!!profile.active);
+    item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined), node('p', 'Usage and quota are available in the app.', 'muted'));
+    const actions = node('div', undefined, 'actions'), open = node('button', 'Manage account'); open.classList.add('account-group-open'); open.onclick = () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; actions.append(open); item.append(actions); root.append(item);
   }
   if (!root.children.length) root.append(node('p', state?.status === 'loading' ? 'Loading accounts…' : 'No account usage in this selection.', 'empty'));
 }
@@ -841,6 +865,8 @@ function renderAccountConnection() {
 function renderManagedAccounts() {
   const root = el('managed-account-list'); root.replaceChildren();
   const busy = !!state?.accountsBusy;
+  el('account-connection').setAttribute('aria-busy', String(busy));
+  el('account-connection-status').textContent = busy ? 'Updating accounts…' : '';
   for (const id of ['accounts-refresh', 'account-add', 'account-save', 'account-import', 'account-provider', 'account-connect']) el<HTMLButtonElement>(id).disabled = busy;
   const refreshing = !!state?.accountsRefreshing;
   el<HTMLButtonElement>('accounts-refresh').disabled = busy || refreshing;
@@ -853,7 +879,7 @@ function renderManagedAccounts() {
     const button = node('button', undefined, 'account-platform'); button.setAttribute('aria-pressed', String(accountPlatform === provider));
     if (provider) button.append(accountAppIcon(provider)); else { const icon = node('span', undefined, 'codicon codicon-apps'); icon.setAttribute('aria-hidden', 'true'); button.append(icon); }
     button.append(node('span', provider ? accountProviderName(provider) : 'All apps'), node('small', String(all.filter(row => !provider || row.provider === provider).length)));
-    button.onclick = () => { accountPlatform = provider; renderManagedAccounts(); if (!el('account-connection').hidden && provider) { el<HTMLSelectElement>('account-provider').value = provider; renderAccountConnection(); } };
+    button.onclick = () => { accountPlatform = provider; renderManagedAccounts(); if (el<HTMLDialogElement>('account-connection').open && provider) { el<HTMLSelectElement>('account-provider').value = provider; renderAccountConnection(); } };
     platforms.append(button);
   }
   const search = el<HTMLInputElement>('account-search').value.trim().toLowerCase();
@@ -866,19 +892,20 @@ function renderManagedAccounts() {
   for (const profile of profiles) {
     const item = node('article', undefined, 'managed-account'); item.dataset.active = String(!!profile.active); item.dataset.provider = profile.provider;
     const identity = profile.status?.account || profile.identity;
-    const heading = node('div', undefined, 'managed-account-heading'), icon = node('div', undefined, 'account-app-icon'); icon.append(accountAppIcon(profile.provider));
-    const copy = node('div', undefined, 'managed-account-copy'); copy.append(node('h3', profile.label), node('span', identity?.email || (identity?.signedIn ? 'Saved native sign-in' : 'Complete sign-in'), 'muted')); heading.append(icon, copy);
-    const status = node('span', profile.active ? isChatAccount(profile.provider) ? 'Active CLI' : 'Active IDE' : profile.status?.status === 'error' ? 'Needs attention' : identity?.signedIn ? 'Saved' : 'Not signed in', 'account-state'); status.dataset.state = profile.active ? 'active' : profile.status?.status === 'error' ? 'error' : 'saved'; heading.append(status);
-    const meta = node('div', undefined, 'managed-account-meta'); meta.append(node('span', accountProviderName(profile.provider)));
-    if (identity?.plan) meta.append(node('span', identity.plan.replace(/_/g, ' '), 'account-plan')); else meta.append(node('span', isChatAccount(profile.provider) ? 'CLI account' : 'Desktop account', 'muted'));
-    item.append(heading, meta);
+    const statusText = profile.active ? 'Active' : profile.status?.status === 'error' ? 'Needs attention' : identity?.signedIn ? 'Saved' : 'Not signed in';
+    const heading = renderAccountHeading(profile.provider, identity, profile.label, { text: statusText, state: profile.active ? 'active' : profile.status?.status === 'error' ? 'error' : 'saved' });
+    item.append(heading);
     const windows = node('div', undefined, 'managed-account-quota');
     for (const window of profile.status?.quota?.windows ?? []) {
-      const row = node('div'), label = quotaWindowLabel(`${window.label} · ${Math.round((100 - window.usedPercent) * 10) / 10}% left`), meter = node('progress'); meter.max = 100; meter.value = Math.max(0, 100 - window.usedPercent); meter.setAttribute('aria-label', `${profile.label} ${window.label} quota remaining`);
+      const row = node('div'), label = node('span', `${quotaWindowText(window.label)} · ${Math.round((100 - window.usedPercent) * 10) / 10}% left`), meter = node('progress'); meter.max = 100; meter.value = Math.max(0, 100 - window.usedPercent); meter.setAttribute('aria-label', `${profile.label} ${window.label} quota remaining`);
       if (window.resetsAt) label.title = `Resets ${new Date(window.resetsAt).toLocaleString()}`;
       row.append(label, meter);
       const tick = isChatAccount(profile.provider) ? quotaTicks(profile.provider, profile.status).find(t => t.windowId === window.id) : undefined;
-      if (tick) { const pace = quotaPace(state?.quotaTicks ?? [], tick); if (pace.percentPerHour !== undefined) row.append(node('small', `${number(Math.round(pace.percentPerHour * 10) / 10)}% / hour`, 'muted')); }
+      if (isChatAccount(profile.provider)) {
+        const rate = tick ? quotaPace(state?.quotaTicks ?? [], tick).percentPerHour : undefined;
+        const percentPerHour = rate !== undefined && Number.isFinite(rate) ? rate : 0;
+        row.append(node('small', `${number(Math.round(percentPerHour * 10) / 10)}% / hour`, 'muted'));
+      }
       windows.append(row);
     }
     { const banked = bankedResetPopover(profile.status?.quota?.bankedResets); if (banked) windows.append(banked); }
@@ -1045,10 +1072,11 @@ function renderQuotaEstimates() {
   if (state?.quotaHistoryError) root.append(node('p', state.quotaHistoryError, 'quota-history-error'));
   for (const provider of ['Codex', 'Claude'] as const) {
     if (!accountInScope(provider)) continue;
-    const item = node('article', undefined, 'quota-estimate-provider'), heading = node('h3');
-    heading.append(providerIcon(provider), node('span', provider === 'Claude' ? 'Claude Code' : provider)); item.append(heading);
-    const identity = usageAccount(provider, dashboardAccountStatus(provider)?.account);
-    if (identity) item.append(node('p', usageAccountLabel(identity), 'muted quota-estimate-account'));
+    const item = node('article', undefined, 'quota-estimate-provider account-card');
+    const status = dashboardAccountStatus(provider), active = currentAccountActive(provider, status?.account);
+    item.dataset.active = String(active);
+    item.append(renderAccountHeading(provider, status?.account, undefined, active ? { text: 'Active', state: 'active' } : undefined, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'));
+    const identity = usageAccount(provider, status?.account);
     const windows = node('div', undefined, 'quota-estimate-windows'); item.append(windows);
     if (!state || (state.status === 'loading' && !state.data && !state.quotaHistory?.length && !state.quotaBaselines?.length && !quotaMeters(provider, state.accounts?.[provider]).length)) { const loading = node('div'); loadingRows(loading, 2); item.append(loading); root.append(item); continue; }
     const account = dashboardAccountStatus(provider), cycleStarts = currentQuotaCycleStarts(provider, account);
@@ -1067,7 +1095,7 @@ function renderQuotaEstimates() {
       const waiting = baseline ? tokenDelta > 0 && quotaDelta <= 0 ? 'Waiting for quota to increase' : quotaDelta > 0 && tokenDelta <= 0 ? 'Waiting for API tokens to update' : 'Waiting for new usage'
         : meter ? 'API baseline saved · Waiting for new usage' : estimate.reason === 'No tokens attributed to this account in this window' ? 'No tokens recorded this cycle' : estimate.reason;
       const row = node('div', undefined, 'quota-estimate-row'), label = node('div', undefined, 'quota-estimate-label');
-      label.append(quotaWindowLabel(estimate.label, 'strong'), node('span', estimate.usedPercent === undefined ? '—' : `${estimate.usedPercent}% used`, 'muted')); row.append(label);
+      label.append(estimate.label === '5h' ? node('strong', '5-hour') : quotaWindowLabel(estimate.label, 'strong'), node('span', estimate.usedPercent === undefined ? '—' : `${estimate.usedPercent}% used`, 'muted')); row.append(label);
       if (trend.tokensPerPercent === undefined) {
         const pending = node('p', waiting, 'muted');
         if (baseline) pending.title = `API baseline saved · ${number(tokenDelta)} new tokens · ${number(quotaDelta)} quota percentage points`;
@@ -1990,6 +2018,7 @@ function renderStorageOverview(value: UsageDashboardState) {
 }
 let usageRenderSignature = '';
 function render(value: UsageDashboardState) {
+  const connectionProcessed = accountConnectionPending && state?.accountsBusy && !value.accountsBusy;
   if (value.conversationCleanup?.status === 'cleaning' || value.conversationCleanup?.status === 'error') nativeDeletePending = false;
   renderNativeHistory(value.conversationCleanup);
   renderStorage(value.storage);
@@ -2016,6 +2045,12 @@ function render(value: UsageDashboardState) {
   el('dashboard').dataset.loading = String(value.status === 'loading');
   el('dashboard-status').textContent = value.status === 'loading' ? 'Reading local CLI history…' : value.data ? `Updated ${new Date(value.data.updatedAt).toLocaleString()} · ${value.data.timezone}` : 'Usage history has not been loaded.';
   renderManagedAccounts(); renderAccountSwitch(); renderAttribution();
+  if (connectionProcessed) {
+    accountConnectionPending = false;
+    if (value.accountsError) {
+      el('account-connection-error').textContent = value.accountsError; el('account-connection-error').hidden = false;
+    } else accountConnection(false);
+  }
   const signature = JSON.stringify([value.status, value.data && { ...value.data, recent: undefined }, value.error,
     value.accounts?.Codex?.account, value.accounts?.Claude?.account, value.managedAccounts?.map(profile => [profile.provider, profile.label, profile.status?.account || profile.identity]),
     value.conversationTitles, value.usageWindow && [value.usageWindow.from, value.usageWindow.to, value.usageWindow.days]]);

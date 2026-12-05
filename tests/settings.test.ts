@@ -805,33 +805,36 @@ describe('Settings usage dashboard', () => {
       expect(hint.hidden).toBe(true);
     } finally { vi.useRealTimers(); }
   });
-  it('shows banked reset counts and expiry in quota and managed accounts, excluding overview cards', () => {
+  it('shows banked reset details in managed accounts and excludes reset details and controls from dashboard cards', () => {
     const expiresAt = Date.parse('2026-11-01T00:00:00Z');
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 2, credits: [{ title: 'Full reset', expiresAt }] } } };
     render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
-    for (const selector of ['#accounts', '#managed-accounts']) {
-      const root = document.querySelector(selector)!;
-      expect(root.textContent).toContain('Banked resets: 2 available');
-      expect(root.textContent).toContain(`Expires ${new Date(expiresAt).toLocaleString()}`);
+    const managed = document.querySelector('#managed-accounts')!;
+    expect(managed.textContent).toContain('Banked resets: 2 available');
+    expect(managed.textContent).toContain(`Expires ${new Date(expiresAt).toLocaleString()}`);
+    for (const selector of ['#accounts', '#account-groups']) {
+      const card = document.querySelector(selector)!;
+      expect(card.querySelector('.banked-reset')).toBeNull();
+      expect(card.textContent).not.toContain('Banked resets');
+      expect(card.textContent).not.toContain('Expires');
+      expect(card.querySelector('[data-reset-usage]')).toBeNull();
+      expect(card.textContent).not.toContain('Reset usage');
     }
-    const overview = document.querySelector('#account-groups')!;
-    expect(overview.textContent).not.toContain('Banked resets');
-    expect(overview.textContent).not.toContain('Expires');
-    expect(overview.querySelector('[data-reset-usage]')).toBeNull();
-    const button = document.querySelector<HTMLButtonElement>('#accounts [data-reset-usage]')!;
+    const button = managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!;
     expect(button.textContent).toBe('Reset usage · uses 1 reset'); expect(button.disabled).toBe(false);
     button.click(); expect(button.disabled).toBe(true);
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'resetUsage', provider: 'Codex' } });
-    render({ ...value, accounts: { Codex: { ...status, quotaCached: true } } });
-    expect(document.querySelector<HTMLButtonElement>('#accounts [data-reset-usage]')!.disabled).toBe(true);
-    render({ ...value, accountsBusy: true, accounts: { Codex: status } });
-    expect(document.querySelector<HTMLButtonElement>('#accounts [data-reset-usage]')!.disabled).toBe(true);
+    const cached = { ...status, quotaCached: true };
+    render({ ...value, accounts: { Codex: cached }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status: cached, active: true }] });
+    expect(managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!.disabled).toBe(true);
+    render({ ...value, accountsBusy: true, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
+    expect(managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!.disabled).toBe(true);
   });
   it('reopens banked reset details on focus and hover after Escape, including when opened without a click', () => {
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 1, credits: [{ title: 'Earned reset', expiresAt: Date.now() + 3600000 }] } } };
-    render({ ...value, accounts: { Codex: status } });
-    document.querySelector<HTMLButtonElement>('#tab-quota')!.click();
-    const wrap = document.querySelector<HTMLElement>('#accounts .banked-reset')!, trigger = wrap.querySelector<HTMLButtonElement>('button')!;
+    render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
+    document.querySelector<HTMLButtonElement>('[data-page="accounts"]')!.click();
+    const wrap = document.querySelector<HTMLElement>('#managed-accounts .banked-reset')!, trigger = wrap.querySelector<HTMLButtonElement>('button')!;
     const expanded = () => trigger.getAttribute('aria-expanded');
     trigger.focus(); expect(expanded()).toBe('true');
     trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); expect(expanded()).toBe('false');
@@ -856,7 +859,7 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#account-switch-log')?.textContent).toContain('Previous sign-in restored'); expect(document.querySelector('#account-switch-error')?.textContent).toContain('did not verify');
     expect(document.querySelector('#account-switch-close')?.textContent).toBe('Close');
   });
-  it('filters and searches all four account apps, with native desktop actions and an inline connection panel', () => {
+  it('filters and searches all four account apps, with native desktop actions and a connection modal', () => {
     const profile = (provider: 'Codex' | 'Cursor' | 'Antigravity', email: string) => ({ id: `${provider}-opaque-id`, provider, label: `${provider} work`, createdAt: 1, identity: { signedIn: true, email, method: `${provider} account` } });
     render({ ...value, managedAccounts: [profile('Codex', 'codex@test'), profile('Cursor', 'cursor@test'), profile('Antigravity', 'gravity@test')] });
     expect(document.querySelectorAll('#account-platforms button')).toHaveLength(5);
@@ -865,12 +868,86 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelectorAll('.managed-account')).toHaveLength(1); expect(document.querySelector('.account-state')?.textContent).toBe('Saved');
     [...document.querySelectorAll<HTMLButtonElement>('.managed-account button')].find(button => button.textContent === 'Open app')!.click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'open', id: 'Cursor-opaque-id' } });
-    document.querySelector<HTMLButtonElement>('#account-connect')!.click(); expect(document.querySelector<HTMLElement>('#account-connection')!.hidden).toBe(false);
+    document.querySelector<HTMLButtonElement>('#account-connect')!.click(); expect(document.querySelector<HTMLDialogElement>('#account-connection')!.open).toBe(true);
     expect(document.querySelector<HTMLSelectElement>('#account-provider')!.value).toBe('Cursor'); expect(document.querySelector('#account-add')!.textContent).toBe('Open Cursor');
     expect(document.activeElement?.id).toBe('account-provider-trigger');
     expect(document.activeElement?.textContent).toBe('Cursor');
     document.querySelector<HTMLButtonElement>('#account-save')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'importCurrent', provider: 'Cursor' } });
     const search = document.querySelector<HTMLInputElement>('#account-search')!; search.value = 'no-match'; search.dispatchEvent(new Event('input')); expect(document.querySelectorAll('.managed-account')).toHaveLength(0); expect(document.querySelector('.account-empty')?.textContent).toContain('No matching accounts');
+  });
+  it.each([
+    ['account-add', 'add'], ['account-save', 'importCurrent'], ['account-import', 'importFile'],
+  ])('closes the connection modal after %s finishes processing', (id, action) => {
+    render();
+    const dialog = document.querySelector<HTMLDialogElement>('#account-connection')!, trigger = document.querySelector<HTMLButtonElement>('#account-connect')!;
+    trigger.click();
+    expect(dialog.classList.contains('account-switch-dialog')).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    document.querySelector<HTMLButtonElement>(`#${id}`)!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action, provider: 'Codex' } });
+    render(); expect(dialog.open).toBe(true);
+    render({ ...value, accountsBusy: true });
+    expect(dialog.open).toBe(true); expect(dialog.getAttribute('aria-busy')).toBe('true');
+    expect(document.querySelector<HTMLButtonElement>(`#${id}`)!.disabled).toBe(true);
+    render();
+    expect(dialog.open).toBe(false); expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+    trigger.click(); render(); expect(dialog.open).toBe(true);
+  });
+  it('keeps connection errors visible in the modal and allows a successful retry', () => {
+    render(); document.querySelector<HTMLButtonElement>('#account-connect')!.click();
+    const dialog = document.querySelector<HTMLDialogElement>('#account-connection')!, save = document.querySelector<HTMLButtonElement>('#account-save')!, error = document.querySelector<HTMLElement>('#account-connection-error')!;
+    save.click(); render({ ...value, accountsBusy: true }); render({ ...value, accountsError: 'Could not save sign-in.' });
+    expect(dialog.open).toBe(true); expect(error.hidden).toBe(false); expect(error.textContent).toBe('Could not save sign-in.');
+    expect(save.disabled).toBe(false);
+    save.click(); expect(error.hidden).toBe(true);
+    render({ ...value, accountsBusy: true }); render(); expect(dialog.open).toBe(false);
+  });
+  it('dismisses the connection modal and its picker with Close, Escape, or a backdrop click', () => {
+    render();
+    const dialog = document.querySelector<HTMLDialogElement>('#account-connection')!, trigger = document.querySelector<HTMLButtonElement>('#account-connect')!;
+    for (const dismiss of [
+      () => document.querySelector<HTMLButtonElement>('#account-connect-close')!.click(),
+      () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })),
+      () => { dialog.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); dialog.click(); },
+    ]) {
+      trigger.click(); document.querySelector<HTMLButtonElement>('#account-provider-trigger')!.click();
+      expect(document.querySelector<HTMLElement>('#account-provider-options')!.hidden).toBe(false);
+      dismiss();
+      expect(dialog.open).toBe(false); expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(document.querySelector<HTMLElement>('#account-provider-options')!.hidden).toBe(true);
+      expect(document.activeElement).toBe(trigger);
+    }
+  });
+  it('uses the same email, plan, description and Active chip across account card surfaces', () => {
+    const account = { signedIn: true, email: 'work@example.test', method: 'ChatGPT', plan: 'pro_lite', id: 'private-native-id' };
+    const status = { status: 'ready' as const, account };
+    render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'work', provider: 'Codex', label: 'Work', identity: account, createdAt: 1, active: true, status }] });
+    for (const selector of ['#managed-account-list .managed-account', '#account-groups .account-group[data-active=true]', '#accounts article', '#quota-estimates article']) {
+      const card = document.querySelector<HTMLElement>(selector)!;
+      expect(card.dataset.active).toBe('true');
+      const heading = card.querySelector('.managed-account-heading')!;
+      expect(heading.querySelector('.account-heading-identity')?.textContent).toBe(account.email);
+      expect(heading.querySelector('h3')?.lastElementChild?.textContent).toBe('pro lite');
+      expect(heading.querySelector('.account-heading-description')?.textContent).toBe('Codex · Work · ChatGPT');
+      expect(heading.querySelector('.account-state')?.textContent).toBe('Active');
+      expect(heading.textContent?.match(/work@example.test/g)).toHaveLength(1);
+      expect(heading.textContent).not.toContain('private-native-id');
+    }
+  });
+  it('keeps historical cards inactive and renders missing-email desktop accounts without duplicate details', () => {
+    const historical = { signedIn: true, email: 'history@example.test', method: 'ChatGPT' };
+    const day = { ...row('2026-10-09', 'Codex', 'model', 100), account: usageAccount('Codex', historical)! };
+    render({ ...value, data: { ...value.data!, days: [day] }, managedAccounts: [{ id: 'desktop', provider: 'Antigravity', label: 'Work IDE', identity: { signedIn: true, method: 'Antigravity account' }, createdAt: 1, active: true }] });
+    const history = [...document.querySelectorAll<HTMLElement>('.account-group')].find(card => card.textContent?.includes(historical.email))!;
+    expect(history.dataset.active).toBe('false'); expect(history.querySelector('.account-state')).toBeNull(); expect(history.querySelector('.account-plan')).toBeNull();
+    for (const selector of ['.managed-account', '.account-group[data-kind=ide]']) {
+      const card = document.querySelector<HTMLElement>(selector)!;
+      expect(card.dataset.active).toBe('true');
+      expect(card.querySelector('.account-heading-identity')?.textContent).toBe('Work IDE');
+      expect(card.querySelector('.account-heading-description')?.textContent).toBe('Antigravity');
+      expect(card.querySelector('.account-state')?.textContent).toBe('Active');
+    }
   });
   it('shows account cards, opens a saved account with its own quota, and returns to all accounts', () => {
     const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -891,6 +968,11 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#accounts')!.textContent).toContain('two@test');
     expect(document.querySelector('#accounts')!.textContent).toContain('40% left');
     expect(document.querySelector('#accounts')!.textContent).not.toContain('80% left');
+    for (const selector of ['#accounts article', '#quota-estimates article']) {
+      const card = document.querySelector<HTMLElement>(selector)!;
+      expect(card.dataset.active).toBe('false'); expect(card.querySelector('.account-state')).toBeNull();
+      expect(card.querySelector('.account-heading-description')?.textContent).toBe('Codex · Work · ChatGPT');
+    }
     expect(document.querySelector<HTMLElement>('#account-overview')!.hidden).toBe(true);
     expect(document.querySelector('#account-detail-bar')).toBeNull();
     expect(document.querySelector('#filter-account-trigger')!.textContent).toContain('Work');
@@ -1067,6 +1149,15 @@ describe('Settings usage dashboard', () => {
     const search = document.querySelector<HTMLInputElement>('#conversation-search')!; search.value = 'missing'; search.dispatchEvent(new Event('input'));
     expect(document.querySelectorAll('#conversation-breakdown tbody tr')).toHaveLength(0);
   });
+  it.each([0, 30000, undefined])('shows zero quota pace after reset with elapsed time %s', elapsed => {
+    const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
+    const identity = { signedIn: true, email: 'one@test', method: 'ChatGPT', plan: 'plus' };
+    const resetsAt = now + 5 * 3600000;
+    const status = { status: 'ready' as const, account: identity, updatedAt: now, quota: { status: 'available' as const, windows: [{ id: 'primary', label: '5h', usedPercent: 0, resetsAt: elapsed === undefined ? undefined : resetsAt }] } };
+    const tick = { provider: 'Codex' as const, accountId: usageAccount('Codex', identity)!.id, plan: 'plus', windowId: 'primary', label: '5h', resetsAt, at: now - (elapsed ?? 0), usedPercent: 0 };
+    render({ ...value, accounts: { Codex: status }, quotaTicks: [tick, { ...tick, resetsAt: resetsAt - 3600000, at: now - 60000, usedPercent: 90 }], managedAccounts: [{ id: 'work', provider: 'Codex', label: 'Work', identity, createdAt: now, status }] });
+    expect(document.querySelector('#managed-account-list .managed-account-quota small')?.textContent).toBe('0% / hour');
+  });
   it('shows measured quota pace and wires managed-account buttons to opaque IDs', () => {
     const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
     const identity = { signedIn: true, email: 'one@test', method: 'ChatGPT', plan: 'plus' };
@@ -1076,6 +1167,7 @@ describe('Settings usage dashboard', () => {
     const profile = { id: '11111111-1111-4111-8111-111111111111', provider: 'Codex' as const, label: 'Work', identity, createdAt: now, status };
     const state = { ...value, accounts: { Codex: status }, quotaTicks: [tick], managedAccounts: [profile] };
     render(state); expect(document.querySelector('#quota-pace')!.textContent).toContain('25% / hour');
+    expect(document.querySelector('#managed-account-list .managed-account-quota small')?.textContent).toBe('25% / hour');
     expect(document.querySelector('#quota-pace')!.textContent).toContain('before reset');
     expect(document.querySelector('#quota-pace .burn-verdict')!.getAttribute('data-state')).toBe('over');
     expect(document.querySelector('#quota-pace polyline')!.getAttribute('points')).toBeTruthy();

@@ -20,6 +20,12 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Changed
 
+- **Add account** opens a dialog using the existing modal style. It closes after the account action finishes successfully and shows errors inside the dialog for retry.
+- Dashboard **Overview** account cards group actions in a horizontal row matching Accounts, with **View usage** first and **Assign history** beside it.
+- **Tokens per 1% quota** account cards show **5-hour** text instead of the 5h icon.
+- Usage progress bars in account views and the status bar’s progress style show **5-hour** and **weekly** text instead of period icons. Other period icons are unchanged.
+- Account cards and quota hovers show email and plan together, with provider and account details beneath. Active cards use an accent top border and an **Active** chip; Quota hovers use a compact two-line heading with larger provider logos; Codex icons match the monochrome icons elsewhere.
+
 - Native Conversations uses the comment-discussion icon in the sidebar and standalone tabs.
 - Dashboard summary cards appear inside **Overview**, below the tab bar, and are hidden on the other dashboard tabs.
 - Native Conversations section titles show an icon only for **Pinned**.
@@ -52,6 +58,7 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Removed
 
+- Removed banked reset counts, expiry details, and the reset button from account cards in Dashboard’s **Quota** tab.
 - Removed quota progress bars, reset details, and reset controls from account cards in Dashboard’s **Overview** tab.
 - Removed the top status notices from the Review sidebar, native Review, and diff editor, including **Changes are already applied**, tracking messages, and saving or updating banners.
 - Removed the **Quick Accounts** button from the Accounts page header. The account picker remains available through its keyboard shortcut and the command palette.
@@ -60,6 +67,7 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Fixed
 
+- Account quota cards show `0% / hour` after a reset or while a measured usage rate is unavailable, instead of leaving the rate blank.
 - Native Conversations uses the unpin icon for **Unpin conversation**.
 - Native sidebar and standalone tab badges count only pending Review changes; Conversations no longer adds a conversation-history badge.
 - Native views show **Review** and **Conversations** in the Agent Tandem sidebar, and **Agent Tandem: Review** and **Agent Tandem: Conversations** when moved into standalone tabs, without duplicated names.
@@ -74,7 +82,7 @@ Historical release dates and boundaries are reconstructed from package version c
 - Saved Claude Code accounts no longer expire unexpectedly when you manage several of them. Claude refresh tokens are single-use, and two copies of one sign-in could revoke each other. Now the account the default CLI is signed in to is always read and refreshed through the CLI, and its saved copy only takes newer tokens. A saved account is never overwritten with another account's sign-in after a switch in another window or a terminal login. A saved account that already holds another account's sign-in shows "belongs to a different account" and is not refreshed; select **Sign in** on that account to fix it.
 - Saved accounts survive a power loss or system crash. Before, a crash shortly after an account refresh could leave the account list and saved sign-ins unreadable, so every account action failed with "Invalid native account JSON". If the account list itself is damaged, the error now names `accounts.json` and its location.
 - Codex and Claude Code quota hovers restore direct account switching and Quick Accounts, with a compact layout and a **Use 1 reset** action for available Codex banked resets.
-- Quota hovers show usage in two columns with wider progress bars matching Dashboard’s Accounts tab and readable **5-hour** and **7-day** labels. The Preferences preview matches the hover.
+- Quota hovers show usage in two columns with wider progress bars matching Dashboard’s Accounts tab and readable **5-hour** and **weekly** labels. The Preferences preview matches the hover.
 - Conversation cleanup reaches confirmation sooner and deletes batches of Codex chats faster. The Dashboard stays responsive during deletion and keeps token counts for deleted conversations.
 - Large storage cleanups keep deleting other files while temporarily locked files wait for retry. Progress updates leave the rest of the Dashboard responsive, and the time remaining reflects recent progress.
 - Large storage cleanups no longer make Settings slow or unresponsive. A full review cleanup can list over 160,000 files, and that list (30 MB) was sent and redrawn on every progress update; the preview now lists the largest 200 with the total count. Files are also removed several at a time, which is several times faster for large cleanups.

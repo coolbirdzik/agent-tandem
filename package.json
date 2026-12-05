@@ -84,7 +84,7 @@
         }
       },
       "agent-tandem-quota-window-7d": {
-        "description": "AgentTandem boxed seven-day quota window",
+        "description": "AgentTandem boxed weekly quota window",
         "default": {
           "fontPath": "./media/status-bar-icons-filled.ttf",
           "fontCharacter": "\\E031"
