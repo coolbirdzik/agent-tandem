@@ -1,9 +1,10 @@
+import { CLIManagerView } from './cli-manager-view';
 import { hoverHints } from './ui/hover-hints';
 import { autoHideScrollbars } from './ui/scrollbars';
 import { dashboardAccountGroups, emptyTotals, localDay, modelColorSlots, periodKey, usageBreakdown, type TokenTotals, type UsageDay, type UsageDashboardState, type UsageFilters, type UsageGrouping } from './core/usage-dashboard';
 import { emptyApiCost } from './core/api-pricing';
 import { quotaCycleRanges, type QuotaCycleRange, type QuotaCycleWindow } from './core/quota-cycle-ranges';
-import type { ProviderAccountStatus } from './providers/account-status';
+import type { AccountIdentity, ProviderAccountStatus } from './providers/account-status';
 import type { ConversationProvider } from './providers/conversations';
 import { PRICING_CHECKED_AT, PRICING_SOURCES, type ApiCost } from './core/api-pricing';
 import { mergeQuotaObservations, observeQuotaMeters, quotaCycles, quotaEstimates, quotaMeters, sameQuotaCycle, quotaObservations, quotaTrends, type QuotaTrend } from './core/quota-estimate';
@@ -12,6 +13,8 @@ import { apiActivityBreakdown } from './core/api-token-activity';
 import { quotaBurnDown, quotaPace, quotaTicks, quotaWindowDuration } from './core/quota-pace';
 import { bankedResetDetails } from './core/banked-resets';
 import { compactCountdown, quotaGlyphCharacter, quotaStatuses, resetClock } from './core/quota-status';
+import { accountDisplayProfile, accountHeading } from './core/account-display';
+import { sameAccountIdentity } from './core/account-identity';
 import { quotaAccountHoverHtml } from './core/quota-account-hover';
 import { statusBarPreferences, type StatusBarField, type StatusBarPreferences } from './core/status-bar-preferences';
 import { ACCOUNT_PROVIDERS, accountProviderName, accountProviderDetail, isChatAccount, type AccountProvider } from './core/account-providers';
@@ -23,17 +26,38 @@ import { quotaCycleCharts } from './ui/quota-cycle-charts';
 import { observeQuotaCycleStarts, quotaCycleScope } from './core/quota-cycle-start';
 import { storageUsageLevel, storageSize } from './core/storage-usage';
 import { quotaWindowLabel } from './ui/quota-window-label';
+import { quotaWindowText } from './core/quota-windows';
 import { Dropdowns } from './ui/dropdown';
 import { DatePickers } from './ui/date-picker';
 import { setModalOpen } from './ui/modal';
 
-declare function acquireVsCodeApi(): { postMessage(value: unknown): void };
+interface SettingsWebviewState { sidebarCollapsed?: boolean }
+declare function acquireVsCodeApi(): { postMessage(value: unknown): void; getState(): SettingsWebviewState | undefined; setState(value: SettingsWebviewState): void };
 autoHideScrollbars();
 hoverHints(document, renderStatusBarHover);
 const api = acquireVsCodeApi(), send = (type: string, value?: unknown) => api.postMessage({ type, value });
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const dropdowns = new Dropdowns(document.body);
 const datePickers = new DatePickers(document.body);
+const cliManagerView = new CLIManagerView(el('cli-manager'), el('cli-manager-status'), request => send('cliAction', request), executable => send('copyCLIPath', executable), () => dropdowns.sync(), () => { dropdowns.close(); renderCLIs(); });
+const savedViewState = api.getState();
+let sidebarCollapsed = savedViewState?.sidebarCollapsed ?? window.innerWidth <= 600;
+function syncSidebar() {
+  document.body.dataset.sidebarCollapsed = String(sidebarCollapsed);
+  const toggle = el<HTMLButtonElement>('sidebar-toggle'), label = sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  toggle.setAttribute('aria-expanded', String(!sidebarCollapsed)); toggle.setAttribute('aria-label', label); toggle.title = label;
+  toggle.querySelector('.codicon')!.className = `codicon codicon-layout-sidebar-left${sidebarCollapsed ? '-off' : ''}`;
+  document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => {
+    if (sidebarCollapsed) button.title = button.getAttribute('aria-label')!;
+    else button.removeAttribute('title');
+  });
+}
+syncSidebar();
+el('sidebar-toggle').onclick = () => {
+  dropdowns.close(); sidebarCollapsed = !sidebarCollapsed; syncSidebar();
+  api.setState({ ...savedViewState, sidebarCollapsed });
+  syncStickyLayout();
+};
 const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) => {
   const value = document.createElement(tag); if (text !== undefined) value.textContent = text; if (className) value.className = className; return value;
 };
@@ -243,7 +267,7 @@ function renderLoading() {
   el('chart-max').textContent = ''; el('chart-mid').textContent = '';
   el('chart-caption').replaceChildren(skeleton('caption')); loadingRows(el('provider-breakdown'), 2);
   el('chart-legend').replaceChildren(); loadingRows(el('period-breakdown')); loadingRows(el('account-breakdown')); loadingRows(el('conversation-breakdown'));
-  el('conversation-detail').hidden = true;
+  closeConversationDetails();
 }
 function assignmentScope(): UsageAssignmentScope {
   return { provider: el<HTMLSelectElement>('attribution-provider').value as ConversationProvider,
@@ -327,21 +351,49 @@ function attributionCaption(days: NonNullable<UsageDashboardState['data']>['days
     return total ? [`${label}: ${compact(total)} tokens`] : [];
   }).join(' · ');
 }
+function renderCLIs() {
+  const clis = state?.clis;
+  cliManagerView.render({ ...clis, visible: currentPage === 'clis' });
+  el<HTMLButtonElement>('cli-refresh').disabled = !!clis?.cliManager?.busy;
+  const probe = el<HTMLButtonElement>('probe');
+  probe.disabled = !!clis?.checkingProviders || !!clis?.cliManager?.busy || clis?.cliManager?.trusted === false;
+  probe.textContent = clis?.checkingProviders ? 'Checking providers…' : 'Check providers';
+  el('providers').replaceChildren(...(clis?.providers ?? []).map(provider => {
+    const item = node('article', undefined, 'provider-check-result');
+    item.hidden = provider.provider !== cliManagerView.selectedProvider;
+    item.append(node('h3', provider.provider === 'Claude' ? 'Claude Code' : 'Codex'), node('p', `${provider.available ? 'Available' : 'Unavailable'}${provider.version ? ` · ${provider.version}` : ''}`, 'muted'));
+    if (provider.executable) item.append(node('p', provider.executable, 'provider-check-path'));
+    item.append(node('p', provider.detail));
+    return item;
+  }));
+  dropdowns.sync();
+  syncStickyTabs();
+}
 function page(value: string) {
   if (value !== currentPage) dropdowns.close();
+  if (value !== 'storage') closeCleanChoices();
   currentPage = value;
   if (value === 'storage') storagePage(currentStoragePage);
   el('dashboard').hidden = value !== 'dashboard'; el('preferences').hidden = value !== 'preferences'; el('storage').hidden = value !== 'storage';
   el('managed-accounts').hidden = value !== 'accounts';
+  el('clis').hidden = value !== 'clis';
+  renderCLIs();
   datePickers.sync();
   document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.page === value)));
 }
+function syncStorageRefresh() {
+  const conversations = currentStoragePage === 'conversations';
+  const status = conversations ? state?.conversationCleanup?.status : state?.storage?.status;
+  el<HTMLButtonElement>('storage-refresh').disabled = status === 'loading' || status === 'cleaning' || (conversations && nativeDeletePending);
+}
 function storagePage(value: string) {
   if (value !== currentStoragePage) dropdowns.closeWithin(el('storage'));
+  if (value === 'conversations') closeCleanChoices();
   currentStoragePage = value;
   el('storage-conversations-page').hidden = value !== 'conversations';
   el('storage-extension-summary').hidden = value === 'conversations';
-  // The policy list belongs to App data; the status, errors and Refresh above it serve both tabs.
+  el('storage-clean-all').hidden = value === 'conversations';
+  syncStorageRefresh();
   el('data-intro').hidden = el('data-app').hidden = value !== 'unused';
   el('storage-restore-page').hidden = value !== 'restore'; el('storage-unused-page').hidden = value !== 'unused';
   datePickers.sync();
@@ -351,27 +403,46 @@ function storagePage(value: string) {
   }
 }
 document.querySelectorAll<HTMLButtonElement>('[data-storage-page]').forEach(button => { button.onclick = () => storagePage(button.dataset.storagePage!); });
-document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => { button.onclick = () => { page(button.dataset.page!); if (button.dataset.page === 'storage') send('storage'); if (button.dataset.page === 'accounts') send('accountAction', { action: 'refresh' }); }; });
+document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => { button.onclick = () => { page(button.dataset.page!); if (button.dataset.page === 'clis') send('refreshCLIs'); if (button.dataset.page === 'storage') send('storage'); if (button.dataset.page === 'accounts') send('accountAction', { action: 'refresh' }); }; });
 el('accounts-refresh').onclick = () => send('accountAction', { action: 'refresh' });
-el('accounts-quick').onclick = () => send('quickAccounts');
 el('account-switch-view').onclick = showSwitchDialog;
 el('account-switch-close').onclick = hideSwitchDialog;
 el('account-switch-dialog').addEventListener('cancel', event => { event.preventDefault(); hideSwitchDialog(); });
+let accountConnectionPending = false;
 function accountConnection(open: boolean) {
-  const connection = el('account-connection');
-  connection.hidden = !open; el('account-connect').setAttribute('aria-expanded', String(open));
+  const connection = el<HTMLDialogElement>('account-connection');
+  dropdowns.close();
+  setModalOpen(connection, open); el('account-connect').setAttribute('aria-expanded', String(open));
   if (open) {
+    el('account-connection-error').hidden = true;
     const provider = el<HTMLSelectElement>('account-provider');
     if (accountPlatform) provider.value = accountPlatform;
     renderAccountConnection(); dropdowns.focus(provider);
-  } else dropdowns.closeWithin(connection);
+  } else { accountConnectionPending = false; el('account-connect').focus(); }
 }
-el('account-connect').onclick = () => accountConnection(el('account-connection').hidden);
-el('account-connect-close').onclick = () => { accountConnection(false); el('account-connect').focus(); };
+el('account-connect').onclick = () => accountConnection(true);
+el('account-connect-close').onclick = () => accountConnection(false);
+el('account-connection').addEventListener('cancel', event => { event.preventDefault(); accountConnection(false); });
+let accountConnectionBackdropPress = false;
+el('account-connection').addEventListener('mousedown', event => { accountConnectionBackdropPress = event.target === event.currentTarget; });
+el('account-connection').addEventListener('click', event => { if (accountConnectionBackdropPress && event.target === event.currentTarget) accountConnection(false); accountConnectionBackdropPress = false; });
 el('account-provider').onchange = renderAccountConnection;
 el('account-search').oninput = renderManagedAccounts;
-for (const [id, action] of [['account-add', 'add'], ['account-save', 'importCurrent'], ['account-import', 'importFile']]) el(id!).onclick = () => send('accountAction', { action, provider: el<HTMLSelectElement>('account-provider').value });
-el('conversation-close').onclick = () => { selectedUsageConversation = undefined; el('conversation-detail').hidden = true; };
+for (const [id, action] of [['account-add', 'add'], ['account-save', 'importCurrent'], ['account-import', 'importFile']]) el(id!).onclick = () => {
+  accountConnectionPending = true; el('account-connection-error').hidden = true;
+  send('accountAction', { action, provider: el<HTMLSelectElement>('account-provider').value });
+};
+function closeConversationDetails() {
+  selectedUsageConversation = undefined;
+  const dialog = el<HTMLDialogElement>('conversation-detail');
+  if (!dialog.open) return;
+  if (typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open');
+  const button = el('conversation-breakdown').querySelector<HTMLButtonElement>('.conversation-link[aria-expanded="true"]');
+  button?.setAttribute('aria-expanded', 'false');
+  (button ?? el('conversation-search')).focus({ preventScroll: true });
+}
+el('conversation-close').onclick = closeConversationDetails;
+el('conversation-detail').addEventListener('cancel', event => { event.preventDefault(); closeConversationDetails(); });
 el('conversation-search').oninput = () => { conversationLimit = 20; renderConversations(usageFilters()); };
 el('attribution-provider').onchange = renderAttribution;
 el('attribution-open').onclick = () => openAttribution(usageFilters().provider ?? 'Codex');
@@ -387,10 +458,8 @@ el('attribution-form').onsubmit = event => {
   const scope = assignmentScope(), accountId = el<HTMLSelectElement>('attribution-account').value;
   if (!state?.attributionBusy && validAssignmentScope(scope) && accountId) send('usageAttribution', { action: 'assign', scope, accountId: accountId === UNKNOWN_ACCOUNT ? null : accountId });
 };
-el('storage-refresh').onclick = () => send('storage'); el('storage-reveal').onclick = () => send('revealStorage');
+el('storage-refresh').onclick = () => send(currentStoragePage === 'conversations' ? 'scanConversations' : 'storage'); el('storage-reveal').onclick = () => send('revealStorage');
 for (const [id, action] of [['antivirus-copy-path', 'copyPath'], ['antivirus-copy-command', 'copyCommand'], ['antivirus-open', 'openSecurity'], ['antivirus-dismiss', 'dismiss']] as const) el(id).onclick = () => send('antivirusTip', { action });
-el('storage-preview').onclick = () => send('previewCleanup'); el('storage-cancel').onclick = () => send('storage');
-el('storage-clean').onclick = () => { if (state?.storage?.plan) send('cleanup', { token: state.storage.plan.token }); };
 const selectedNativeHistory = new Set<string>();
 const nativeHistoryRange = new CheckboxRangeSelection();
 let nativeHistoryLimit = 100;
@@ -409,7 +478,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-native-preset]').forEach(but
   if (preset === 'archived') el<HTMLSelectElement>('native-history-provider').value = 'Codex';
   resetNativeSelection();
 }; });
-el('native-history-scan').onclick = el('native-history-cancel').onclick = () => send('scanConversations');
+el('native-history-cancel').onclick = () => send('scanConversations');
 for (const id of ['native-history-provider', 'native-history-age', 'native-history-before', 'native-history-year', 'native-history-archive', 'native-history-search']) {
   el(id).addEventListener(id.endsWith('search') ? 'input' : 'change', () => {
     if (id === 'native-history-before' && el<HTMLInputElement>(id).value) el<HTMLSelectElement>('native-history-age').value = '0';
@@ -419,10 +488,16 @@ for (const id of ['native-history-provider', 'native-history-age', 'native-histo
 }
 el('native-history-select').onclick = () => { nativeHistoryRange.reset(); for (const row of visibleNativeHistory(state?.conversationCleanup).slice(0, nativeHistoryLimit)) if (!row.blocked) selectedNativeHistory.add(row.key); renderNativeHistory(state?.conversationCleanup); };
 el('native-history-clear').onclick = () => { selectedNativeHistory.clear(); nativeHistoryRange.reset(); renderNativeHistory(state?.conversationCleanup); };
-el('native-history-more').onclick = () => { nativeHistoryLimit += 100; renderNativeHistory(state?.conversationCleanup); };
+el('native-history-list').addEventListener('scroll', () => {
+  const list = el('native-history-list'), value = state?.conversationCleanup;
+  if (list.hidden || !list.clientHeight || value?.status === 'loading' || value?.status === 'cleaning' || nativeDeletePending || value?.plan) return;
+  if (list.scrollHeight - list.scrollTop - list.clientHeight > 160 || visibleNativeHistory(value).length <= nativeHistoryLimit) return;
+  nativeHistoryLimit += 10;
+  renderNativeHistory(value);
+}, { passive: true });
 function deleteNativeHistory(request: { keys: string[]; before: number } | { filter: ConversationFilter } | { token: string }, scope: string) {
   if (nativeDeletePending || ('keys' in request && !request.keys.length) || !['ready'].includes(state?.conversationCleanup?.status ?? '')) return;
-  nativeDeletePending = true; nativeDialog = { scope, startedAt: Date.now() };
+  nativeDeletePending = true; syncStorageRefresh(); nativeDialog = { scope, startedAt: Date.now() };
   send('deleteConversations', request);
   renderNativeHistory(state?.conversationCleanup);
   const dialog = el<HTMLDialogElement>('native-cleanup-dialog');
@@ -458,19 +533,45 @@ el('storage-quick-select').onchange = () => {
 };
 el('storage-history-preview').onclick = () => { waitForPreview(); send('previewHistoryDeletion', { ids: [...selectedHistory] }); };
 cancelHistory.onclick = () => send('storage');
-// "Clean up…" opens a category chooser; the extension previews only the chosen kinds.
-const cleanKinds = new Set<CleanupKind>(['checkpoints', 'undo', 'unused']);
-let cleanChooser = false, cleanSignature = '';
-el('storage-clean-all').onclick = () => {
-  cleanChooser = !cleanChooser; renderCleanChoices(state?.storage);
-  if (cleanChooser) { const heading = el('storage-clean-choices-heading'); heading.tabIndex = -1; heading.focus(); }
+const toolbarCleanKinds = new Set<CleanupKind>(['checkpoints', 'undo', 'unused']);
+let cleanKinds = toolbarCleanKinds;
+let cleanChoicesTrigger: HTMLButtonElement;
+const cleanDialog = el<HTMLDialogElement>('storage-clean-choices');
+let cleanSignature = '';
+function closeCleanChoices() {
+  if (!cleanDialog.open) return;
+  if (typeof cleanDialog.close === 'function') cleanDialog.close(); else cleanDialog.removeAttribute('open');
+  el('storage-clean-kinds').replaceChildren();
+  cleanSignature = '';
+  cleanChoicesTrigger.focus();
+}
+function openCleanChoices(trigger: HTMLButtonElement, kinds: Set<CleanupKind>) {
+  if (cleanDialog.open) return;
+  cleanChoicesTrigger = trigger;
+  cleanKinds = kinds;
+  if (typeof cleanDialog.showModal === 'function') cleanDialog.showModal(); else cleanDialog.setAttribute('open', '');
+  renderCleanChoices(state?.storage);
+  el('storage-clean-choices-heading').focus();
+}
+const toolbarCleanup = el<HTMLButtonElement>('storage-clean-all');
+const previewCleanup = el<HTMLButtonElement>('storage-preview');
+toolbarCleanup.onclick = () => openCleanChoices(toolbarCleanup, toolbarCleanKinds);
+previewCleanup.onclick = () => openCleanChoices(previewCleanup, new Set<CleanupKind>(['unused']));
+cleanDialog.oncancel = event => { event.preventDefault(); closeCleanChoices(); };
+el('storage-clean-choices-cancel').onclick = closeCleanChoices;
+el('storage-clean-review').onclick = () => {
+  const kinds = chosenCleanKinds(state?.storage);
+  if (!kinds.length) return;
+  closeCleanChoices();
+  waitForPreview();
+  send('previewCleanAll', { kinds });
 };
-el('storage-clean-choices-cancel').onclick = () => { cleanChooser = false; renderCleanChoices(state?.storage); el('storage-clean-all').focus(); };
-el('storage-clean-review').onclick = () => { const kinds = chosenCleanKinds(state?.storage); if (kinds.length) { waitForPreview(); send('previewCleanAll', { kinds }); } };
 el('storage-history-delete').onclick = () => { if (state?.storage?.historyPlan) send('deleteHistory', { token: state.storage.historyPlan.token }); };
-el('open-chat').onclick = () => send('chat'); el('manage-clis').onclick = () => send('clis');
+el('cli-refresh').onclick = () => send('refreshCLIs');
+el('probe').onclick = () => send('probe', 'inline');
 el('open-vscode-settings').onclick = () => send('vscodeSettings'); el('refresh').onclick = () => send('refresh');
 el<HTMLInputElement>('show-status-quota').onchange = () => { renderStatusBarPreview(); send('preferences', { showQuotaInStatusBar: el<HTMLInputElement>('show-status-quota').checked }); };
+el<HTMLSelectElement>('claude-conversation-target').onchange = () => send('preferences', { claudeConversationTarget: el<HTMLSelectElement>('claude-conversation-target').value });
 // Agent text colors: '' (quota status), a theme color id, or #RRGGBB from the custom picker.
 const statusBarColorControls = { codexColor: 'codex', claudeColor: 'claude' } as const;
 const statusBarColor = (agent: 'codex' | 'claude') => { const select = el<HTMLSelectElement>(`status-bar-${agent}-color`); return select.value === 'custom' ? el<HTMLInputElement>(`status-bar-${agent}-custom`).value : select.value; };
@@ -502,15 +603,17 @@ function renderStatusBarHover(target: Element) {
   content.innerHTML = quotaAccountHoverHtml(provider, state ?? {}, 'webview').replace(/\$\(([\w-]+)(~spin)?\)/g, (reference, name: string, spin?: string) => {
     const glyph = quotaGlyphCharacter(reference);
     if (glyph) return `<span class="quota-window-badge" role="img" aria-label="${name.endsWith('-5h') ? '5h' : '7d'}">${glyph}</span>`;
-    if (name === 'agent-tandem-codex' || name === 'agent-tandem-claude') return `<span class="quota-hover-provider-icon" aria-hidden="true">${name === 'agent-tandem-codex' ? '\uE001' : '\uE002'}</span>`;
     return `<span class="codicon codicon-${name}${spin ? ' codicon-modifier-spin' : ''}" aria-hidden="true"></span>`;
   });
+  const avatar = providerIcon(provider);
+  avatar.classList.add('quota-hover-avatar');
+  content.querySelector('.quota-hover-avatar')?.replaceWith(avatar);
   return content;
 }
 function renderStatusBarPreview() {
   const enabled = el<HTMLInputElement>('show-status-quota').checked, root = el('status-bar-preview'); root.replaceChildren();
   const iconsOnly = el<HTMLSelectElement>('status-bar-style').value === 'icons';
-  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.status-bar-controls select, .status-bar-controls input, [data-status-field]').forEach(input => { input.disabled = !enabled || (iconsOnly && (input.dataset.statusField !== undefined || input.id === 'status-bar-windows')); });
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.status-bar-controls select, .status-bar-controls input:not(#show-status-quota)').forEach(input => { input.disabled = !enabled || (iconsOnly && (input.dataset.statusField !== undefined || input.id === 'status-bar-windows')); });
   dropdowns.sync();
   if (!enabled) { root.append(node('span', 'Status bar hidden', 'muted')); return; }
   const preferences = statusBarPreferences({ providers: el<HTMLSelectElement>('status-bar-providers').value as StatusBarPreferences['providers'], fields: selectedStatusBarFields(), quotaWindows: el<HTMLSelectElement>('status-bar-windows').value as StatusBarPreferences['quotaWindows'], style: el<HTMLSelectElement>('status-bar-style').value as StatusBarPreferences['style'], codexColor: statusBarColor('codex'), claudeColor: statusBarColor('claude') });
@@ -580,9 +683,10 @@ function renderApiActivity(filters: UsageFilters) {
   if (result.reason) { root.append(node('p', result.reason, 'muted')); return; }
   const identity = usageAccount('Codex', account?.account), usage = result.usage!, summary = usage.summary;
   root.append(node('p', `Codex · ${usageAccountLabel(identity)} · ${account?.status === 'loading' ? 'Updating · previous snapshot · ' : ''}Updated ${new Date(usage.updatedAt!).toLocaleString()}`, 'muted api-activity-identity'));
+  const coverage = node('div', undefined, 'api-activity-reporting');
   if (result.latestDay) {
     const pending = (filters.to ?? filters.from ?? '') > result.latestDay;
-    root.append(node('p', `API daily history through ${result.latestDay}.${pending ? ' Later dates in this selection have not been reported by the API yet.' : ''}`, 'muted api-activity-coverage'));
+    coverage.append(node('p', `API daily history through ${result.latestDay}.${pending ? ' Later dates in this selection have not been reported by the API yet.' : ''}`, 'muted api-activity-coverage'));
   }
   // Daily server buckets can lag behind active usage. Show the same account's
   // local counts explicitly, without replacing or adding to the API totals.
@@ -594,9 +698,10 @@ function renderApiActivity(filters: UsageFilters) {
       const amount = node('span', `${compact(local.total)} tokens · ${number(local.requests)} recorded requests in this selection`); amount.title = `${number(local.total)} local tokens`;
       const view = node('button', 'View local breakdown', 'quiet');
       view.onclick = () => el('totals').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      notice.append(badge, amount, view); root.append(notice);
+      notice.append(badge, amount, view); coverage.append(notice);
     }
   }
+  if (coverage.childElementCount) root.append(coverage);
   const metrics = node('div', undefined, 'api-activity-metrics');
   for (const [label, value, detail] of [
     ['Selected range tokens', result.total, 'Reported daily buckets only'],
@@ -606,7 +711,7 @@ function renderApiActivity(filters: UsageFilters) {
     ['Current streak', summary?.currentStreakDays, 'Days · current server activity'],
     ['Longest streak', summary?.longestStreakDays, 'Days · server lifetime maximum'],
   ] as const) {
-    const item = node('div', undefined, 'api-activity-metric'), amount = node('strong', value === undefined ? '—' : compact(value));
+    const item = node('div', undefined, 'usage-total'), amount = node('strong', value === undefined ? '—' : compact(value));
     amount.title = value === undefined ? 'Not reported by API' : number(value);
     item.title = detail;
     item.append(node('span', label, 'muted'), amount);
@@ -627,13 +732,13 @@ function renderApiActivity(filters: UsageFilters) {
   details.append(node('p', 'Claude: local token history, native API quota.', 'muted'));
 }
 function syncStickyLayout() {
-  document.documentElement.style.setProperty('--settings-header-h', `${document.querySelector<HTMLElement>('.settings-header')?.offsetHeight ?? 0}px`);
   syncStickyTabs();
 }
 function syncStickyTabs() {
-  const tabs = document.querySelector<HTMLElement>('.dashboard-toolbar')!;
-  const pinned = window.scrollY > 0 && tabs.getBoundingClientRect().top <= Number.parseFloat(getComputedStyle(tabs).top) + 1;
-  tabs.toggleAttribute('data-stuck', pinned);
+  for (const tabs of document.querySelectorAll<HTMLElement>('.settings-subnav')) {
+    const pinned = !tabs.closest('[hidden]') && window.scrollY > 0 && tabs.getBoundingClientRect().top <= Number.parseFloat(getComputedStyle(tabs).top) + 1;
+    tabs.toggleAttribute('data-stuck', pinned);
+  }
 }
 syncStickyLayout(); window.addEventListener('resize', syncStickyLayout);
 let stickyFrame: number | undefined;
@@ -642,8 +747,8 @@ window.addEventListener('scroll', () => {
 }, { passive: true });
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(syncStickyLayout);
-  observer.observe(document.querySelector('.settings-header')!); observer.observe(el('account-picker'));
-  observer.observe(el('dashboard'));
+  observer.observe(el('settings-sidebar')); observer.observe(el('account-picker'));
+  for (const id of ['dashboard', 'managed-accounts', 'clis', 'preferences', 'storage']) observer.observe(el(id));
 }
 const providerLabel = (provider: ConversationProvider) => provider === 'Claude' ? 'Claude Code' : provider;
 function accountOption(id: string, choice?: AccountChoice) {
@@ -688,30 +793,42 @@ function codexResetControls(provider: string, status?: ProviderAccountStatus) {
   if (message) { const notice = node('p', message, state?.accountsError ? 'quota-history-error' : 'muted'); notice.setAttribute('role', state?.accountsError ? 'alert' : 'status'); root.append(notice); }
   return root;
 }
+function renderAccountHeading(provider: AccountProvider, identity?: AccountIdentity, label?: string, status?: { text: string; state: string }, fallback?: string) {
+  const display = accountHeading(provider, identity, label ?? accountDisplayProfile(provider, identity, state?.managedAccounts)?.label, fallback);
+  const heading = node('div', undefined, 'managed-account-heading'), icon = node('div', undefined, 'account-app-icon'); icon.append(accountAppIcon(provider));
+  const copy = node('div', undefined, 'managed-account-copy'), title = node('h3', undefined, 'account-heading-title');
+  title.append(node('span', display.title, 'account-heading-identity'));
+  if (display.plan) title.append(node('span', display.plan, 'account-plan'));
+  copy.append(title, node('span', display.description, 'muted account-heading-description')); heading.append(icon, copy);
+  if (status) { const chip = node('span', status.text, 'account-state'); chip.dataset.state = status.state; heading.append(chip); }
+  return heading;
+}
+function currentAccountActive(provider: ConversationProvider, identity?: AccountIdentity) {
+  const current = state?.accounts?.[provider]?.account;
+  return !!identity?.signedIn && (identity === current || sameAccountIdentity(identity, current));
+}
 function renderAccounts() {
   const root = el('accounts'); root.replaceChildren();
   for (const provider of ['Codex', 'Claude'] as const) {
     if (!accountInScope(provider)) continue;
     const status = dashboardAccountStatus(provider), account = status?.account, item = node('article');
-    const heading = node('div', undefined, 'dashboard-account-heading'); heading.append(providerIcon(provider), node('span', provider === 'Claude' ? 'Claude Code' : provider));
-    if (account?.plan) heading.append(node('span', account.plan.replace(/_/g, ' '), 'muted'));
-    item.append(heading, node('div', account?.email || account?.method || (status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'), 'dashboard-account-identity'));
+    const active = currentAccountActive(provider, account); item.classList.add('account-card'); item.dataset.active = String(active);
+    item.append(renderAccountHeading(provider, account, undefined, active ? { text: 'Active', state: 'active' } : undefined, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'));
     if ((!state || status?.status === 'loading' || (state.status === 'loading' && !status)) && !account && !status?.quota) {
-      item.querySelector('.dashboard-account-identity')!.replaceChildren(skeleton('caption'));
+      item.querySelector('.account-heading-identity')!.replaceChildren(skeleton('caption'));
       const loading = node('div', undefined, 'account-windows'); loadingAccount(loading); item.append(loading); root.append(item); continue;
     }
     const windows = node('div', undefined, 'account-windows');
     for (const window of status?.quota?.windows ?? []) {
       const row = node('div', undefined, 'account-window'); row.dataset.low = String(window.usedPercent >= 90);
-      const remaining = Math.max(0, 100 - window.usedPercent), label = node('div', undefined, 'account-window-label'); label.append(quotaWindowLabel(window.label), node('span', `${Math.round(remaining * 10) / 10}% left`));
+      const remaining = Math.max(0, 100 - window.usedPercent), label = node('div', undefined, 'account-window-label'); label.append(node('span', quotaWindowText(window.label)), node('span', `${Math.round(remaining * 10) / 10}% left`));
       const meter = node('progress'); meter.max = 100; meter.value = remaining; meter.setAttribute('aria-label', `${provider} ${window.label} quota remaining`);
       row.append(label, meter); if (window.resetsAt) row.append(node('span', `Resets ${new Date(window.resetsAt).toLocaleString()}`, 'muted'));
       windows.append(row);
     }
-    { const banked = bankedResetPopover(status?.quota?.bankedResets); if (banked) windows.append(banked); }
     if (!windows.children.length) windows.append(node('span', status?.quota?.detail || status?.error || 'Quota unavailable', 'muted'));
     if (status?.status === 'loading') windows.append(node('span', 'Updating…', 'muted'));
-    item.append(windows); const reset = codexResetControls(provider, status); if (reset) item.append(reset); root.append(item);
+    item.append(windows); root.append(item);
   }
 }
 function dashboardStatuses() {
@@ -748,51 +865,33 @@ function renderAccountGroups(filters: UsageFilters) {
   for (const group of dashboardGroups(filters)) {
     const id = group.account?.id ?? UNKNOWN_ACCOUNT, item = node('article', undefined, 'account-group'); item.dataset.provider = group.provider;
     item.dataset.active = String(!!group.active);
-    const heading = node('div', undefined, 'managed-account-heading'); heading.append(providerIcon(group.provider), node('h3', group.label || group.account?.email || 'Unknown account'));
-    if (group.active) heading.append(node('span', 'Active CLI', 'account-group-state'));
-    const identity = node('p', `${group.provider} · ${group.account ? usageAccountLabel(group.account) : 'Unattributed history'}`, 'muted');
+    const historical = group.account;
+    const identity = group.status?.account ?? (historical ? { signedIn: true, email: historical.email, method: historical.method, organization: historical.organization, id: historical.nativeAccountId } : undefined);
+    const heading = renderAccountHeading(group.provider, identity, group.label, group.active ? { text: 'Active', state: 'active' } : undefined);
     const totals = node('div', undefined, 'account-group-totals'), amount = node('strong', compact(group.totals.total)); amount.title = number(group.totals.total);
     const meta = node('div', undefined, 'account-group-meta');
     meta.append(node('span', 'Local tokens', 'muted'), node('span', `${number(group.totals.requests)} requests · ${costLabel(group.cost)}`, 'muted'));
     totals.append(amount, meta);
-    item.append(heading, identity, totals);
+    item.append(heading, totals);
     const source = attributionCaption(usageDays(), { ...filters, provider: group.provider, accountId: id });
     if (source) item.append(node('p', source, 'muted'));
+    const actions = node('div', undefined, 'actions');
     if (!group.account || source) {
       if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity remain unknown. Assign history to the account used for these conversations.', 'muted'));
-      const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider); item.append(assign);
+      const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider); actions.append(assign);
     }
-    const windows = node('div', undefined, 'account-group-windows');
-    for (const window of group.status?.quota?.windows ?? []) {
-      const row = node('div', undefined, 'account-group-window'), line = node('div');
-      line.append(quotaWindowLabel(window.label), node('strong', `${Math.round((100 - window.usedPercent) * 10) / 10}% left`));
-      const tick = quotaTicks(group.provider, group.status).find(t => t.windowId === window.id), rate = tick && quotaPace(state?.quotaTicks ?? [], tick).percentPerHour;
-      if (rate !== undefined) line.append(node('span', `${number(Math.round(rate * 10) / 10)}% / hour`, 'muted'));
-      row.dataset.low = String(window.usedPercent >= 90);
-      const meter = node('progress'); meter.max = 100; meter.value = Math.max(0, Math.min(100, 100 - window.usedPercent));
-      meter.setAttribute('aria-label', `${group.provider} ${group.label || group.account?.email || 'account'} ${window.label} quota remaining`);
-      row.append(line, meter);
-      if (window.resetsAt) row.append(node('small', `Resets ${new Date(window.resetsAt).toLocaleString()}`, 'muted'));
-      windows.append(row);
-    }
-    { const banked = bankedResetPopover(group.status?.quota?.bankedResets); if (banked) windows.append(banked); }
-    if (!windows.children.length) windows.append(node('small', group.account ? group.status?.quota?.detail || 'No quota snapshot' : 'Quota cannot be assigned to unknown history', 'muted'));
-    item.append(windows);
-    const reset = group.active && codexResetControls(group.provider, group.status); if (reset) item.append(reset);
-    const open = node('button', selected ? 'Viewing usage' : 'View usage', 'quiet'); open.disabled = selected;
+    const open = node('button', selected ? 'Viewing usage' : 'View usage'); open.disabled = selected;
     open.onclick = () => {
       el<HTMLSelectElement>('filter-provider').value = group.provider; el<HTMLSelectElement>('filter-model').value = '';
       renderUsage(); el<HTMLSelectElement>('filter-account').value = id;
       renderUsage(); renderAccounts(); renderQuotaEstimates(); renderQuotaPace(); el('dashboard').scrollIntoView?.({ block: 'start' });
     };
-    open.classList.add('account-group-open'); item.append(open); root.append(item);
+    open.classList.add('account-group-open'); actions.prepend(open); item.append(actions); root.append(item);
   }
   if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) if (!isChatAccount(profile.provider)) {
-    const item = node('article', undefined, 'account-group'), heading = node('div', undefined, 'managed-account-heading');
-    item.dataset.kind = 'ide';
-    heading.append(accountAppIcon(profile.provider), node('h3', profile.label)); if (profile.active) heading.append(node('span', 'Active IDE', 'account-group-state'));
-    item.append(heading, node('p', `${profile.provider} · ${profile.status?.account?.email || profile.identity?.email || 'Saved native sign-in'}`, 'muted'), node('p', 'Usage and quota are available in the app.', 'muted'));
-    const open = node('button', 'Manage account', 'quiet'); open.classList.add('account-group-open'); open.onclick = () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; item.append(open); root.append(item);
+    const item = node('article', undefined, 'account-group'); item.dataset.kind = 'ide'; item.dataset.active = String(!!profile.active);
+    item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined), node('p', 'Usage and quota are available in the app.', 'muted'));
+    const actions = node('div', undefined, 'actions'), open = node('button', 'Manage account'); open.classList.add('account-group-open'); open.onclick = () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; actions.append(open); item.append(actions); root.append(item);
   }
   if (!root.children.length) root.append(node('p', state?.status === 'loading' ? 'Loading accounts…' : 'No account usage in this selection.', 'empty'));
 }
@@ -810,6 +909,8 @@ function renderAccountConnection() {
 function renderManagedAccounts() {
   const root = el('managed-account-list'); root.replaceChildren();
   const busy = !!state?.accountsBusy;
+  el('account-connection').setAttribute('aria-busy', String(busy));
+  el('account-connection-status').textContent = busy ? 'Updating accounts…' : '';
   for (const id of ['accounts-refresh', 'account-add', 'account-save', 'account-import', 'account-provider', 'account-connect']) el<HTMLButtonElement>(id).disabled = busy;
   const refreshing = !!state?.accountsRefreshing;
   el<HTMLButtonElement>('accounts-refresh').disabled = busy || refreshing;
@@ -822,7 +923,7 @@ function renderManagedAccounts() {
     const button = node('button', undefined, 'account-platform'); button.setAttribute('aria-pressed', String(accountPlatform === provider));
     if (provider) button.append(accountAppIcon(provider)); else { const icon = node('span', undefined, 'codicon codicon-apps'); icon.setAttribute('aria-hidden', 'true'); button.append(icon); }
     button.append(node('span', provider ? accountProviderName(provider) : 'All apps'), node('small', String(all.filter(row => !provider || row.provider === provider).length)));
-    button.onclick = () => { accountPlatform = provider; renderManagedAccounts(); if (!el('account-connection').hidden && provider) { el<HTMLSelectElement>('account-provider').value = provider; renderAccountConnection(); } };
+    button.onclick = () => { accountPlatform = provider; renderManagedAccounts(); if (el<HTMLDialogElement>('account-connection').open && provider) { el<HTMLSelectElement>('account-provider').value = provider; renderAccountConnection(); } };
     platforms.append(button);
   }
   const search = el<HTMLInputElement>('account-search').value.trim().toLowerCase();
@@ -835,19 +936,20 @@ function renderManagedAccounts() {
   for (const profile of profiles) {
     const item = node('article', undefined, 'managed-account'); item.dataset.active = String(!!profile.active); item.dataset.provider = profile.provider;
     const identity = profile.status?.account || profile.identity;
-    const heading = node('div', undefined, 'managed-account-heading'), icon = node('div', undefined, 'account-app-icon'); icon.append(accountAppIcon(profile.provider));
-    const copy = node('div', undefined, 'managed-account-copy'); copy.append(node('h3', profile.label), node('span', identity?.email || (identity?.signedIn ? 'Saved native sign-in' : 'Complete sign-in'), 'muted')); heading.append(icon, copy);
-    const status = node('span', profile.active ? isChatAccount(profile.provider) ? 'Active CLI' : 'Active IDE' : profile.status?.status === 'error' ? 'Needs attention' : identity?.signedIn ? 'Saved' : 'Not signed in', 'account-state'); status.dataset.state = profile.active ? 'active' : profile.status?.status === 'error' ? 'error' : 'saved'; heading.append(status);
-    const meta = node('div', undefined, 'managed-account-meta'); meta.append(node('span', accountProviderName(profile.provider)));
-    if (identity?.plan) meta.append(node('span', identity.plan.replace(/_/g, ' '), 'account-plan')); else meta.append(node('span', isChatAccount(profile.provider) ? 'CLI account' : 'Desktop account', 'muted'));
-    item.append(heading, meta);
+    const statusText = profile.active ? 'Active' : profile.status?.status === 'error' ? 'Needs attention' : identity?.signedIn ? 'Saved' : 'Not signed in';
+    const heading = renderAccountHeading(profile.provider, identity, profile.label, { text: statusText, state: profile.active ? 'active' : profile.status?.status === 'error' ? 'error' : 'saved' });
+    item.append(heading);
     const windows = node('div', undefined, 'managed-account-quota');
     for (const window of profile.status?.quota?.windows ?? []) {
-      const row = node('div'), label = quotaWindowLabel(`${window.label} · ${Math.round((100 - window.usedPercent) * 10) / 10}% left`), meter = node('progress'); meter.max = 100; meter.value = Math.max(0, 100 - window.usedPercent); meter.setAttribute('aria-label', `${profile.label} ${window.label} quota remaining`);
+      const row = node('div'), label = node('span', `${quotaWindowText(window.label)} · ${Math.round((100 - window.usedPercent) * 10) / 10}% left`), meter = node('progress'); meter.max = 100; meter.value = Math.max(0, 100 - window.usedPercent); meter.setAttribute('aria-label', `${profile.label} ${window.label} quota remaining`);
       if (window.resetsAt) label.title = `Resets ${new Date(window.resetsAt).toLocaleString()}`;
       row.append(label, meter);
       const tick = isChatAccount(profile.provider) ? quotaTicks(profile.provider, profile.status).find(t => t.windowId === window.id) : undefined;
-      if (tick) { const pace = quotaPace(state?.quotaTicks ?? [], tick); if (pace.percentPerHour !== undefined) row.append(node('small', `${number(Math.round(pace.percentPerHour * 10) / 10)}% / hour`, 'muted')); }
+      if (isChatAccount(profile.provider)) {
+        const rate = tick ? quotaPace(state?.quotaTicks ?? [], tick).percentPerHour : undefined;
+        const percentPerHour = rate !== undefined && Number.isFinite(rate) ? rate : 0;
+        row.append(node('small', `${number(Math.round(percentPerHour * 10) / 10)}% / hour`, 'muted'));
+      }
       windows.append(row);
     }
     { const banked = bankedResetPopover(profile.status?.quota?.bankedResets); if (banked) windows.append(banked); }
@@ -971,29 +1073,54 @@ function usableQuotaTrends(provider: ConversationProvider, days: UsageDay[], fil
   return quotaTrends(provider, accountStatus, mergeQuotaObservations(state?.quotaHistory ?? [], scopedQuotaObservations(provider, accountStatus)))
     .filter(trend => !!trend.tokensPerPercent && ((matched && !uncertain) || (trend.source === 'Device' && !otherKnownAccount)));
 }
+function conversationRowContent(provider: ConversationProvider, name: string, project?: string, badge?: HTMLElement) {
+  const icon = providerIcon(provider);
+  icon.className = 'native-provider-icon';
+  const copy = node('span', undefined, 'storage-history-copy');
+  const heading = node('span', undefined, 'native-row-heading');
+  const title = node('strong', name);
+  title.title = name;
+  heading.append(title);
+  if (badge) heading.append(badge);
+  const projectLabel = project?.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/');
+  const providerLabel = provider === 'Claude' ? 'Claude Code' : provider;
+  const meta = node('small', projectLabel ? `${providerLabel} · ${projectLabel}` : providerLabel);
+  if (project) meta.title = project;
+  copy.append(heading, meta);
+  return [icon, copy];
+}
 function renderConversations(filters: UsageFilters) {
   const root = el('conversation-breakdown'), query = el<HTMLInputElement>('conversation-search').value.trim().toLowerCase();
   const rows = usageConversations().map(conversation => ({ conversation, result: usageBreakdown(conversation.days, filters), title: state?.conversationTitles?.[conversation.key] || `${conversation.provider} · ${conversation.id === 'unknown' ? 'Unknown conversation' : conversation.id.slice(0, 8)}` }))
     .filter(row => row.result.totals.total > 0 && (!query || `${row.title} ${row.conversation.id} ${row.conversation.project || ''}`.toLowerCase().includes(query)))
     .sort((a, b) => b.result.totals.total - a.result.totals.total);
-  table(root, ['Conversation', 'Provider', 'Tokens', 'Requests', 'API USD', 'Last activity'], rows.slice(0, conversationLimit).map(row => [row.title, row.conversation.provider, row.result.totals.total, row.result.totals.requests, costLabel(row.result.cost), new Date(row.conversation.lastAt).toLocaleDateString()]), 2);
-  root.querySelectorAll('tbody tr').forEach((line, index) => {
-    const row = rows[index]!, cell = line.querySelector('td')!, button = node('button', row.title, 'conversation-link');
-    button.title = row.conversation.project || row.conversation.id;
-    button.onclick = () => { selectedUsageConversation = row.conversation.key; renderConversations(filters); el('conversation-detail').scrollIntoView?.({ block: 'nearest' }); };
-    button.setAttribute('aria-expanded', String(selectedUsageConversation === row.conversation.key)); cell.replaceChildren(button);
+  table(root, ['Conversation', 'Tokens', 'Requests', 'API USD', 'Last activity'], rows.slice(0, conversationLimit).map(row => [row.title, row.result.totals.total, row.result.totals.requests, costLabel(row.result.cost), new Date(row.conversation.lastAt).toLocaleDateString()]));
+  root.querySelectorAll<HTMLTableRowElement>('tbody tr').forEach((line, index) => {
+    const { conversation, title } = rows[index]!;
+    const button = node('button', undefined, 'conversation-link');
+    button.append(...conversationRowContent(conversation.provider, title, conversation.project));
+    button.setAttribute('aria-expanded', String(selectedUsageConversation === conversation.key));
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'conversation-detail');
+    line.cells[0]!.replaceChildren(button);
+    line.onclick = () => {
+      selectedUsageConversation = conversation.key;
+      renderConversations(filters);
+      const dialog = el<HTMLDialogElement>('conversation-detail');
+      if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
+      el('conversation-title').focus({ preventScroll: true });
+    };
   });
   if (rows.length > conversationLimit) { const more = node('button', `Show ${Math.min(20, rows.length - conversationLimit)} more conversations`, 'quiet'); more.onclick = () => { conversationLimit += 20; renderConversations(filters); }; root.append(more); }
-  const selected = rows.find(row => row.conversation.key === selectedUsageConversation); el('conversation-detail').hidden = !selected;
-  if (!selected) return;
+  const selected = rows.find(row => row.conversation.key === selectedUsageConversation);
+  if (!selected) { closeConversationDetails(); return; }
   const { conversation, result } = selected, t = result.totals;
   el('conversation-title').textContent = selected.title;
   el('conversation-meta').textContent = `${conversation.project || conversation.id} · ${new Date(conversation.firstAt).toLocaleString()} → ${new Date(conversation.lastAt).toLocaleString()}`;
-  const source = attributionCaption(conversation.days, filters);
-  if (source) el('conversation-meta').append(node('span', ` · ${source}`));
   if (conversation.transcriptDeleted) el('conversation-meta').append(node('span', ' · Transcript deleted, tokens kept'));
-  const assign = node('button', 'Assign this conversation', 'quiet'); assign.disabled = conversation.id === 'unknown' || !!state?.attributionBusy;
-  assign.onclick = () => openAttribution(conversation.provider, conversation.id); el('conversation-meta').append(assign);
+  const assign = el<HTMLButtonElement>('conversation-assign');
+  assign.disabled = conversation.id === 'unknown' || !!state?.attributionBusy;
+  assign.onclick = () => openAttribution(conversation.provider, conversation.id);
   el('conversation-totals').replaceChildren(metric('Tokens', t.total, `${number(t.requests)} requests`), metric('Input', t.input, `${compact(t.cacheRead)} cache read`), metric('Output', t.output, `${compact(t.reasoning)} reasoning`), metric('API cost', result.cost.usd, 'Estimate'));
   const costValue = el('conversation-totals').lastElementChild?.querySelector('strong'); if (costValue) { costValue.textContent = costLabel(result.cost); costValue.title = `${result.cost.usd.toFixed(6)} USD`; }
   const quotaRoot = el('conversation-quota'); quotaRoot.replaceChildren();
@@ -1014,10 +1141,11 @@ function renderQuotaEstimates() {
   if (state?.quotaHistoryError) root.append(node('p', state.quotaHistoryError, 'quota-history-error'));
   for (const provider of ['Codex', 'Claude'] as const) {
     if (!accountInScope(provider)) continue;
-    const item = node('article', undefined, 'quota-estimate-provider'), heading = node('h3');
-    heading.append(providerIcon(provider), node('span', provider === 'Claude' ? 'Claude Code' : provider)); item.append(heading);
-    const identity = usageAccount(provider, dashboardAccountStatus(provider)?.account);
-    if (identity) item.append(node('p', usageAccountLabel(identity), 'muted quota-estimate-account'));
+    const item = node('article', undefined, 'quota-estimate-provider account-card');
+    const status = dashboardAccountStatus(provider), active = currentAccountActive(provider, status?.account);
+    item.dataset.active = String(active);
+    item.append(renderAccountHeading(provider, status?.account, undefined, active ? { text: 'Active', state: 'active' } : undefined, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'));
+    const identity = usageAccount(provider, status?.account);
     const windows = node('div', undefined, 'quota-estimate-windows'); item.append(windows);
     if (!state || (state.status === 'loading' && !state.data && !state.quotaHistory?.length && !state.quotaBaselines?.length && !quotaMeters(provider, state.accounts?.[provider]).length)) { const loading = node('div'); loadingRows(loading, 2); item.append(loading); root.append(item); continue; }
     const account = dashboardAccountStatus(provider), cycleStarts = currentQuotaCycleStarts(provider, account);
@@ -1036,7 +1164,7 @@ function renderQuotaEstimates() {
       const waiting = baseline ? tokenDelta > 0 && quotaDelta <= 0 ? 'Waiting for quota to increase' : quotaDelta > 0 && tokenDelta <= 0 ? 'Waiting for API tokens to update' : 'Waiting for new usage'
         : meter ? 'API baseline saved · Waiting for new usage' : estimate.reason === 'No tokens attributed to this account in this window' ? 'No tokens recorded this cycle' : estimate.reason;
       const row = node('div', undefined, 'quota-estimate-row'), label = node('div', undefined, 'quota-estimate-label');
-      label.append(quotaWindowLabel(estimate.label, 'strong'), node('span', estimate.usedPercent === undefined ? '—' : `${estimate.usedPercent}% used`, 'muted')); row.append(label);
+      label.append(estimate.label === '5h' ? node('strong', '5-hour') : quotaWindowLabel(estimate.label, 'strong'), node('span', estimate.usedPercent === undefined ? '—' : `${estimate.usedPercent}% used`, 'muted')); row.append(label);
       if (trend.tokensPerPercent === undefined) {
         const pending = node('p', waiting, 'muted');
         if (baseline) pending.title = `API baseline saved · ${number(tokenDelta)} new tokens · ${number(quotaDelta)} quota percentage points`;
@@ -1195,12 +1323,17 @@ function renderPeriods(periods: UsageResult['periods'], rates: QuotaRates, windo
     }
     line.append(node('td', costLabel(cost), 'numeric'), quotaCell(models, rates, quotaLabel));
   };
-  for (const period of periods) {
+  for (const [index, period] of periods.entries()) {
     const expanded = periodExpanded(period.key), line = node('tr', undefined, 'period-row'), name = node('td', undefined, 'period-name');
     const toggle = node('button', undefined, 'period-toggle'); toggle.setAttribute('aria-expanded', String(expanded));
     const chevron = node('span', undefined, `codicon codicon-chevron-${expanded ? 'down' : 'right'}`); chevron.setAttribute('aria-hidden', 'true');
     toggle.append(chevron, node('span', period.key), node('small', `${period.models.length} ${period.models.length === 1 ? 'model' : 'models'}`, 'muted'));
-    toggle.onclick = () => { if (collapsedPeriods.has(period.key)) collapsedPeriods.delete(period.key); else collapsedPeriods.add(period.key); renderUsage(); };
+    line.onclick = () => {
+      const restoreFocus = document.activeElement === toggle;
+      if (collapsedPeriods.has(period.key)) collapsedPeriods.delete(period.key); else collapsedPeriods.add(period.key);
+      renderUsage();
+      if (restoreFocus) root.querySelectorAll<HTMLButtonElement>('.period-toggle')[index]?.focus({ preventScroll: true });
+    };
     name.append(toggle); line.append(name);
     const mix = node('td', undefined, 'model-mix-cell'), bar = node('div', undefined, 'model-mix'); bar.title = modelLines(period.models);
     for (const row of period.models.slice().sort(bySlot)) { const segment = node('span'); segment.style.background = modelColor(row.key); segment.style.flexGrow = String(row.totals.total); bar.append(segment); }
@@ -1417,7 +1550,9 @@ function renderStorageHistories(storage: UsageDashboardState['storage']) {
     const stops = tracking ? `Change tracking stops in ${plural(tracking, 'project')}; turn it on again in Review to capture a new baseline. ` : '';
     el('storage-history-plan-heading').textContent = kinds ? `Clean up ${joinWords(kinds.map(kind => cleanKindLabels[kind].toLowerCase()))}` : 'Delete selected restore history';
     el('storage-history-delete-label').textContent = kinds ? 'Clean up' : 'Delete history';
-    el('storage-history-plan-summary').textContent = `${historyCounts(preview.histories)} · ${fileSize(preview.bytes)} reclaimable · ${planFiles(preview).toLocaleString()} snapshot files`;
+    const filesSummary = `${fileSize(preview.bytes)} reclaimable · ${planFiles(preview).toLocaleString()} snapshot ${planFiles(preview) === 1 ? 'file' : 'files'}`;
+    el('storage-history-plan-summary').textContent = kinds?.length === 1 && kinds.includes('unused')
+      ? filesSummary : `${historyCounts(preview.histories)} · ${filesSummary}`;
     el('storage-history-impact').textContent = kinds
       ? `${lost.length ? `${capitalize(joinWords(lost))} will be permanently unavailable. ` : ''}${stops}${kinds.includes('unused') ? 'Unused snapshots are removed. ' : ''}Your code, chat messages${tracking ? ' and pending review stay' : ', pending review and tracking baselines stay'} as they are.`
       : `${preview.histories.some(group => group.count > 0) ? 'The selected checkpoints and restore backups will be permanently unavailable. ' : ''}${stops}Your code, chat messages and pending review stay as they are. Shared data still needed by Review or other checkpoints is kept.`;
@@ -1557,17 +1692,15 @@ function chosenCleanKinds(storage: UsageDashboardState['storage']) {
   return (Object.keys(cleanKindLabels) as CleanupKind[]).filter(kind => cleanKinds.has(kind) && cleanKindSummary(storage, kind).available);
 }
 function renderCleanChoices(storage: UsageDashboardState['storage']) {
-  // The chooser's job ends once its preview is shown.
-  if (storage?.historyPlan?.kinds) cleanChooser = false;
+  if (storage?.historyPlan?.kinds) closeCleanChoices();
+  if (!cleanDialog.open) return;
   const busy = !storage || ['idle', 'loading', 'cleaning'].includes(storage.status), locked = busy || !!storage?.error || !!storage?.cleanupBlocked;
-  el('storage-clean-choices').hidden = !cleanChooser; el('storage-clean-all').setAttribute('aria-expanded', String(cleanChooser));
   el<HTMLButtonElement>('storage-clean-review').disabled = locked || !chosenCleanKinds(storage).length;
   const kinds = Object.keys(cleanKindLabels) as CleanupKind[], summaries = kinds.map(kind => cleanKindSummary(storage, kind));
-  const signature = JSON.stringify([cleanChooser, locked, summaries, [...cleanKinds]]);
+  const signature = JSON.stringify([locked, summaries, [...cleanKinds]]);
   if (signature === cleanSignature) return;
   cleanSignature = signature;
   const list = el('storage-clean-kinds'); list.replaceChildren();
-  if (!cleanChooser) return;
   kinds.forEach((kind, index) => {
     const summary = summaries[index]!, row = node('label', undefined, 'storage-history-row'), checkbox = node('input');
     checkbox.type = 'checkbox'; checkbox.checked = summary.available && cleanKinds.has(kind); checkbox.disabled = locked || !summary.available; checkbox.dataset.cleanKind = kind;
@@ -1671,11 +1804,10 @@ function renderNativeHistory(value: UsageDashboardState['conversationCleanup']) 
   const selected = () => all.filter(row => selectedNativeHistory.has(row.key));
   const keys = new Set(all.filter(row => !row.blocked).map(row => row.key));
   if (scanned) for (const key of selectedNativeHistory) if (!keys.has(key)) selectedNativeHistory.delete(key);
-  for (const id of ['native-history-provider', 'native-history-age', 'native-history-before', 'native-history-year', 'native-history-archive', 'native-history-search', 'native-history-more', 'native-history-sort']) el<HTMLInputElement>(id).disabled = locked;
+  for (const id of ['native-history-provider', 'native-history-age', 'native-history-before', 'native-history-year', 'native-history-archive', 'native-history-search', 'native-history-sort']) el<HTMLInputElement>(id).disabled = locked;
   renderNativeYears(all);
   el<HTMLButtonElement>('native-history-select').disabled = locked || !visible.some(row => !row.blocked && !selectedNativeHistory.has(row.key));
   el<HTMLButtonElement>('native-history-clear').disabled = locked || !selectedNativeHistory.size;
-  el<HTMLButtonElement>('native-history-scan').disabled = busy;
   const cannotDelete = locked || value?.status !== 'ready' || !!value?.errors?.length || !!value?.error;
   el<HTMLButtonElement>('native-history-preview').disabled = cannotDelete || !selectedNativeHistory.size;
   const matching = rows.filter(row => !row.blocked).length, deleteMatching = el<HTMLButtonElement>('native-history-delete-matching');
@@ -1687,17 +1819,20 @@ function renderNativeHistory(value: UsageDashboardState['conversationCleanup']) 
   el<HTMLButtonElement>('native-history-delete').disabled = busy || !value?.plan;
   el<HTMLButtonElement>('native-history-cancel').disabled = busy;
   const age = el<HTMLSelectElement>('native-history-age').value, archive = el<HTMLSelectElement>('native-history-archive').value;
-  const preset = el<HTMLInputElement>('native-history-before').value || el<HTMLSelectElement>('native-history-year').value ? '' : archive === 'archived' && age === '0' ? 'archived' : archive === '' && age === '30' ? 'old' : archive === '' && age === '0' ? 'all' : '';
+  const hasCustomDate = el<HTMLInputElement>('native-history-before').value || el<HTMLSelectElement>('native-history-year').value;
+  const preset = archive === 'archived' && !hasCustomDate ? 'archived'
+    : age !== '0' && archive !== 'archived' ? 'old'
+    : !hasCustomDate && archive === '' ? 'all' : '';
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-native-preset]')) { button.disabled = locked; button.setAttribute('aria-pressed', String(button.dataset.nativePreset === preset)); }
   el('native-history-workspace').hidden = !scanned || !!value?.plan || value?.status === 'cleaning';
   datePickers.sync();
   dropdowns.sync();
-  el('native-history-selection-bar').hidden = !scanned || !!value?.plan || value?.status === 'cleaning';
+  el('native-history-selection-bar').hidden = !scanned || !!value?.plan || value?.status === 'cleaning' || !selectedNativeHistory.size;
   el('native-history-list').hidden = !!value?.plan || value?.status === 'cleaning';
   el('native-history-overview').textContent = scanned ? `${plural(all.length, 'conversation')} · ${fileSize(all.reduce((sum, row) => sum + row.bytes, 0))} stored locally` : 'Your local Codex and Claude Code chats, across all projects.';
   el('native-history-count').textContent = `${rows.length} ${rows.length === 1 ? 'match' : 'matches'}${visible.length < rows.length ? ` · first ${visible.length} shown` : ''}${rows.some(row => row.blocked) ? ` · ${rows.filter(row => row.blocked).length} protected` : ''}${value?.dates ? ` · reading message dates ${value.dates.done} / ${value.dates.total}…` : ''}`;
-  el('native-history-selection').textContent = selectedNativeHistory.size ? `${plural(selectedNativeHistory.size, 'conversation')} selected` : 'Choose conversations to remove';
-  el('native-history-selection-size').textContent = selectedNativeHistory.size ? `${fileSize(selected().reduce((sum, row) => sum + row.bytes, 0))} to remove` : 'Shift-click to select several in a row.';
+  el('native-history-selection').textContent = `${plural(selectedNativeHistory.size, 'conversation')} selected`;
+  el('native-history-selection-size').textContent = `${fileSize(selected().reduce((sum, row) => sum + row.bytes, 0))} to remove`;
   el('native-history-roots').textContent = value ? `Codex: ${value.roots.Codex} · Claude Code: ${value.roots.Claude}` : '';
   const errors = el('native-history-errors'); errors.replaceChildren();
   const issues = [...(value?.errors ?? []), ...(value?.error ? [value.error] : [])]; errors.hidden = !issues.length;
@@ -1714,20 +1849,16 @@ function renderNativeHistory(value: UsageDashboardState['conversationCleanup']) 
       const label = node('label', undefined, 'storage-history-row native-conversation-row'), checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.checked = selectedNativeHistory.has(row.key); checkbox.disabled = locked || !!row.blocked; checkbox.dataset.nativeKey = row.key;
       checkbox.setAttribute('aria-label', `Select ${row.provider} conversation: ${row.title}`);
       nativeHistoryRange.bind(checkbox, label, row.key, rangeRows, selectedNativeHistory, () => { renderNativeHistory(state?.conversationCleanup); [...list.querySelectorAll<HTMLInputElement>('input')].find(input => input.dataset.nativeKey === row.key)?.focus({ preventScroll: true }); });
-      const icon = node('img', undefined, 'native-provider-icon'); icon.src = (row.provider === 'Codex' ? document.body.dataset.codexIcon : document.body.dataset.claudeIcon) ?? ''; icon.alt = '';
-      const copy = node('span', undefined, 'storage-history-copy'), title = node('strong', row.title), meta = node('small');
-      title.title = row.title; const project = row.project.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/');
-      meta.textContent = `${row.provider === 'Claude' ? 'Claude Code' : row.provider} · ${project}`; meta.title = row.project; copy.append(title, meta);
-      if (row.archived || row.blocked) { const badge = node('span', row.blocked ? 'Protected' : 'Archived', 'native-row-badge'); badge.title = row.blocked ?? 'Archived in Codex'; copy.append(badge); }
+      const badge = row.archived || row.blocked ? node('span', row.blocked ? 'Protected' : 'Archived', 'native-row-badge') : undefined;
+      if (badge) badge.title = row.blocked ?? 'Archived in Codex';
       label.classList.toggle('native-protected', !!row.blocked);
       const last = new Date(row.lastMessageAt ?? row.updatedAt);
       const date = node('span', `${row.lastMessageAt === undefined ? '~ ' : ''}${last.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`, 'native-row-date');
       date.title = `${row.lastMessageAt === undefined ? `File update time (${value?.dates ? 'still reading message dates' : 'message timestamp unavailable'})` : 'Last message'}: ${last.toLocaleString()}`;
-      label.append(checkbox, icon, copy, date, node('span', fileSize(row.bytes), 'storage-history-size')); list.append(label);
+      label.append(checkbox, ...conversationRowContent(row.provider, row.title, row.project, badge), date, node('span', fileSize(row.bytes), 'storage-history-size')); list.append(label);
     }
     list.scrollTop = scroll;
   }
-  el('native-history-more').hidden = locked || visible.length >= rows.length;
   const plan = value?.plan; el('native-history-plan').hidden = !plan;
   const conversations = el('native-history-plan-conversations'), files = el('native-history-plan-files'); conversations.replaceChildren(); files.replaceChildren();
   if (plan) {
@@ -1773,7 +1904,7 @@ function renderPreviewWait(storage: UsageDashboardState['storage']) {
 }
 function renderStorageStatus(storage: UsageDashboardState['storage']) {
   const removing = storage?.status === 'cleaning' && storage.progress?.phase === 'removing' ? storage.progress : undefined;
-  el('storage-status').textContent = removing ? `Removing selected storage data · ${removing.done} / ${removing.total} files…` : storage?.status === 'cleaning' ? 'Removing selected storage data…' : !storage || ['idle', 'loading'].includes(storage.status) ? 'Reading AgentTandem storage…' : 'Stored locally on this machine.';
+  el('storage-status').textContent = removing ? `Removing selected storage data · ${removing.done} / ${removing.total} files…` : storage?.status === 'cleaning' ? 'Removing selected storage data…' : !storage || ['idle', 'loading'].includes(storage.status) ? 'Reading AgentTandem storage…' : '';
 }
 function renderStorage(storage: UsageDashboardState['storage']) {
   renderPreviewWait(storage);
@@ -1787,11 +1918,8 @@ function renderStorage(storage: UsageDashboardState['storage']) {
   renderStorageStatus(storage);
   const error = storage?.error ?? storage?.cleanupBlocked;
   el('storage-error').hidden = !error; el('storage-error').textContent = error ?? '';
-  el<HTMLButtonElement>('storage-refresh').disabled = !!storage && ['loading', 'cleaning'].includes(storage.status);
-  el<HTMLButtonElement>('storage-preview').disabled = busy || !!error || !storage?.cleanable?.files;
+  previewCleanup.disabled = busy || !!error || !!storage?.historyPlan?.kinds || !storage?.cleanable?.files;
   el<HTMLButtonElement>('storage-clean-all').disabled = busy || !!error || !!storage?.historyPlan?.kinds || (!storage?.histories?.length && !storage?.cleanable?.files);
-  el<HTMLButtonElement>('storage-clean').disabled = busy || !storage?.plan || !planFiles(storage.plan);
-  el<HTMLButtonElement>('storage-cancel').disabled = busy;
   const totals = el('storage-totals'); totals.replaceChildren();
   for (const [label, bytes, detail] of [['Total stored', storage?.total, 'AgentTandem extension data only'], ['Unused snapshots', storage?.cleanable?.bytes, `${storage?.cleanable?.files ?? 0} unused files · older than 10 min · saved review is kept`]] as const) {
     const item = node('div', undefined, 'usage-total'); item.append(node('span', label), node('strong', bytes === undefined ? '—' : fileSize(bytes)), node('small', detail)); totals.append(item);
@@ -1806,11 +1934,6 @@ function renderStorage(storage: UsageDashboardState['storage']) {
     });
   }
   else loadingRows(el('storage-categories'), 3);
-  el('storage-plan').hidden = !storage?.plan;
-  if (storage?.plan) {
-    el('storage-plan-summary').textContent = `${planFiles(storage.plan).toLocaleString()} files · ${fileSize(storage.plan.bytes)}. References are checked again before cleanup; newly used files are kept.`;
-    planFileList(el('storage-plan-files'), storage.plan);
-  }
   const result = el('storage-result'); result.replaceChildren();
   if (storage?.result) {
     const r = storage.result; result.append(doneCard(r.bytes)); result.append(node('p', `Cleaned ${r.removed} files · ${fileSize(r.bytes)} freed${r.skipped ? ` · ${r.skipped} changed or newly protected files kept` : ''}.`));
@@ -1822,7 +1945,7 @@ const sinceLabel = (at: number) => {
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : minutes < 24 * 60 ? `${Math.round(minutes / 60)} h ago` : new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
 type PolicyTone = 'auto' | 'choice' | 'protected' | 'kept';
-interface PolicyRow { key: string; title: string; text: string; bytes?: number; chip: string; tone: PolicyTone; facts: string[]; actions: HTMLElement[] }
+interface PolicyRow { key: string; title: string; text: string; bytes?: number; chip: string; tone: PolicyTone; facts: string[]; control?: HTMLLabelElement; actions: HTMLButtonElement[] }
 let policySignature = '';
 /** One list: what each kind of saved data is, how big it is, who decides when it goes, and its single main action. */
 function renderDataPolicies(value: UsageDashboardState) {
@@ -1858,7 +1981,8 @@ function renderDataPolicies(value: UsageDashboardState) {
       total?.runs ? `${fileSize(total.bytes)} cleaned automatically so far${total.lastAt ? ` · last ${sinceLabel(total.lastAt)}` : ''}` : 'Nothing cleaned automatically yet',
       ...(auto?.error ? [`Automatic cleanup could not finish: ${auto.error}`] : []),
     ],
-    actions: [toggle, button(auto?.running ? 'Cleaning…' : 'Clean now', 'sparkle', 'autoclean-now', () => send('autoCleanNow'), !auto || auto.running || storageBusy),
+    control: toggle,
+    actions: [button(auto?.running ? 'Cleaning…' : 'Clean now', 'sparkle', 'autoclean-now', () => send('autoCleanNow'), !auto || auto.running || storageBusy),
       button('Clean all review data…', 'trash', 'review-clean-all', () => { waitForPreview(); send('previewReviewCleanup', { scope: 'all' }); }, storageBusy || !!value.storage?.historyPlan || !size('Review snapshots & tracking'))],
   });
   const cap = limit?.bytes ?? 0, limitField = node('label', undefined, 'policy-toggle'), limitInput = node('input');
@@ -1879,7 +2003,8 @@ function renderDataPolicies(value: UsageDashboardState) {
       ...(limit?.blocked ? ['Still above the limit: what is left is pending changes, tracking baselines, Undo, token usage, accounts or attachments, which are never removed to meet it.'] : []),
       ...(limit?.error ? [`Limit cleanup could not finish: ${limit.error}`] : []),
     ],
-    actions: [limitField, button('Review restore history', 'history', 'data-restore', () => storagePage('restore'))],
+    control: limitField,
+    actions: [button('Review restore history', 'history', 'data-restore', () => storagePage('restore'))],
   });
   const stats = tokens?.stats, packed = !!stats && stats.files > 0 && stats.compressedFiles === stats.files;
   const tokenFacts = stats ? [`${plural(stats.files, 'file')} · ${fileSize(stats.bytes)}${stats.compressedFiles ? ` · ${stats.compressedFiles} compressed` : ''}`] : ['Measuring…'];
@@ -1905,10 +2030,19 @@ function renderDataPolicies(value: UsageDashboardState) {
     const main = node('div', undefined, 'data-policy-main'), head = node('div', undefined, 'data-policy-title'), chip = node('span', row.chip, 'policy-chip');
     chip.dataset.tone = row.tone; head.append(node('strong', row.title), chip); main.append(head, node('p', row.text, 'muted'));
     for (const fact of row.facts) main.append(node('p', fact, 'data-policy-fact'));
-    if (row.actions.length) { const actions = node('div', undefined, 'data-policy-actions'); actions.append(...row.actions); main.append(actions); }
     const amount = node('div', undefined, 'data-policy-size'), meter = node('i', undefined, 'data-policy-bar'), fill = node('b');
     fill.style.width = `${row.bytes && known ? Math.max(2, Math.round(row.bytes / known * 100)) : 0}%`; meter.append(fill);
-    amount.append(node('strong', row.bytes === undefined ? '—' : fileSize(row.bytes)), meter); item.append(main, amount); list.append(item);
+    amount.append(node('strong', row.bytes === undefined ? '—' : fileSize(row.bytes)), meter);
+    item.append(main, amount);
+    if (row.control || row.actions.length) {
+      const footer = node('div', undefined, 'data-policy-footer');
+      if (row.control) footer.append(row.control);
+      const actions = node('div', undefined, 'data-policy-actions');
+      actions.append(...row.actions);
+      footer.append(actions);
+      item.append(footer);
+    }
+    list.append(item);
   }
 }
 let antivirusDismissed: boolean | undefined;
@@ -1952,13 +2086,14 @@ function renderStorageOverview(value: UsageDashboardState) {
     const level = storageUsageLevel(usage); health.dataset.level = level;
     const icon = node('span', undefined, `codicon codicon-${level === 'critical' ? 'error' : level === 'warning' ? 'warning' : 'database'}`); icon.setAttribute('aria-hidden', 'true');
     const text = node('div'); text.append(node('strong', usage.total === undefined ? 'Measuring extension data…' : `AgentTandem data · ${storageSize(usage.total)}`),
-      node('p', usage.error || (level === 'warning' || level === 'critical' ? `Above your ${storageSize(usage.warningBytes)} alert threshold. Open App data to see what uses the space and what is cleaned automatically.` : 'Snapshots, restore history, attachments and usage data stored by this extension.')));
+      node('p', usage.error || (level === 'warning' || level === 'critical' ? `Above your ${storageSize(usage.warningBytes)} alert threshold. Open Extension data to see what uses the space and what is cleaned automatically.` : 'Snapshots, restore history, attachments and usage data stored by this extension.')));
     const manage = node('button', 'Manage extension data', 'quiet'); manage.onclick = () => { storagePage('unused'); send('storage'); };
     health.replaceChildren(icon, text, manage);
   }
 }
 let usageRenderSignature = '';
 function render(value: UsageDashboardState) {
+  const connectionProcessed = accountConnectionPending && state?.accountsBusy && !value.accountsBusy;
   if (value.conversationCleanup?.status === 'cleaning' || value.conversationCleanup?.status === 'error') nativeDeletePending = false;
   renderNativeHistory(value.conversationCleanup);
   renderStorage(value.storage);
@@ -1979,11 +2114,18 @@ function render(value: UsageDashboardState) {
   document.querySelectorAll<HTMLInputElement>('[data-status-field]').forEach(input => { input.checked = statusBar.fields.includes(input.dataset.statusField as StatusBarField); });
   renderStatusBarPreview();
   el<HTMLSelectElement>('default-grouping').value = value.preferences.grouping;
+  el<HTMLSelectElement>('claude-conversation-target').value = value.preferences.claudeConversationTarget ?? 'official';
   el<HTMLButtonElement>('refresh').disabled = value.status === 'loading';
   el('dashboard').setAttribute('aria-busy', String(value.status === 'loading'));
   el('dashboard').dataset.loading = String(value.status === 'loading');
   el('dashboard-status').textContent = value.status === 'loading' ? 'Reading local CLI history…' : value.data ? `Updated ${new Date(value.data.updatedAt).toLocaleString()} · ${value.data.timezone}` : 'Usage history has not been loaded.';
   renderManagedAccounts(); renderAccountSwitch(); renderAttribution();
+  if (connectionProcessed) {
+    accountConnectionPending = false;
+    if (value.accountsError) {
+      el('account-connection-error').textContent = value.accountsError; el('account-connection-error').hidden = false;
+    } else accountConnection(false);
+  }
   const signature = JSON.stringify([value.status, value.data && { ...value.data, recent: undefined }, value.error,
     value.accounts?.Codex?.account, value.accounts?.Claude?.account, value.managedAccounts?.map(profile => [profile.provider, profile.label, profile.status?.account || profile.identity]),
     value.conversationTitles, value.usageWindow && [value.usageWindow.from, value.usageWindow.to, value.usageWindow.days]]);
@@ -2031,7 +2173,7 @@ window.addEventListener('message', event => {
     }
   }
   if (event.data?.type === 'dashboard') page('dashboard');
-  if (event.data?.type === 'page' && ['storage', 'accounts'].includes(event.data.page)) {
+  if (event.data?.type === 'page' && ['storage', 'accounts', 'clis'].includes(event.data.page)) {
     if (event.data.page === 'storage' && ['unused', 'restore'].includes(event.data.storagePage)) currentStoragePage = event.data.storagePage;
     page(event.data.page);
   }

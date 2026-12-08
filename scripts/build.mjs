@@ -37,6 +37,8 @@ const configs = [
   { entryPoints: ['tests/extension/models-live.ts'], outfile: 'dist/models-live-tests.js', bundle: true, platform: 'node', format: 'cjs', target: 'node20', external: ['vscode'] },
   { entryPoints: ['tests/extension/context-history.ts'], outfile: 'dist/context-history-tests.js', bundle: true, platform: 'node', format: 'cjs', target: 'node20', external: ['vscode'] },
 ];
+// Keep SVG source imports shared by native hovers and browser previews in sync with media assets.
+for (const config of configs) config.loader = { '.svg': 'text', ...config.loader };
 if (process.argv.includes('--watch')) {
   for (const config of configs) await (await context(config)).watch();
 } else {

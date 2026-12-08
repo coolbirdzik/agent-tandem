@@ -19,7 +19,7 @@ export function reviewWebviewHtml(resources: ReviewEditorResources): string {
 <div class="navigation" role="group" aria-label="Change navigation"><button id="previous" title="Previous change" ${shortcutAttributes(shortcuts.previous)} aria-label="Previous change"><span class="codicon codicon-arrow-up" aria-hidden="true"></span></button><span id="block-count" aria-live="polite"></span><button id="next" title="Next change" ${shortcutAttributes(shortcuts.next)} aria-label="Next change"><span class="codicon codicon-arrow-down" aria-hidden="true"></span></button></div>
 <button id="review-more" type="button" aria-label="More review actions" aria-haspopup="menu" title="More review actions" disabled><span class="codicon codicon-ellipsis" aria-hidden="true"></span></button>
 </nav></header>
-<div id="error" role="alert" hidden></div><div id="status" role="status" aria-live="polite"></div>
+<div id="error" role="alert" hidden></div>
 <div class="review-layout"><main id="diff" aria-label="File changes"><p class="empty">Loading saved changes…</p></main></div>
 <script nonce="${r.nonce}" src="${r.script}"></script></body></html>`;
 }

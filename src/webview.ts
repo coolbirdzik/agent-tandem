@@ -8,7 +8,6 @@ import type { ConversationProvider } from './providers/conversations';
 import type { ChatEdit, ChatRequest, PromptAnswer } from './providers/chat';
 import type { ReviewRequest, ReviewFile } from './core/review';
 import { fileConversations, reviewGroup, hasUnassignedCaptures, hasManualConversationLink } from './core/review-groups';
-import { CLIManagerView } from './cli-manager-view';
 import { Dropdowns } from './ui/dropdown';
 import { ContextStatus } from './ui/context-status';
 import { ProviderAccounts } from './ui/provider-accounts';
@@ -58,7 +57,7 @@ window.addEventListener('resize', () => { for (const update of messageFolds.valu
 let changeRevision = '';
 const screenScroll = new Map<string, number>();
 type PanelView = NonNullable<ViewState['screen']> | 'history';
-const panelTitles = { changes: 'Review', cli: 'Manage CLIs', history: 'Conversations' };
+const panelTitles = { changes: 'Review', history: 'Conversations' };
 let currentScreen: PanelView = 'conversations';
 const returnViews: PanelView[] = [];
 let backDestination: PanelView | undefined;
@@ -68,6 +67,7 @@ let parentChatScroll = 0;
 let chatFocus: 'composer' | 'history' | undefined;
 let providerFilter = 'all';
 const historyDayExpansion = new Map<number, boolean>();
+let historyPinnedExpansion = true;
 let pendingConversation: string | undefined;
 let pendingAccess: AccessSelection | undefined;
 let pendingModel: ModelSelection | undefined;
@@ -178,11 +178,11 @@ function dismissComposerPopoverOutside(event: Event) {
 }
 window.addEventListener('focusin', dismissComposerPopoverOutside);
 window.addEventListener('click', dismissComposerPopoverOutside);
-const cliManagerView = new CLIManagerView(element('cli-manager'), element('cli-manager-status'), request => send('cliAction', request),
-  executable => send('copyCLIPath', executable));
+element('history-native').onclick = () => send('openNativeConversations');
 element('history-refresh').onclick = () => send('refreshConversations');
 element('review-refresh').onclick = () => send('refreshReview');
-element('cli-refresh').onclick = () => send('refreshCLIs');
+element('review-latest').onclick = () => send('reviewLatest');
+element('review-native').onclick = () => send('openNativeReview');
 function invalidModel() {
   const provider = chatProvider.value as ConversationProvider;
   const catalog = lastState?.modelCatalogs?.[provider];
@@ -335,7 +335,6 @@ function renderSidebarHeader(navigation: HTMLButtonElement, state: ViewState, vi
   element('review-count').hidden = view !== 'changes';
   element('history-refresh').hidden = view !== 'history';
   element('review-refresh').hidden = view !== 'changes';
-  element('cli-refresh').hidden = view !== 'cli';
 }
 
 if (sidebarNavigation) sidebarNavigation.onclick = () => {
@@ -363,7 +362,6 @@ document.querySelector<HTMLButtonElement>('#focus-chat')?.addEventListener('clic
 
 
 element('stop').onclick = () => send(lastState?.chat?.status === 'running' ? 'stopChat' : 'stop');
-element('probe').onclick = () => send('probe', 'inline');
 if (historyButton) historyButton.onclick = () => showHistory(true);
 document.querySelector<HTMLButtonElement>('#history-close')?.addEventListener('click', () => showHistory(false));
 element<HTMLSelectElement>('history-workspace').onchange = () => { if (lastState) render(lastState); };
@@ -546,21 +544,13 @@ function reviewFileRow(state: ViewState, file: ReviewFile, disabled: boolean, gr
 function renderConversationChanges(state: ViewState, disabled: boolean) {
   const pane = element('conversation-changes'); pane.replaceChildren();
   const review = state.review;
-  const status = element('review-notice');
-  const notice = review?.notice ?? '';
-  if (status.textContent !== notice) status.textContent = notice;
   const count = review?.files.length ?? 0;
   element('review-count').textContent = String(count);
-  if (count) {
-    const toolbar = create('div', undefined, 'changes-toolbar review-actions');
-    toolbar.append(button('Review latest', () => send('reviewLatest')));
-    pane.append(toolbar);
-  }
   const bulk = create('div', undefined, 'review-actions changes-bulk-actions');
   bulk.setAttribute('role', 'group'); bulk.setAttribute('aria-label', 'Workspace review actions');
   const requestAll = (): ReviewRequest => ({ project: state.project!, revision: review!.revision });
   for (const [type, label, mark, description] of [
-    ['previewReview', 'View all', 'diff', 'View all pending workspace changes in the editor'],
+    ['previewReview', 'View all', 'diff-multiple', 'View all pending workspace changes in the editor'],
     ['previewRevert', 'Revert all', 'discard-all', 'Preview reverting all pending workspace changes across conversation groups'],
     ['acceptChanges', 'Accept all', 'check-all', 'Keep the code and mark all pending workspace changes reviewed across conversation groups'],
   ]) {
@@ -807,7 +797,6 @@ function render(state: ViewState) {
   const conversationKey = state.conversation?.conversation.key;
   const conversationChanged = lastState?.conversation?.conversation.key !== conversationKey;
   const conversationOpened = lastState?.conversationOpenRevision !== state.conversationOpenRevision;
-  const providerResultsChanged = JSON.stringify(lastState?.providers) !== JSON.stringify(state.providers);
   if (lastState?.project !== state.project || conversationChanged ||
     (lastState?.conversation?.conversation.provider ?? lastState?.composeProvider) !== (state.conversation?.conversation.provider ?? state.composeProvider)) closeComposerPopover();
   if (conversationOpened) historyVisible = false;
@@ -853,7 +842,7 @@ function render(state: ViewState) {
     screenScroll.set(currentScreen, previousScroll); currentScreen = viewKey;
   } else if (conversationChanged && viewKey === 'conversations') returnViews.length = 0;
   document.querySelectorAll<HTMLButtonElement>('[data-screen]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.screen === nextScreen)));
-  for (const section of ['conversations', 'changes', 'cli']) element(`screen-${section}`).hidden = section !== nextScreen;
+  for (const section of ['conversations', 'changes']) element(`screen-${section}`).hidden = section !== nextScreen;
   element('history-view').hidden = !historyVisible;
   element('thread-view').hidden = historyVisible || transcriptVisible;
   subagentThread.hidden = !transcriptVisible;
@@ -1003,6 +992,9 @@ function render(state: ViewState) {
   composerControls();
   const review = state.review, reviewInProgress = chatRunning || !!state.reviewBusy;
   const reviewDisabled = reviewInProgress || !!review?.busy;
+  element('history-native').hidden = viewKey !== 'history';
+  element('review-native').hidden = viewKey !== 'changes';
+  element('review-latest').hidden = viewKey !== 'changes' || !review?.files.length;
   const reviewRefresh = element<HTMLButtonElement>('review-refresh');
   reviewRefresh.disabled = reviewInProgress;
   reviewRefresh.title = review?.busy && !reviewInProgress ? 'Retry change capture' : 'Refresh review';
@@ -1012,7 +1004,6 @@ function render(state: ViewState) {
     revertPreviewRevision = nextRevertPreview;
     renderRevertPreview(state, reviewDisabled);
   }
-  element('review-tracking-status').hidden = !!review?.externalTracking;
   const reviewFiles = conversationKey ? review?.files.filter(file => reviewGroup(file) === conversationKey) ?? [] : [];
   const nextReview = JSON.stringify([state.project, review, chatRunning, !!state.reviewBusy, conversationKey]);
   if (nextReview !== reviewRevision) {
@@ -1190,10 +1181,14 @@ function render(state: ViewState) {
   element('conversation-count').textContent = String(conversations.length);
   const list = element('conversations');
   const rows = new Map([...list.querySelectorAll<HTMLButtonElement>('.conversation-link')].map(row => [row.dataset.focusKey!, row]));
+  const pinnedKeys = new Set(state.pinnedConversations);
+  const pinnedRows: HTMLElement[] = [];
+  const existingPinned = list.querySelector<HTMLDetailsElement>('.history-pinned');
   const existingDays = new Map([...list.querySelectorAll<HTMLDetailsElement>('.history-day')].map(group => [Number(group.dataset.day), group]));
   const previousQuery = list.dataset.query;
   // Search opens matching days temporarily. Remember the browsing state before filtering.
   if (!previousQuery) for (const [day, group] of existingDays) historyDayExpansion.set(day, group.open);
+  if (!previousQuery && existingPinned) historyPinnedExpansion = existingPinned.open;
   if (query !== previousQuery) list.dataset.query = query;
   const nextSections: HTMLElement[] = [];
   if (!conversations.length) {
@@ -1203,14 +1198,24 @@ function render(state: ViewState) {
     const empty = existing?.dataset.emptySignature === signature ? existing : emptyState(title, query ? 'Try another search or provider.' : 'Saved Claude Code and Codex sessions for this workspace appear here.', 'history');
     empty.dataset.emptySignature = signature; nextSections.push(empty);
   }
-  const days = new Map<number, HTMLButtonElement[]>();
+  const days = new Map<number, HTMLElement[]>();
   for (const conversation of conversations) {
     let link = rows.get(conversation.key);
+    let row = link?.parentElement;
     if (!link) {
-      link = button('', () => { pendingConversation = conversation.key; send('conversation', conversation.key); });
+      link = button('', () => { pendingConversation = conversation.provider === 'Claude' && lastState?.claudeConversationTarget !== 'agentTandem' ? undefined : conversation.key; send('conversation', conversation.key); });
       link.className = 'conversation-link'; link.dataset.focusKey = conversation.key;
       link.append(providerIcon(conversation.provider), create('span', '', 'conversation-title'), create('span', '', 'conversation-time'));
+      row = create('div', undefined, 'conversation-row');
+      const pin = button('', () => send('toggleConversationPin', conversation.key));
+      pin.className = 'conversation-pin'; pin.dataset.focusKey = `pin:${conversation.key}`; pin.append(icon('pin'));
+      row.append(link, pin);
     }
+    const pinned = pinnedKeys.has(conversation.key);
+    const pin = row!.querySelector<HTMLButtonElement>('.conversation-pin')!;
+    const pinLabel = pinned ? 'Unpin conversation' : 'Pin conversation';
+    if (pin.title !== pinLabel) { pin.title = pinLabel; pin.setAttribute('aria-label', pinLabel); }
+    if (pin.getAttribute('aria-pressed') !== String(pinned)) pin.setAttribute('aria-pressed', String(pinned));
     link.setAttribute('aria-pressed', String(state.conversation?.conversation.key === conversation.key));
     const title = link.querySelector<HTMLElement>('.conversation-title')!, time = link.querySelector<HTMLElement>('.conversation-time')!;
     if (title.textContent !== conversation.title) {
@@ -1223,11 +1228,23 @@ function render(state: ViewState) {
       time.dataset.updatedAt = String(conversation.updatedAt);
       time.title = new Date(conversation.updatedAt).toLocaleString();
     }
+    if (pinned) { pinnedRows.push(row!); continue; }
     const midnight = localDay(conversation.updatedAt);
     const day = Number.isNaN(midnight) ? -Infinity : midnight;
     const dayRows = days.get(day);
-    if (dayRows) dayRows.push(link);
-    else days.set(day, [link]);
+    if (dayRows) dayRows.push(row!);
+    else days.set(day, [row!]);
+  }
+  if (pinnedRows.length) {
+    const group = existingPinned ?? conversationAccordion('history-pinned', 'Pinned', 'history-pinned-rows', 'pin');
+    if (!existingPinned || previousQuery !== query) group.open = !!query || historyPinnedExpansion;
+    const count = group.querySelector('.meta')!;
+    if (count.textContent !== String(pinnedRows.length)) count.textContent = String(pinnedRows.length);
+    const summary = group.querySelector('summary')!;
+    const label = `Pinned, ${pinnedRows.length} ${pinnedRows.length === 1 ? 'conversation' : 'conversations'}`;
+    if (summary.getAttribute('aria-label') !== label) summary.setAttribute('aria-label', label);
+    reconcileChildren(group.querySelector<HTMLElement>('.history-pinned-rows')!, pinnedRows);
+    nextSections.push(group);
   }
   const today = localDay(Date.now());
   if (days.size) {
@@ -1383,23 +1400,8 @@ function render(state: ViewState) {
       if (change.output) { const output = create('details'); output.id = 'change-output'; output.open = opened.has(output.id) || !change.files.length; output.append(create('summary', 'Step output'), create('pre', change.output)); preview.append(output); }
     }
   }
-  const probe = element<HTMLButtonElement>('probe');
-  probe.disabled = !!state.checkingProviders || !!state.cliManager?.busy || state.cliManager?.trusted === false;
-  probe.textContent = state.checkingProviders ? 'Checking providers…' : 'Check providers';
-  if (providerResultsChanged) {
-    element('providers').replaceChildren(...state.providers.map(provider => {
-      const item = create('article', undefined, 'provider-check-result');
-      const status = provider.available ? 'Available' : 'Unavailable';
-      item.append(providerBadge(provider.provider), create('span', provider.version ? `${status} · ${provider.version}` : status, 'meta'));
-      if (provider.executable) item.append(create('p', provider.executable, 'provider-check-path'));
-      item.append(create('p', provider.detail));
-      return item;
-    }));
-  }
-  cliManagerView.render(state);
   positionComposerPopover();
   dropdowns.sync();
-  element<HTMLButtonElement>('cli-refresh').disabled = !!state.cliManager?.busy;
   if (focusKey) [...document.querySelectorAll<HTMLElement>('[data-focus-key]')].find(node => node.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
   const anchors = messageAnchors();
   // Apply the navigator's extra thread padding before restoring the scroll position.

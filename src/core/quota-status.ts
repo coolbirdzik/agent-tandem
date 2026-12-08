@@ -1,7 +1,7 @@
 import type { ViewState } from './types';
 import { bankedResetCountdown, bankedResetDetails } from './banked-resets';
 import { statusBarPreferences, type StatusBarPreferences } from './status-bar-preferences';
-import { uniqueQuotaWindows } from './quota-windows';
+import { quotaWindowText, uniqueQuotaWindows } from './quota-windows';
 type QuotaState = Pick<ViewState, 'conversation' | 'composeProvider' | 'accounts'>;
 /** Five cells (fits narrow laptop status bars) with eighth-block precision; reserve empty/full bars for the exact endpoints. */
 function quotaProgress(remaining: number) {
@@ -64,14 +64,19 @@ export function quotaStatus(state: QuotaState, options: Partial<StatusBarPrefere
   const tone = remaining !== undefined ? quotaUsageTone(100 - remaining) : status?.status === 'loading' ? 'loading' : 'unavailable';
   const visibleWindows = preferences.quotaWindows === 'main' ? windows.slice(0, 2) : windows;
   const left = (window: typeof windows[number]) => Math.max(0, Math.min(100, 100 - window.usedPercent));
-  // With quota shown, each reset rides on its own window as a clock countdown instead of repeating labels.
+  // Compact styles group each countdown with its quota window.
   const merged = preferences.style !== 'text' && preferences.fields.includes('quota') && preferences.fields.includes('reset');
-  const reset = (window: typeof windows[number] | undefined) => window?.resetsAt ? `$(watch)${compactCountdown(window.resetsAt)}` : '';
+  const now = Date.now();
+  const reset = (window: typeof windows[number] | undefined) => {
+    if (!window?.resetsAt) return '';
+    return window.resetsAt <= now ? '· now' : `· in ${compactCountdown(window.resetsAt, now)}`;
+  };
   const tightest = visibleWindows.reduce<typeof windows[number] | undefined>((best, window) => !best || left(window) < left(best) ? window : best, undefined);
   // Minimal: one column per window and only the tightest percentage (and its reset); hover names each window.
   const summary = preferences.style === 'minimal' ? tightest ? `${visibleWindows.map(window => quotaGlyph('level', left(window))).join('')} ${Math.round(left(tightest))}%${merged && reset(tightest) ? ` ${reset(tightest)}` : ''}` : ''
     : visibleWindows.map(window => {
-      const remaining = left(window), quota = `${quotaWindowLabel(window.label, preferences.style)} ${preferences.style === 'progress' ? quotaProgress(remaining) : preferences.style === 'rings' ? `${quotaGlyph('ring', remaining)} ${Math.round(remaining)}%` : `${Math.round(remaining)}%`}`;
+      const remaining = left(window), label = preferences.style === 'progress' ? quotaWindowText(window.label) : quotaWindowLabel(window.label, preferences.style);
+      const quota = `${label} ${preferences.style === 'progress' ? quotaProgress(remaining) : preferences.style === 'rings' ? `${quotaGlyph('ring', remaining)} ${Math.round(remaining)}%` : `${Math.round(remaining)}%`}`;
       return merged && reset(window) ? `${quota} ${reset(window)}` : quota;
     }).join(' · ');
   const resets = status?.quota?.bankedResets;
@@ -86,7 +91,6 @@ export function quotaStatus(state: QuotaState, options: Partial<StatusBarPrefere
   const icon = provider === 'Codex' ? 'agent-tandem-codex' : 'agent-tandem-claude';
   const label = preferences.style === 'icons' ? '' : parts.join(' · ');
   const text = `$(${icon})${label ? ` ${label}` : ''}`;
-  const now = Date.now();
   const details = windows.map(window => `${window.label}: ${Math.round(Math.max(0, 100 - window.usedPercent) * 10) / 10}% remaining${window.resetsAt ? ` · ${resetSummary(window.resetsAt, now)}` : ''}`).join('\n');
   return { provider, tone, icon, label, text, tooltip: [`${name}${account?.email ? ` · ${account.email}` : ''}${account?.plan ? ` · ${account.plan}` : ''}`, details || status?.quota?.detail || status?.error || 'Quota has not been reported by the selected CLI.', status?.quotaCached && status.updatedAt ? `Cached quota · ${new Date(status.updatedAt).toLocaleString()}` : undefined, status?.quotaCached ? status.error : undefined, status?.quota?.credits, ...bankedResetDetails(resets, now, { showExpiryDate: false }), 'Open quota & quick account switch · Open usage dashboard from menu'].filter(Boolean).join('\n') };
 }

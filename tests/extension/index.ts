@@ -113,7 +113,7 @@ export async function run() {
   await api.openConversation(claude.key);
   checks.push('Chat commands preserve a new compose screen through sync, accept typed text, expose provider failures and switch providers inside the tandem');
   await vscode.commands.executeCommand('agentTandem.showSection', 'cli');
-  assert.equal(api.viewState().screen, 'cli');
+  assert.equal(api.viewState().screen, 'conversations', 'Opening dashboard CLIs preserves the chat screen');
   await vscode.commands.executeCommand('agentTandem.showSection', 'conversations');
   const previousSessionId = api.sessions()[0]?.id;
   const execution = api.runDemo(250);
@@ -169,10 +169,28 @@ export async function run() {
   assert.equal(api.viewState().conversations?.length, 2);
   await api.openConversation(claude.key);
   checks.push('Current workspace root is automatic; switching editors in multi-root workspaces clears unrelated history');
-  const pendingPreview = vscode.commands.executeCommand('agentTandem.openStep', { sessionId: session.id, stepId: second.id });
-  await vscode.commands.executeCommand('agentTandem.showSection', 'cli');
-  await pendingPreview;
-  assert.equal(api.viewState().screen, 'cli', 'A slow snapshot read does not override later navigation');
+  await vscode.commands.executeCommand('agentTandem.showSection', 'conversations');
+  const readChanges = api.history.changes;
+  let readingSnapshot = false;
+  let finishSnapshotRead!: () => void;
+  const snapshotRead = new Promise<void>(resolve => { finishSnapshotRead = resolve; });
+  api.history.changes = async (before, after) => {
+    readingSnapshot = true;
+    await snapshotRead;
+    return readChanges.call(api.history, before, after);
+  };
+  const pendingPreview = Promise.resolve().then(() =>
+    vscode.commands.executeCommand('agentTandem.openStep', { sessionId: session.id, stepId: second.id }));
+  try {
+    await Promise.race([waitFor(() => readingSnapshot, 'pending snapshot read'), pendingPreview]);
+    assert.ok(readingSnapshot, 'The preview starts reading before dashboard navigation');
+    await vscode.commands.executeCommand('agentTandem.showSection', 'cli');
+  } finally {
+    api.history.changes = readChanges;
+    finishSnapshotRead();
+    await pendingPreview;
+  }
+  assert.equal(api.viewState().screen, 'conversations', 'A slow snapshot read does not override dashboard navigation');
 
   await vscode.commands.executeCommand('agentTandem.openInTab');
   await waitFor(() => tabs().some(tab => tab.input instanceof vscode.TabInputWebview), 'explicit Open in tab');

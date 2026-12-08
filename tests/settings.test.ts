@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import type { ViewState } from '../src/core/types';
 import { settingsHtml } from '../src/host/settings-html';
 import { emptyTotals, type UsageDashboardState, type UsageDay } from '../src/core/usage-dashboard';
 import { apiCost } from '../src/core/api-pricing';
 import { usageAccount, UNKNOWN_ACCOUNT } from '../src/core/usage-account';
 import { codexTokenActivity } from '../src/core/api-token-activity';
 import { quotaMeters, type QuotaObservation } from '../src/core/quota-estimate';
+const getState = vi.fn(), setState = vi.fn();
 const postMessage = vi.fn(), listeners: [string, EventListenerOrEventListenerObject, boolean | AddEventListenerOptions | undefined][] = [];
 const resources = { script: '/settings.js', style: '/settings.css', icons: '/codicon.css', claude: '/claude.svg', codex: '/codex.svg', cspSource: 'https://test.invalid', nonce: 'nonce' };
 const row = (day: string, provider: 'Codex' | 'Claude', model: string, total: number): UsageDay => ({ ...emptyTotals(), day, provider, model, input: total - 20, output: 20, cacheRead: 100, total, requests: 1 });
@@ -19,15 +21,295 @@ const cycleCells = (root: ParentNode, field: string) => [...root.querySelectorAl
 const latestCell = (root: ParentNode, field: string) => cycleCells(root, field).at(-1)!;
 function choose(id: string, value: string) { const element = document.getElementById(id) as HTMLSelectElement; element.value = value; element.dispatchEvent(new Event('change')); }
 beforeEach(async () => {
-  vi.resetModules(); postMessage.mockClear();
+  vi.resetModules(); postMessage.mockClear(); getState.mockReset(); setState.mockReset();
   document.write(settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, ''));
-  vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage }));
+  vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage, getState, setState }));
   const add = window.addEventListener.bind(window);
   vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => { if (['message', 'scroll', 'resize', 'click', 'focusin'].includes(type)) listeners.push([type, listener, options]); add(type, listener, options); });
   await import('../src/settings.js');
 });
 afterEach(() => { for (const [type, listener, options] of listeners.splice(0)) window.removeEventListener(type, listener, options); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 describe('Settings usage dashboard', () => {
+  it('collapses navigation with accessible names and hover titles, and keeps page actions working', () => {
+    render();
+    const toggle = document.querySelector<HTMLButtonElement>('#sidebar-toggle')!;
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#settings-pages [data-page]')];
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(entries.every(entry => !entry.hasAttribute('title'))).toBe(true);
+    toggle.click();
+    expect(document.body.dataset.sidebarCollapsed).toBe('true');
+    expect(toggle.getAttribute('aria-label')).toBe('Expand sidebar');
+    expect(toggle.querySelector('.codicon-layout-sidebar-left-off')).not.toBeNull();
+    expect(entries.map(entry => entry.title)).toEqual(['Dashboard', 'Accounts', 'CLIs', 'Preferences', 'Storage']);
+    expect(setState).toHaveBeenLastCalledWith({ sidebarCollapsed: true });
+    entries.find(entry => entry.dataset.page === 'accounts')!.click();
+    expect(document.querySelector<HTMLElement>('#managed-accounts')!.hidden).toBe(false);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'refresh' } });
+    entries.find(entry => entry.dataset.page === 'clis')!.click();
+    expect(document.querySelector<HTMLElement>('#clis')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('#managed-accounts')!.hidden).toBe(true);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'refreshCLIs', value: undefined });
+    expect(entries.find(entry => entry.dataset.page === 'clis')!.getAttribute('aria-pressed')).toBe('true');
+    entries.find(entry => entry.dataset.page === 'storage')!.click();
+    expect(document.querySelector<HTMLElement>('#storage')!.hidden).toBe(false);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage', value: undefined });
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.querySelector('.codicon-layout-sidebar-left')).not.toBeNull();
+    expect(entries.every(entry => !entry.hasAttribute('title'))).toBe(true);
+    expect(setState).toHaveBeenLastCalledWith({ sidebarCollapsed: false });
+  });
+  const renderCLI = (cli: ViewState, visible = true) => {
+    render({ ...value, clis: { project: cli.project, cliManager: cli.cliManager, error: cli.error, providers: cli.providers, checkingProviders: cli.checkingProviders, busy: cli.chat?.status === 'running' || cli.chat?.phase === 'finishing' || !!cli.reviewBusy || !!cli.review?.busy } });
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'page', page: visible ? 'clis' : 'accounts' } }));
+  };
+  const cliState: ViewState = { sessions: [], running: false, providers: [], project: '/project', cliManager: { trusted: true, busy: false, active: { Codex: { id: 'cx', source: 'project' }, Claude: { id: 'cl', source: 'path' } }, registry: { version: 1, initialized: true, revision: 'cli1', defaults: { Codex: 'cx', Claude: '' }, entries: [
+    { id: 'cx', provider: 'Codex', name: 'My Codex', executable: 'C:/cli/codex.exe', version: '1.0', enabled: true },
+    { id: 'cl', provider: 'Claude', name: 'My Claude', executable: 'C:/cli/claude.exe', version: '2.0', enabled: false },
+  ] } } };
+  it('switches CLI provider tabs and toolbar actions with the keyboard while preserving drafts', () => {
+    renderCLI(cliState);
+    const tab = (provider: string) => document.getElementById(`cli-tab-${provider}`)!;
+    const panel = (provider: string) => document.getElementById(`cli-panel-${provider}`)!;
+    const actions = () => document.querySelector<HTMLElement>('.cli-group-actions:not([hidden])')!;
+    expect(tab('Codex').getAttribute('aria-selected')).toBe('true');
+    expect(panel('Codex').hidden).toBe(false);
+    expect(panel('Claude').hidden).toBe(true);
+    expect(actions().parentElement!.classList.contains('cli-toolbar')).toBe(true);
+    expect([...actions().querySelectorAll('button')].map(button => button.textContent)).toEqual(['Scan', 'Check versions', 'Add']);
+    document.querySelector<HTMLElement>('[data-cli-id="cx"] summary')!.click();
+    [...panel('Codex').querySelectorAll('button')].find(button => button.textContent === 'Edit')!.click();
+    document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value = 'Unsaved Codex';
+    tab('Codex').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(document.activeElement).toBe(tab('Claude'));
+    expect(tab('Claude').getAttribute('aria-selected')).toBe('true');
+    expect(tab('Claude').tabIndex).toBe(0);
+    expect(tab('Codex').tabIndex).toBe(-1);
+    expect(panel('Codex').hidden).toBe(true);
+    expect(panel('Claude').hidden).toBe(false);
+    expect(actions().dataset.cliProvider).toBe('Claude');
+    actions().querySelector<HTMLButtonElement>('button')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ provider: 'Claude', action: 'scan' }) });
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } }); renderCLI(cliState);
+    expect(panel('Claude').hidden).toBe(false);
+    tab('Claude').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(document.activeElement).toBe(tab('Codex'));
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('Unsaved Codex');
+  });
+  it('keeps drafts and focus through state updates and page changes, and clears edits after saving', () => {
+    renderCLI(cliState);
+    document.querySelector<HTMLElement>('[data-cli-id="cx"] summary')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('[data-cli-id="cx"] button')].find(button => button.textContent === 'Edit')!.click();
+    const name = document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!;
+    name.value = 'Draft name'; name.focus(); name.setSelectionRange(2, 6);
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: {} } });
+    expect(document.activeElement).toBe(document.querySelector('[data-cli-draft="cx:name"]'));
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.selectionStart).toBe(2);
+    renderCLI(cliState, false); renderCLI(cliState);
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('Draft name');
+    document.querySelector<HTMLDetailsElement>('[data-cli-id="cx"]')!.open = true;
+    document.querySelector<HTMLFormElement>('.cli-edit-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } });
+    const registry = { ...cliState.cliManager!.registry, revision: 'cli2', entries: cliState.cliManager!.registry.entries.map(entry => entry.id === 'cx' ? { ...entry, name: 'Draft name' } : entry) };
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, registry } });
+    expect(document.querySelector('.cli-edit-form')).toBeNull();
+    expect(document.querySelector<HTMLSelectElement>('#cli-default-Codex option[value="cx"]')!.textContent).toBe('Draft name');
+  });
+  it('locks untrusted workspaces and disables project selection when no project is open', () => {
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, trusted: false } });
+    expect(document.getElementById('cli-manager-status')!.textContent).toContain('Trust the workspace');
+    expect([...document.querySelectorAll<HTMLButtonElement>('#cli-manager button:not(.cli-path):not([role="tab"])')].every(button => button.disabled)).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('#probe')!.disabled).toBe(true);
+    renderCLI({ ...cliState, project: undefined });
+    expect(document.querySelector<HTMLSelectElement>('#cli-project-Codex')!.disabled).toBe(true);
+    expect(document.querySelector<HTMLSelectElement>('#cli-default-Codex')!.disabled).toBe(false);
+  });
+  it('refreshes the list from the CLIs page header and removes the Preferences shortcut', () => {
+    renderCLI(cliState); document.getElementById('cli-refresh')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'refreshCLIs', value: undefined });
+    expect(document.getElementById('manage-clis')).toBeNull();
+    expect(document.getElementById('preferences')!.textContent).not.toContain('CLI installations');
+  });
+  it('manages both providers, disables unavailable choices and sends per-project/default selections', () => {
+    renderCLI(cliState); postMessage.mockClear();
+    expect(document.getElementById('clis')!.hidden).toBe(false); expect(document.getElementById('dashboard')!.hidden).toBe(true);
+    expect(document.querySelectorAll('.cli-entry')).toHaveLength(2);
+    expect([...document.querySelectorAll('select[id^="cli-default-"]')].map(select => select.getAttribute('aria-label'))).toEqual(['Default', 'Default']);
+    expect(document.querySelector('[data-cli-id="cx"] .cli-entry-heading > .meta')!.textContent).toBe('In use · Default · Enabled');
+    const claude = document.querySelector<HTMLSelectElement>('#cli-project-Claude')!;
+    for (const id of ['cli-default-Claude', 'cli-project-Claude']) {
+      expect(document.querySelector(`#${id} option[value="cl"]`)).toMatchObject({ textContent: 'My Claude', disabled: true });
+    }
+    expect(claude.selectedOptions[0]).toMatchObject({ value: 'path', textContent: 'Using terminal PATH', disabled: true });
+    expect(claude.options[0]).toMatchObject({ value: '', textContent: 'Use Default', disabled: false });
+    const project = document.querySelector<HTMLSelectElement>('#cli-project-Codex')!;
+    expect(project.options[0]!.textContent).toBe('Use Default');
+    project.value = ''; project.dispatchEvent(new Event('change'));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ provider: 'Codex', action: 'use', id: '', revision: 'cli1', project: '/project' }) });
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } }); renderCLI(cliState);
+    const defaultSelect = document.querySelector<HTMLSelectElement>('#cli-default-Codex')!;
+    defaultSelect.value = ''; defaultSelect.dispatchEvent(new Event('change'));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ action: 'default', id: '' }) });
+  });
+  it.each([
+    ['/usr/local/bin/codex', 'Global installation', 'terminal-compact'],
+    ['/home/user/.vscode/extensions/openai.chatgpt-1.0/bin/codex', 'VS Code extension', 'extensions'],
+    ['/home/user/.cursor/extensions/openai.chatgpt-1.0/bin/codex', 'Cursor extension', 'extensions'],
+    ['/custom/bin/codex', 'Local executable', undefined],
+  ])('shows the installation origin for %s in the CLI row heading', (executable, label, icon) => {
+    const manager = cliState.cliManager!;
+    const registry = { ...manager.registry, entries: [{ ...manager.registry.entries[0]!, executable }] };
+    renderCLI({ ...cliState, cliManager: { ...manager, registry } });
+    const identity = document.querySelector('[data-cli-id="cx"] .cli-entry-identity')!;
+    expect(identity.querySelector('.cli-entry-version')!.textContent).toBe('1.0');
+    expect(identity.querySelector('.meta')!.textContent).toBe(label);
+    const glyph = identity.querySelector('.codicon');
+    if (icon) {
+      expect(glyph).toBe(identity.firstElementChild);
+      expect(glyph!.classList.contains(`codicon-${icon}`)).toBe(true);
+      expect(glyph!.getAttribute('aria-hidden')).toBe('true');
+    } else {
+      expect(glyph).toBeNull();
+    }
+  });
+  it.each([
+    { provider: 'Codex', executable: '/editor/bin/codex', version: 'codex-cli 0.162.0' },
+    { provider: 'Claude', executable: '/editor/bin/claude', version: '2.1.10 (Claude Code)' },
+  ])('keeps $provider on Automatic without repeating the selected extension below the dropdowns', ({ provider, executable, version }) => {
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: { [provider]: { executable, version, source: 'extension' } }, registry: { ...cliState.cliManager!.registry, defaults: { Codex: '', Claude: '' } } } });
+    const machine = document.querySelector<HTMLSelectElement>(`#cli-default-${provider}`)!;
+    expect(machine.value).toBe('');
+    expect(machine.selectedOptions[0]!.textContent).toBe('Automatic');
+    expect(document.querySelector<HTMLSelectElement>(`#cli-project-${provider}`)!.value).toBe('');
+    expect(machine.closest('.cli-selections')!.nextElementSibling!.matches('.cli-entry')).toBe(true);
+    expect(document.querySelector(`#cli-project-${provider} option[value="path"]`)).toBeNull();
+  });
+  it('keeps an automatic PATH selection in the dropdowns', () => {
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: { Codex: { executable: '/terminal/codex', version: 'codex-cli 0.150.0', source: 'automatic-path' } }, registry: { ...cliState.cliManager!.registry, defaults: { Codex: '', Claude: '' } } } });
+    expect(document.querySelector('.cli-selections')!.nextElementSibling!.matches('.cli-entry')).toBe(true);
+    expect(document.querySelector<HTMLSelectElement>('#cli-project-Codex')!.value).toBe('');
+    expect(document.querySelector<HTMLSelectElement>('#cli-default-Codex option[value="cx"]')!.textContent).toBe('My Codex');
+    expect(document.querySelector<HTMLSelectElement>('#cli-project-Codex option[value="cx"]')!.textContent).toBe('My Codex');
+  });
+  it('checks the selected CLIs and displays both results in Manage CLIs', () => {
+    renderCLI(cliState);
+    const probe = document.querySelector<HTMLButtonElement>('#clis #probe')!;
+    expect(probe.textContent).toBe('Check providers');
+    expect(document.getElementById('screen-tools')).toBeNull();
+    probe.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'probe', value: 'inline' });
+    renderCLI({ ...cliState, checkingProviders: true });
+    expect(probe.disabled).toBe(true);
+    expect(probe.textContent).toBe('Checking providers…');
+    renderCLI({ ...cliState, providers: [
+      { provider: 'Codex', available: true, executable: '/cli/codex', version: 'codex-cli 0.150.0', detail: 'App-server handshake succeeded.' },
+      { provider: 'Claude', available: false, detail: 'Executable unavailable.' },
+    ] });
+    expect(probe.disabled).toBe(false);
+    const results = document.querySelectorAll('#clis #providers article');
+    expect(results).toHaveLength(2);
+    expect(results[0]!.textContent).toContain('Available · codex-cli 0.150.0');
+    expect(results[0]!.textContent).toContain('/cli/codex');
+    expect(results[1]!.textContent).toContain('Unavailable');
+    expect(results[1]!.textContent).toContain('Executable unavailable.');
+    expect((results[0] as HTMLElement).hidden).toBe(false);
+    expect((results[1] as HTMLElement).hidden).toBe(true);
+    document.getElementById('cli-tab-Claude')!.click();
+    const selectedResults = document.querySelectorAll<HTMLElement>('#clis #providers article');
+    expect(selectedResults[0]!.hidden).toBe(true);
+    expect(selectedResults[1]!.hidden).toBe(false);
+  });
+  it('keeps selection errors visible beneath the dropdowns', () => {
+    const error = 'Selected Codex executable is unavailable.';
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: { Codex: { id: 'cx', source: 'project', error } } } });
+    expect(document.querySelector('.cli-selections + .cli-entry-error')!.textContent).toBe(error);
+  });
+  it('keeps CLI rows independently expandable across updates and collapses them when reopening Manage CLIs', () => {
+    const executable = 'C:/cli/codex.exe';
+    renderCLI(cliState);
+    const row = (id: string) => document.querySelector<HTMLDetailsElement>(`details[data-cli-id="${id}"]`)!;
+    const toggle = (id: string) => row(id).querySelector('summary')!.click();
+    expect(row('cx').open).toBe(false);
+    expect(row('cl').open).toBe(false);
+    toggle('cx');
+    expect(row('cx').open).toBe(true);
+    expect(row('cl').open).toBe(false);
+    toggle('cl');
+    expect(row('cx').open).toBe(true);
+    expect(row('cl').open).toBe(true);
+    toggle('cl');
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } });
+    expect(row('cx').open).toBe(true);
+    expect(row('cl').open).toBe(false);
+    postMessage.mockClear();
+    const button = row('cx').querySelector<HTMLButtonElement>('button.cli-path')!;
+    expect(button.title).toBe(executable);
+    expect(button.textContent).toBe(executable);
+    expect(button.getAttribute('aria-label')).toBe(`Copy executable path: ${executable}`);
+    button.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'copyCLIPath', value: executable });
+    renderCLI(cliState, false);
+    renderCLI(cliState);
+    expect(row('cx').open).toBe(false);
+    expect(row('cl').open).toBe(false);
+  });
+  it('requests the native Add wizard for the selected provider', () => {
+    renderCLI(cliState); postMessage.mockClear();
+    const codex = () => document.querySelector<HTMLElement>('.cli-group-actions[data-cli-provider="Codex"]')!;
+    expect([...document.querySelectorAll('.cli-toolbar button.primary')].map(button => button.textContent)).toEqual(['Add', 'Add']);
+    expect([...codex().querySelectorAll('button')].map(button => button.textContent)).toEqual(['Scan', 'Check versions', 'Add']);
+    codex().querySelector<HTMLButtonElement>('button.primary')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: { provider: 'Codex', action: 'add', revision: 'cli1', project: '/project' } });
+    expect(codex().querySelector('form')).toBeNull();
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } });
+    renderCLI(cliState);
+    document.getElementById('cli-tab-Claude')!.click();
+    const claude = document.querySelector<HTMLElement>('.cli-group-actions[data-cli-provider="Claude"]')!;
+    claude.querySelector<HTMLButtonElement>('button.primary')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: { provider: 'Claude', action: 'add', revision: 'cli1', project: '/project' } });
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, busy: true } });
+    renderCLI(cliState);
+  });
+  it('replaces CLI entry details during editing and restores them on Cancel', () => {
+    renderCLI(cliState); postMessage.mockClear();
+    const row = document.querySelector<HTMLElement>('[data-cli-id="cx"]')!;
+    row.querySelector('summary')!.click();
+    [...row.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Edit')!.click();
+    const editingRow = document.querySelector<HTMLDetailsElement>('[data-cli-id="cx"]')!;
+    expect(editingRow.open).toBe(true);
+    expect(editingRow.querySelector('summary')!.textContent).toContain('In use · Default · Enabled');
+    expect(editingRow.querySelector('.cli-path')).toBeNull();
+    expect([...editingRow.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Save', 'Cancel']);
+    const editName = document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!; expect(editName.value).toBe('My Codex'); editName.value = 'Changed';
+    document.querySelector<HTMLFormElement>('.cli-edit-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ action: 'edit', id: 'cx', name: 'Changed', executable: 'C:/cli/codex.exe' }) });
+    renderCLI({ ...cliState, error: 'Check failed' });
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('Changed');
+    [...document.querySelectorAll<HTMLButtonElement>('.cli-edit-form button')].find(button => button.textContent === 'Cancel')!.click();
+    expect(document.querySelector('.cli-edit-form')).toBeNull();
+    expect(document.querySelector('[data-cli-id="cx"] .cli-path')!.textContent).toBe('C:/cli/codex.exe');
+    [...document.querySelectorAll<HTMLButtonElement>('[data-cli-id="cx"] button')].find(button => button.textContent === 'Edit')!.click();
+    expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('My Codex');
+  });
+  it('locks management during active runs and sends removal as a registry operation', () => {
+    renderCLI({ ...cliState, chat: { requestId: 'r', provider: 'Codex', status: 'running', prompts: [] } });
+    expect([...document.querySelectorAll<HTMLButtonElement>('#cli-manager button:not(.cli-path):not([role="tab"])')].every(button => button.disabled)).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('[data-cli-id="cx"] button.cli-path')!.disabled).toBe(false);
+    renderCLI(cliState); postMessage.mockClear();
+    document.querySelector<HTMLElement>('[data-cli-id="cl"] summary')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('[data-cli-id="cl"] button')].find(button => button.textContent === 'Remove')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ action: 'remove', provider: 'Claude', id: 'cl' }) });
+  });
+  it('restores a collapsed sidebar when the webview is recreated', async () => {
+    for (const [type, listener, options] of listeners.splice(0)) window.removeEventListener(type, listener, options);
+    document.write(settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, ''));
+    getState.mockReturnValue({ sidebarCollapsed: true });
+    vi.resetModules();
+    await import('../src/settings.js');
+    expect(document.body.dataset.sidebarCollapsed).toBe('true');
+    expect(document.querySelector('#sidebar-toggle')!.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector<HTMLButtonElement>('[data-page="preferences"]')!.title).toBe('Preferences');
+  });
   it('opens the themed date picker, selects a day by keyboard, and clears it', () => {
     render(); choose('filter-range', 'custom'); choose('filter-from', '2026-10-09');
     const input = document.querySelector<HTMLInputElement>('#filter-from')!;
@@ -131,6 +413,33 @@ describe('Settings usage dashboard', () => {
     render({ ...fixture, conversationCleanup: { ...fixture.conversationCleanup, status: 'error', error: 'Locked' } });
     expect(document.querySelector('#native-history-errors')!.textContent).toContain('Locked');
   });
+  it('loads more conversation rows near the scroll bottom and resets the batch when filtering', () => {
+    const old = Date.now() - 60 * 86400000;
+    const conversations = Array.from({ length: 115 }, (_, index) => ({ key: `Codex:${index}`, id: String(index), provider: 'Codex' as const,
+      title: `Chat ${index}`, project: '/repo', archived: false, updatedAt: old + index, bytes: 100, files: [] }));
+    const conversationCleanup = { status: 'ready' as const, roots: { Codex: '/codex', Claude: '/claude' }, conversations };
+    render({ ...value, conversationCleanup });
+    const list = document.querySelector<HTMLElement>('#native-history-list')!;
+    Object.defineProperties(list, { clientHeight: { value: 500 }, scrollHeight: { configurable: true, value: 6000 } });
+    const scroll = (top: number) => { list.scrollTop = top; list.dispatchEvent(new Event('scroll')); };
+    const count = () => list.querySelectorAll('input').length;
+    expect(document.querySelector('#native-history-more')).toBeNull();
+    expect(count()).toBe(100);
+    list.querySelector<HTMLInputElement>('input')!.click();
+    scroll(5000); expect(count()).toBe(100);
+    render({ ...value, conversationCleanup: { ...conversationCleanup, status: 'loading' } });
+    scroll(5400); expect(count()).toBe(100);
+    render({ ...value, conversationCleanup });
+    scroll(5400); expect(count()).toBe(110);
+    expect(list.scrollTop).toBe(5400);
+    expect(list.querySelector<HTMLInputElement>('input')!.checked).toBe(true);
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 12000 });
+    scroll(5400); expect(count()).toBe(110);
+    scroll(11400); expect(count()).toBe(115);
+    scroll(11500); expect(count()).toBe(115);
+    choose('native-history-provider', 'Codex'); expect(count()).toBe(100);
+    expect(list.querySelector<HTMLInputElement>('input')!.checked).toBe(false);
+  });
   it('follows a deletion in a result dialog from date reading to the kept and deleted lists', () => {
     const old = Date.now() - 60 * 86400000;
     const conversations = [{ key: 'Codex:a', id: 'a', provider: 'Codex' as const, title: 'Old chat', project: '/repo', archived: false, updatedAt: old, bytes: 2048, files: [] }];
@@ -161,6 +470,7 @@ describe('Settings usage dashboard', () => {
     document.querySelector<HTMLButtonElement>('#native-cleanup-close')!.click(); expect(dialog.open).toBe(false);
   });
   it('filters and deletes by local calendar year, listing years with counts', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 1, 15, 12).getTime());
     const at = (date: string) => new Date(`${date}T12:00:00`).getTime();
     const conversations = [['a', '2024-06-01'], ['b', '2025-01-01'], ['c', '2025-12-31'], ['d', '2023-03-03']].map(([id, date]) => ({ key: `Codex:${id}`, id: id!, provider: 'Codex' as const,
       title: `Chat ${id}`, project: '/repo', archived: false, updatedAt: at(date!), lastMessageAt: at(date!), bytes: 100, files: [] }));
@@ -169,7 +479,7 @@ describe('Settings usage dashboard', () => {
     expect([...year.options].map(option => option.textContent)).toEqual(['All years', '2025 (2)', '2024 (1)', '2023 (1)']);
     choose('native-history-year', '2025');
     expect([...document.querySelectorAll<HTMLInputElement>('#native-history-list input')].map(input => input.dataset.nativeKey)).toEqual(['Codex:b', 'Codex:c']);
-    expect(document.querySelector('[data-native-preset="old"]')!.getAttribute('aria-pressed')).toBe('false');
+    expect(document.querySelector('[data-native-preset="old"]')!.getAttribute('aria-pressed')).toBe('true');
     document.querySelector<HTMLButtonElement>('#native-history-delete-matching')!.click();
     expect(postMessage.mock.lastCall![0].value.filter).toEqual({ after: new Date(2025, 0, 1).getTime(), before: new Date(2026, 0, 1).getTime() });
     expect(document.querySelector('#native-cleanup-scope')!.textContent).toBe('All matching · both agents · last message 30+ days ago · year 2025');
@@ -254,7 +564,15 @@ describe('Settings usage dashboard', () => {
     const visible = (id: string) => { for (let node: HTMLElement | null = document.getElementById(id); node; node = node.parentElement) if (node.hidden) return false; return true; };
     expect(visible('storage-error')).toBe(true); expect(document.querySelector('#storage-error')!.textContent).toContain('Saved history changed');
     expect(visible('storage-refresh')).toBe(true); expect(visible('storage-clean-all')).toBe(true); expect(visible('data-policies')).toBe(false);
+    const refresh = document.querySelector<HTMLButtonElement>('.storage-toolbar #storage-refresh')!;
+    expect(document.querySelector('.storage-toolbar #storage-clean-all')!.textContent).toBe('Cleanup');
+    refresh.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage' });
+    document.querySelector<HTMLButtonElement>('[data-storage-page="conversations"]')!.click();
+    expect(visible('storage-refresh')).toBe(true); expect(visible('storage-clean-all')).toBe(false);
+    refresh.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'scanConversations' });
     document.querySelector<HTMLButtonElement>('[data-storage-page="unused"]')!.click();
+    expect(visible('storage-clean-all')).toBe(true);
+    refresh.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage' });
     render({ ...value, storage: { status: 'ready', root: 'root', categories: [] }, autoClean: { enabled: true, running: false, total: { bytes: 0, conversations: 0, files: 0, runs: 0 }, error: 'Snapshot storage is still in use.' } });
     const review = document.querySelector<HTMLElement>('[data-policy="review"]')!;
     expect(review.textContent).toContain('Cleanup blocked'); expect(review.textContent).not.toContain('Cleaned automatically'); expect(review.textContent).toContain('could not finish: Snapshot storage is still in use.');
@@ -288,7 +606,7 @@ describe('Settings usage dashboard', () => {
     document.querySelector<HTMLButtonElement>('[data-storage-page="restore"]')!.click();
     expect((document.querySelector('#storage-conversations-page') as HTMLElement).hidden).toBe(true);
     expect((document.querySelector('#storage-restore-page') as HTMLElement).hidden).toBe(false);
-    // Status, errors and Refresh serve Restore history; the policy list is App data only.
+    // Status, errors and Refresh serve Restore history; the policy list is Extension data only.
     expect((document.querySelector('#storage-extension-summary') as HTMLElement).hidden).toBe(false);
     expect((document.querySelector('#data-app') as HTMLElement).hidden).toBe(true);
     document.querySelector<HTMLButtonElement>('[data-storage-page="unused"]')!.click();
@@ -453,13 +771,13 @@ describe('Settings usage dashboard', () => {
     render(); choose('status-bar-style', 'progress');
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { statusBar: { style: 'progress' } } });
     const items = [...document.querySelectorAll<HTMLElement>('.status-bar-preview-item')];
-    expect(items.map(item => item.textContent)).toEqual(['Quota —', '\uE030 ███▊░ 75%']);
+    expect(items.map(item => item.textContent)).toEqual(['Quota —', '5-hour ███▊░ 75%']);
     expect(items[1]!.getAttribute('aria-label')).toContain('Claude Code');
     expect(items[1]!.getAttribute('aria-label')).toContain('5h: 75% remaining');
     expect(document.querySelector<HTMLInputElement>('[data-status-field="quota"]')!.disabled).toBe(false);
     render({ ...value, preferences: { ...value.preferences, statusBar: { providers: 'claude', fields: ['quota'], quotaWindows: 'all', alignment: 'right', style: 'progress', codexColor: '', claudeColor: '' } } });
     expect(document.querySelector<HTMLSelectElement>('#status-bar-style')!.value).toBe('progress');
-    expect(document.querySelector('#status-bar-preview')!.textContent).toBe('\uE030 ███▊░ 75%');
+    expect(document.querySelector('#status-bar-preview')!.textContent).toBe('5-hour ███▊░ 75%');
     choose('status-bar-style', 'compact');
     expect(document.querySelector('#status-bar-preview')!.textContent).toBe('\uE030 75%');
     choose('status-bar-style', 'rings');
@@ -484,8 +802,13 @@ describe('Settings usage dashboard', () => {
       const hint = document.querySelector<HTMLElement>('#tandem-hover-hint')!;
       expect(hint.hidden).toBe(false);
       expect(item.getAttribute('aria-describedby')).toBe(hint.id);
+      expect(hint.querySelector('img.quota-hover-avatar')?.getAttribute('src')).toBe(resources.codex);
+      expect(hint.querySelector('.quota-hover-reset .codicon-clock')).not.toBeNull();
       expect(hint.querySelector('svg rect')).not.toBeNull();
-      expect([...hint.querySelectorAll('.quota-hover-plan')].some(e => e.textContent?.trim() === '5h')).toBe(true);
+      expect(hint.textContent).toContain('5-hour');
+      expect(hint.querySelector('.quota-window-badge')).toBeNull();
+      expect(hint.querySelector('svg')?.getAttribute('width')).toBe('222');
+      expect(hint.querySelector('svg')?.getAttribute('height')).toBe('6');
       expect(hint.querySelector('.codicon-zap')).toBeNull();
       for (const text of ['codex@example.test', 'Active', '36%', 'resets in 3h', '1 earned reset available', 'Full reset', 'SWITCH ACCOUNT', 'Work <acct> $(zap)', 'Refreshing…', 'Use 1 reset', 'Quick Accounts']) expect(hint.textContent).toContain(text);
       expect(hint.querySelector('a')).toBeNull();
@@ -493,29 +816,36 @@ describe('Settings usage dashboard', () => {
       expect(hint.hidden).toBe(true);
     } finally { vi.useRealTimers(); }
   });
-  it('shows banked reset counts and expiry in dashboard account cards and managed accounts', () => {
+  it('shows banked reset details in managed accounts and excludes reset details and controls from dashboard cards', () => {
     const expiresAt = Date.parse('2026-11-01T00:00:00Z');
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 2, credits: [{ title: 'Full reset', expiresAt }] } } };
     render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
-    for (const selector of ['#accounts', '#account-groups', '#managed-accounts']) {
-      const root = document.querySelector(selector)!;
-      expect(root.textContent).toContain('Banked resets: 2 available');
-      expect(root.textContent).toContain(`Expires ${new Date(expiresAt).toLocaleString()}`);
+    const managed = document.querySelector('#managed-accounts')!;
+    expect(managed.textContent).toContain('Banked resets: 2 available');
+    expect(managed.textContent).toContain(`Expires ${new Date(expiresAt).toLocaleString()}`);
+    for (const selector of ['#accounts', '#account-groups']) {
+      const card = document.querySelector(selector)!;
+      expect(card.querySelector('.banked-reset')).toBeNull();
+      expect(card.textContent).not.toContain('Banked resets');
+      expect(card.textContent).not.toContain('Expires');
+      expect(card.querySelector('[data-reset-usage]')).toBeNull();
+      expect(card.textContent).not.toContain('Reset usage');
     }
-    const button = document.querySelector<HTMLButtonElement>('#accounts [data-reset-usage]')!;
+    const button = managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!;
     expect(button.textContent).toBe('Reset usage · uses 1 reset'); expect(button.disabled).toBe(false);
     button.click(); expect(button.disabled).toBe(true);
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'resetUsage', provider: 'Codex' } });
-    render({ ...value, accounts: { Codex: { ...status, quotaCached: true } } });
-    expect(document.querySelector<HTMLButtonElement>('#accounts [data-reset-usage]')!.disabled).toBe(true);
-    render({ ...value, accountsBusy: true, accounts: { Codex: status } });
-    expect(document.querySelector<HTMLButtonElement>('#accounts [data-reset-usage]')!.disabled).toBe(true);
+    const cached = { ...status, quotaCached: true };
+    render({ ...value, accounts: { Codex: cached }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status: cached, active: true }] });
+    expect(managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!.disabled).toBe(true);
+    render({ ...value, accountsBusy: true, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
+    expect(managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!.disabled).toBe(true);
   });
   it('reopens banked reset details on focus and hover after Escape, including when opened without a click', () => {
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 1, credits: [{ title: 'Earned reset', expiresAt: Date.now() + 3600000 }] } } };
-    render({ ...value, accounts: { Codex: status } });
-    document.querySelector<HTMLButtonElement>('#tab-quota')!.click();
-    const wrap = document.querySelector<HTMLElement>('#accounts .banked-reset')!, trigger = wrap.querySelector<HTMLButtonElement>('button')!;
+    render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
+    document.querySelector<HTMLButtonElement>('[data-page="accounts"]')!.click();
+    const wrap = document.querySelector<HTMLElement>('#managed-accounts .banked-reset')!, trigger = wrap.querySelector<HTMLButtonElement>('button')!;
     const expanded = () => trigger.getAttribute('aria-expanded');
     trigger.focus(); expect(expanded()).toBe('true');
     trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); expect(expanded()).toBe('false');
@@ -540,21 +870,96 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#account-switch-log')?.textContent).toContain('Previous sign-in restored'); expect(document.querySelector('#account-switch-error')?.textContent).toContain('did not verify');
     expect(document.querySelector('#account-switch-close')?.textContent).toBe('Close');
   });
-  it('filters and searches all four account apps, with native desktop actions and an inline connection panel', () => {
+  it('filters and searches all four account apps, with native desktop actions and a connection modal', () => {
     const profile = (provider: 'Codex' | 'Cursor' | 'Antigravity', email: string) => ({ id: `${provider}-opaque-id`, provider, label: `${provider} work`, createdAt: 1, identity: { signedIn: true, email, method: `${provider} account` } });
     render({ ...value, managedAccounts: [profile('Codex', 'codex@test'), profile('Cursor', 'cursor@test'), profile('Antigravity', 'gravity@test')] });
     expect(document.querySelectorAll('#account-platforms button')).toHaveLength(5);
     expect(document.querySelectorAll('.managed-account')).toHaveLength(3);
     [...document.querySelectorAll<HTMLButtonElement>('#account-platforms button')].find(button => button.textContent?.includes('Cursor'))!.click();
-    expect(document.querySelectorAll('.managed-account')).toHaveLength(1); expect(document.querySelector('.account-state')?.textContent).toBe('Saved');
+    expect(document.querySelectorAll('.managed-account')).toHaveLength(1); expect(document.querySelector('.managed-account .account-state')?.textContent).toBe('Saved');
     [...document.querySelectorAll<HTMLButtonElement>('.managed-account button')].find(button => button.textContent === 'Open app')!.click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'open', id: 'Cursor-opaque-id' } });
-    document.querySelector<HTMLButtonElement>('#account-connect')!.click(); expect(document.querySelector<HTMLElement>('#account-connection')!.hidden).toBe(false);
+    document.querySelector<HTMLButtonElement>('#account-connect')!.click(); expect(document.querySelector<HTMLDialogElement>('#account-connection')!.open).toBe(true);
     expect(document.querySelector<HTMLSelectElement>('#account-provider')!.value).toBe('Cursor'); expect(document.querySelector('#account-add')!.textContent).toBe('Open Cursor');
     expect(document.activeElement?.id).toBe('account-provider-trigger');
     expect(document.activeElement?.textContent).toBe('Cursor');
     document.querySelector<HTMLButtonElement>('#account-save')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'importCurrent', provider: 'Cursor' } });
     const search = document.querySelector<HTMLInputElement>('#account-search')!; search.value = 'no-match'; search.dispatchEvent(new Event('input')); expect(document.querySelectorAll('.managed-account')).toHaveLength(0); expect(document.querySelector('.account-empty')?.textContent).toContain('No matching accounts');
+  });
+  it.each([
+    ['account-add', 'add'], ['account-save', 'importCurrent'], ['account-import', 'importFile'],
+  ])('closes the connection modal after %s finishes processing', (id, action) => {
+    render();
+    const dialog = document.querySelector<HTMLDialogElement>('#account-connection')!, trigger = document.querySelector<HTMLButtonElement>('#account-connect')!;
+    trigger.click();
+    expect(dialog.classList.contains('account-switch-dialog')).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    document.querySelector<HTMLButtonElement>(`#${id}`)!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action, provider: 'Codex' } });
+    render(); expect(dialog.open).toBe(true);
+    render({ ...value, accountsBusy: true });
+    expect(dialog.open).toBe(true); expect(dialog.getAttribute('aria-busy')).toBe('true');
+    expect(document.querySelector<HTMLButtonElement>(`#${id}`)!.disabled).toBe(true);
+    render();
+    expect(dialog.open).toBe(false); expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+    trigger.click(); render(); expect(dialog.open).toBe(true);
+  });
+  it('keeps connection errors visible in the modal and allows a successful retry', () => {
+    render(); document.querySelector<HTMLButtonElement>('#account-connect')!.click();
+    const dialog = document.querySelector<HTMLDialogElement>('#account-connection')!, save = document.querySelector<HTMLButtonElement>('#account-save')!, error = document.querySelector<HTMLElement>('#account-connection-error')!;
+    save.click(); render({ ...value, accountsBusy: true }); render({ ...value, accountsError: 'Could not save sign-in.' });
+    expect(dialog.open).toBe(true); expect(error.hidden).toBe(false); expect(error.textContent).toBe('Could not save sign-in.');
+    expect(save.disabled).toBe(false);
+    save.click(); expect(error.hidden).toBe(true);
+    render({ ...value, accountsBusy: true }); render(); expect(dialog.open).toBe(false);
+  });
+  it('dismisses the connection modal and its picker with Close, Escape, or a backdrop click', () => {
+    render();
+    const dialog = document.querySelector<HTMLDialogElement>('#account-connection')!, trigger = document.querySelector<HTMLButtonElement>('#account-connect')!;
+    for (const dismiss of [
+      () => document.querySelector<HTMLButtonElement>('#account-connect-close')!.click(),
+      () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })),
+      () => { dialog.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); dialog.click(); },
+    ]) {
+      trigger.click(); document.querySelector<HTMLButtonElement>('#account-provider-trigger')!.click();
+      expect(document.querySelector<HTMLElement>('#account-provider-options')!.hidden).toBe(false);
+      dismiss();
+      expect(dialog.open).toBe(false); expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(document.querySelector<HTMLElement>('#account-provider-options')!.hidden).toBe(true);
+      expect(document.activeElement).toBe(trigger);
+    }
+  });
+  it('uses the same email, plan, description and Active chip across account card surfaces', () => {
+    const account = { signedIn: true, email: 'work@example.test', method: 'ChatGPT', plan: 'pro_lite', id: 'private-native-id' };
+    const status = { status: 'ready' as const, account };
+    render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'work', provider: 'Codex', label: 'Work', identity: account, createdAt: 1, active: true, status }] });
+    for (const selector of ['#managed-account-list .managed-account', '#account-groups .account-group[data-active=true]', '#accounts article', '#quota-estimates article']) {
+      const card = document.querySelector<HTMLElement>(selector)!;
+      expect(card.dataset.active).toBe('true');
+      const heading = card.querySelector('.managed-account-heading')!;
+      expect(heading.querySelector('.account-heading-identity')?.textContent).toBe(account.email);
+      expect(heading.querySelector('h3')?.lastElementChild?.textContent).toBe('pro lite');
+      expect(heading.querySelector('.account-heading-description')?.textContent).toBe('Codex · Work · ChatGPT');
+      expect(heading.querySelector('.account-state')?.textContent).toBe('Active');
+      expect(heading.textContent?.match(/work@example.test/g)).toHaveLength(1);
+      expect(heading.textContent).not.toContain('private-native-id');
+    }
+  });
+  it('keeps historical cards inactive and renders missing-email desktop accounts without duplicate details', () => {
+    const historical = { signedIn: true, email: 'history@example.test', method: 'ChatGPT' };
+    const day = { ...row('2026-10-09', 'Codex', 'model', 100), account: usageAccount('Codex', historical)! };
+    render({ ...value, data: { ...value.data!, days: [day] }, managedAccounts: [{ id: 'desktop', provider: 'Antigravity', label: 'Work IDE', identity: { signedIn: true, method: 'Antigravity account' }, createdAt: 1, active: true }] });
+    choose('filter-range', 'all');
+    const history = [...document.querySelectorAll<HTMLElement>('.account-group')].find(card => card.textContent?.includes(historical.email))!;
+    expect(history.dataset.active).toBe('false'); expect(history.querySelector('.account-state')).toBeNull(); expect(history.querySelector('.account-plan')).toBeNull();
+    for (const selector of ['.managed-account', '.account-group[data-kind=ide]']) {
+      const card = document.querySelector<HTMLElement>(selector)!;
+      expect(card.dataset.active).toBe('true');
+      expect(card.querySelector('.account-heading-identity')?.textContent).toBe('Work IDE');
+      expect(card.querySelector('.account-heading-description')?.textContent).toBe('Antigravity');
+      expect(card.querySelector('.account-state')?.textContent).toBe('Active');
+    }
   });
   it('shows account cards, opens a saved account with its own quota, and returns to all accounts', () => {
     const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -565,13 +970,21 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector<HTMLElement>('#account-overview')!.hidden).toBe(false);
     expect(document.querySelectorAll('.account-group')).toHaveLength(2);
     const work = [...document.querySelectorAll('.account-group')].find(row => row.textContent?.includes('Work'))!;
-    expect(work.textContent).toContain('40% left'); work.querySelector<HTMLButtonElement>('button')!.click();
+    expect(work.querySelector('progress')).toBeNull();
+    expect(work.textContent).not.toContain('% left');
+    expect(work.textContent).not.toContain('Resets');
+    work.querySelector<HTMLButtonElement>('button')!.click();
     expect(document.querySelector<HTMLSelectElement>('#filter-account')!.value).toBe(second.account.id);
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('200');
     expect(document.querySelector('#summary strong')!.getAttribute('title')).toBe('200');
     expect(document.querySelector('#accounts')!.textContent).toContain('two@test');
     expect(document.querySelector('#accounts')!.textContent).toContain('40% left');
     expect(document.querySelector('#accounts')!.textContent).not.toContain('80% left');
+    for (const selector of ['#accounts article', '#quota-estimates article']) {
+      const card = document.querySelector<HTMLElement>(selector)!;
+      expect(card.dataset.active).toBe('false'); expect(card.querySelector('.account-state')).toBeNull();
+      expect(card.querySelector('.account-heading-description')?.textContent).toBe('Codex · Work · ChatGPT');
+    }
     expect(document.querySelector<HTMLElement>('#account-overview')!.hidden).toBe(true);
     expect(document.querySelector('#account-detail-bar')).toBeNull();
     expect(document.querySelector('#filter-account-trigger')!.textContent).toContain('Work');
@@ -730,23 +1143,36 @@ describe('Settings usage dashboard', () => {
   });
   it('opens conversation usage details, respects dashboard filters and safely renders native titles', () => {
     const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
-    const codex = row('2026-10-13', 'Codex', 'codex-model', 1200), claude = row('2026-10-13', 'Claude', 'claude-model', 2400);
+    const codex = row('2026-10-13', 'Codex', 'codex-model', 1200), claude = { ...row('2026-10-13', 'Claude', 'claude-model', 2400), accountSource: 'matched' as const };
     render({ ...value, conversationTitles: { 'Codex:one': '<img src=x onerror=alert(1)>', 'Claude:two': 'Fix dashboard' }, data: { ...value.data!, days: [codex, claude], conversations: [
       { key: 'Codex:one', id: 'one', provider: 'Codex', project: 'L:/one', firstAt: now - 600000, lastAt: now, days: [codex] },
       { key: 'Claude:two', id: 'two', provider: 'Claude', project: 'L:/two', firstAt: now - 1200000, lastAt: now, days: [claude] },
     ] } });
     expect(document.querySelectorAll('#conversation-breakdown tbody tr')).toHaveLength(2);
     const link = document.querySelector<HTMLButtonElement>('#conversation-breakdown tbody tr:first-child button')!; link.click();
-    expect(document.querySelector<HTMLElement>('#conversation-detail')!.hidden).toBe(false);
+    const detail = document.querySelector<HTMLDialogElement>('#conversation-detail')!;
+    expect(detail.open).toBe(true);
+    expect(Array.from(detail.querySelectorAll('.actions button'), button => button.textContent)).toEqual(['Close', 'Assign this conversation']);
     expect(document.querySelector('#conversation-title')!.textContent).toBe('Fix dashboard');
+    expect(document.querySelector('#conversation-meta')!.textContent).toMatch(/^L:\/two · .* → /);
+    expect(document.querySelector('#conversation-meta')!.textContent).not.toContain('Matched from quota changes');
     expect(document.querySelector('#conversation-totals strong')!.getAttribute('title')).toBe('2,400');
     expect(document.querySelector('#conversation-quota')!.textContent).toContain('120 tokens / min');
     expect(document.querySelector('#conversation-models')!.textContent).toContain('claude-model');
     choose('filter-provider', 'Codex'); expect(document.querySelectorAll('#conversation-breakdown tbody tr')).toHaveLength(1);
-    expect(document.querySelector<HTMLElement>('#conversation-detail')!.hidden).toBe(true);
+    expect(detail.open).toBe(false);
     document.querySelector<HTMLButtonElement>('#conversation-breakdown button')!.click(); expect(document.querySelector('#conversation-title img')).toBeNull();
     const search = document.querySelector<HTMLInputElement>('#conversation-search')!; search.value = 'missing'; search.dispatchEvent(new Event('input'));
     expect(document.querySelectorAll('#conversation-breakdown tbody tr')).toHaveLength(0);
+  });
+  it.each([0, 30000, undefined])('shows zero quota pace after reset with elapsed time %s', elapsed => {
+    const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
+    const identity = { signedIn: true, email: 'one@test', method: 'ChatGPT', plan: 'plus' };
+    const resetsAt = now + 5 * 3600000;
+    const status = { status: 'ready' as const, account: identity, updatedAt: now, quota: { status: 'available' as const, windows: [{ id: 'primary', label: '5h', usedPercent: 0, resetsAt: elapsed === undefined ? undefined : resetsAt }] } };
+    const tick = { provider: 'Codex' as const, accountId: usageAccount('Codex', identity)!.id, plan: 'plus', windowId: 'primary', label: '5h', resetsAt, at: now - (elapsed ?? 0), usedPercent: 0 };
+    render({ ...value, accounts: { Codex: status }, quotaTicks: [tick, { ...tick, resetsAt: resetsAt - 3600000, at: now - 60000, usedPercent: 90 }], managedAccounts: [{ id: 'work', provider: 'Codex', label: 'Work', identity, createdAt: now, status }] });
+    expect(document.querySelector('#managed-account-list .managed-account-quota small')?.textContent).toBe('0% / hour');
   });
   it('shows measured quota pace and wires managed-account buttons to opaque IDs', () => {
     const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -757,6 +1183,7 @@ describe('Settings usage dashboard', () => {
     const profile = { id: '11111111-1111-4111-8111-111111111111', provider: 'Codex' as const, label: 'Work', identity, createdAt: now, status };
     const state = { ...value, accounts: { Codex: status }, quotaTicks: [tick], managedAccounts: [profile] };
     render(state); expect(document.querySelector('#quota-pace')!.textContent).toContain('25% / hour');
+    expect(document.querySelector('#managed-account-list .managed-account-quota small')?.textContent).toBe('25% / hour');
     expect(document.querySelector('#quota-pace')!.textContent).toContain('before reset');
     expect(document.querySelector('#quota-pace .burn-verdict')!.getAttribute('data-state')).toBe('over');
     expect(document.querySelector('#quota-pace polyline')!.getAttribute('points')).toBeTruthy();
@@ -770,8 +1197,8 @@ describe('Settings usage dashboard', () => {
     render({ ...state, accountsBusy: true }); expect(document.querySelector<HTMLButtonElement>('#account-add')!.disabled).toBe(true);
     render({ ...state, accountsError: 'Native CLI rejected sign-in.' }); expect(document.querySelector<HTMLElement>('#accounts-error')!.hidden).toBe(false);
     render({ ...state, managedAccounts: [{ ...profile, status: { ...status, quotaCached: true } }] });
-    expect(document.querySelector('#managed-account-list')!.textContent).toContain('\uE030 · 50% left');
-    expect(document.querySelector('#managed-account-list .quota-window-badge')?.getAttribute('aria-label')).toBe('5h');
+    expect(document.querySelector('#managed-account-list .managed-account-quota')!.textContent).toContain('5-hour · 50% left');
+    expect(document.querySelector('#managed-account-list progress')?.getAttribute('aria-label')).toBe('Work 5h quota remaining');
     expect(document.querySelector('#managed-account-list .account-checked')!.textContent).toContain('Cached quota');
   });
   it('shows Device fallback and compares reset cycles without assigning unknown token history to an account', () => {
@@ -924,6 +1351,9 @@ describe('Settings usage dashboard', () => {
     expect(latestCell(document, 'start').textContent).toContain('Partial');
     expect(document.querySelector('.quota-interval-chart')?.textContent).toContain('100% start not observed');
     expect(document.querySelector('.quota-interval-chart')?.textContent).toContain('70% → 60%');
+    expect([...document.querySelectorAll('.quota-chart-axis span')].map(label => label.textContent)).toEqual(['0%', '100% remaining']);
+    expect(document.querySelector<HTMLElement>('.quota-interval-remaining')?.style.width).toBe('60%');
+    expect(document.querySelector<HTMLElement>('.quota-interval-delta')?.style.width).toBe('10%');
     expect(document.querySelector('#quota-estimates')?.textContent).toMatch(/≈ 6[kK] tokens left/);
   });
   it('shows persisted API baseline progress and then the API ratio without local attribution', () => {
@@ -1036,23 +1466,29 @@ describe('Settings usage dashboard', () => {
   });
   it('lets the storage heading choose what to clean up and confirms it from the same preview', () => {
     const histories = [{ id: 'one', projectId: 'one', project: 'project', label: 'Codex:one', kind: 'checkpoints' as const, count: 3, bytes: 1, reclaimable: 1, createdAt: 1, updatedAt: 2 }];
-    const button = document.querySelector<HTMLButtonElement>('#storage-clean-all')!, chooser = document.querySelector<HTMLElement>('#storage-clean-choices')!;
+    const button = document.querySelector<HTMLButtonElement>('#storage-clean-all')!, chooser = document.querySelector<HTMLDialogElement>('#storage-clean-choices')!;
     const review = document.querySelector<HTMLButtonElement>('#storage-clean-review')!;
     const kind = (name: string) => document.querySelector<HTMLInputElement>(`input[data-clean-kind="${name}"]`)!;
     render({ ...value, storage: { status: 'ready', root: 'root', histories: [], cleanable: { files: 0, bytes: 0 } } }); expect(button.disabled).toBe(true);
     const storage = { status: 'ready' as const, root: 'root', histories, cleanable: { files: 2, bytes: 2048 } };
-    render({ ...value, storage }); expect(button.disabled).toBe(false); expect(chooser.hidden).toBe(true);
-    button.click(); expect(chooser.hidden).toBe(false); expect(button.getAttribute('aria-expanded')).toBe('true');
+    render({ ...value, storage }); expect(button.disabled).toBe(false); expect(chooser.open).toBe(false);
+    document.querySelector<HTMLButtonElement>('[data-page="storage"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-storage-page="unused"]')!.click();
+    button.click(); expect(chooser.open).toBe(true);
+    chooser.dispatchEvent(new Event('cancel', { cancelable: true })); expect(chooser.open).toBe(false);
+    expect(document.activeElement).toBe(button);
+    button.click(); expect(chooser.open).toBe(true);
     expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'previewCleanAll' }));
     expect(kind('checkpoints').checked).toBe(true); expect(kind('unused').checked).toBe(true);
     expect(kind('undo').disabled).toBe(true); expect(chooser.textContent).toContain('3 restore points in 1 conversation');
     kind('unused').click(); expect(kind('unused').checked).toBe(false);
-    review.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewCleanAll', value: { kinds: ['checkpoints'] } });
     kind('checkpoints').click(); expect(review.disabled).toBe(true);
-    kind('checkpoints').click(); kind('unused').click();
+    kind('checkpoints').click();
+    review.click(); expect(chooser.open).toBe(false);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewCleanAll', value: { kinds: ['checkpoints'] } });
     const historyPlan = { token: 'chosen', createdAt: Date.now(), histories, records: [], files: [], bytes: 0, kinds: ['checkpoints' as const, 'unused' as const] };
     render({ ...value, storage: { ...storage, historyPlan } });
-    expect(chooser.hidden).toBe(true); expect(button.disabled).toBe(true);
+    expect(chooser.open).toBe(false); expect(button.disabled).toBe(true);
     expect(document.querySelector('#storage-history-plan-heading')!.textContent).toBe('Clean up message checkpoints and unused snapshots');
     expect(document.querySelector('#storage-history-impact')!.textContent).toContain('Every message checkpoint will be permanently unavailable');
     expect(document.querySelector('#storage-history-impact')!.textContent).not.toContain('restore backup');
@@ -1135,18 +1571,44 @@ describe('Settings usage dashboard', () => {
     render({ ...value, data: { ...value.data!, files: value.data!.files + 1 } });
     expect(document.querySelector('#period-breakdown tr.model-row')).not.toBe(row);
   });
-  it('shows storage location, cleanup preview and failures, and sends only the approved preview token', () => {
-    render({ ...value, storage: { status: 'ready', root: 'C:/profile/globalStorage/agent-tandem', total: 4096, categories: [{ label: 'Review snapshots & tracking', bytes: 4096, files: 3 }], cleanable: { bytes: 1024, files: 1 }, plan: { token: 'preview', createdAt: Date.now(), bytes: 1024, files: [{ relative: 'reviews/history/blobs/old', bytes: 1024, modified: 0, changed: 0, inode: 1 }] } } });
-    postMessage.mockClear(); document.querySelector<HTMLButtonElement>('[data-page="storage"]')!.click();
-    expect(document.querySelector<HTMLElement>('#storage')!.hidden).toBe(false); expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage', value: undefined });
+  it('opens the shared cleanup picker from the unused-files card and shows cleanup failures', () => {
+    const histories = [{ id: 'one', projectId: 'one', project: 'project', label: 'Codex:one', kind: 'checkpoints' as const, count: 1, bytes: 1024, reclaimable: 1024, createdAt: 1, updatedAt: 2 }];
+    render({ ...value, storage: { status: 'ready', root: 'C:/profile/globalStorage/agent-tandem', histories, cleanable: { bytes: 1024, files: 1 } } });
+    postMessage.mockClear();
+    document.querySelector<HTMLButtonElement>('[data-page="storage"]')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage', value: undefined });
+    document.querySelector<HTMLButtonElement>('[data-storage-page="unused"]')!.click();
     expect(document.querySelector('#storage-path')!.textContent).toContain('globalStorage');
-    expect(document.querySelector('#storage-plan-files')!.textContent).toContain('reviews/history/blobs/old');
-    expect(document.querySelector('#storage')!.textContent).toContain('checkpoints');
-    document.querySelector<HTMLButtonElement>('#storage-clean')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'cleanup', value: { token: 'preview' } });
+
+    const preview = document.querySelector<HTMLButtonElement>('#storage-preview')!;
+    const chooser = document.querySelector<HTMLDialogElement>('#storage-clean-choices')!;
+    const checked = () => [...chooser.querySelectorAll<HTMLInputElement>('input:checked')].map(input => input.dataset.cleanKind);
+    expect(preview.closest('.storage-card')!.textContent).toContain('Clean up unused files');
+    preview.click();
+    expect(chooser.open).toBe(true);
+    expect(checked()).toEqual(['unused']);
+    document.querySelector<HTMLInputElement>('input[data-clean-kind="checkpoints"]')!.click();
+    document.querySelector<HTMLButtonElement>('#storage-clean-choices-cancel')!.click();
+    expect(document.activeElement).toBe(preview);
+    preview.click();
+    expect(checked()).toEqual(['unused']);
+    document.querySelector<HTMLButtonElement>('#storage-clean-review')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewCleanAll', value: { kinds: ['unused'] } });
+    expect(document.querySelector('#storage-plan')).toBeNull();
+
+    const historyPlan = { token: 'unused-preview', createdAt: Date.now(), histories: [], records: [], kinds: ['unused' as const], bytes: 1024,
+      files: [{ relative: 'reviews/history/blobs/old', bytes: 1024, modified: 0, changed: 0, inode: 1 }] };
+    render({ ...value, storage: { status: 'ready', root: 'root', histories, cleanable: { files: 1, bytes: 1024 }, historyPlan } });
+    expect(document.querySelector('#storage-history-plan-heading')!.textContent).toBe('Clean up unused snapshots');
+    expect(document.querySelector('#storage-history-plan-summary')!.textContent).toBe('1.0 KB reclaimable · 1 snapshot file');
+    expect(document.querySelector('#storage-history-plan-files')!.textContent).toContain('reviews/history/blobs/old');
+    document.querySelector<HTMLButtonElement>('#storage-history-delete')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'deleteHistory', value: { token: 'unused-preview' } });
+
     render({ ...value, storage: { status: 'ready', root: 'root', total: 0, cleanable: { files: 0, bytes: 0 }, result: { removed: 1, bytes: 1024, skipped: 2, failures: ['locked: EBUSY'] } } });
     expect(document.querySelector('#storage-result')!.textContent).toContain('locked: EBUSY');
     expect(document.querySelector('#storage-result')!.textContent).toContain('2 changed or newly protected');
-    expect(document.querySelector<HTMLButtonElement>('#storage-clean')!.disabled).toBe(true);
+    expect(preview.disabled).toBe(true);
   });
   it('disables cleanup while loading or when metadata protection cannot be verified', () => {
     render({ ...value, storage: { status: 'loading', root: 'root' } });
@@ -1368,9 +1830,15 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#period-title')!.textContent).toBe('Monthly breakdown by model');
     expect(document.querySelectorAll('#period-breakdown tr.period-row')).toHaveLength(2);
     const toggle = document.querySelector<HTMLButtonElement>('#period-breakdown .period-toggle')!, models = document.querySelectorAll('#period-breakdown tr.model-row').length;
-    expect(toggle.getAttribute('aria-expanded')).toBe('true'); toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    toggle.closest('tr')!.querySelector<HTMLElement>('.quota-share-cell')!.click();
     expect(document.querySelectorAll('#period-breakdown tr.model-row').length).toBeLessThan(models);
-    expect(document.querySelector('#period-breakdown .period-toggle')!.getAttribute('aria-expanded')).toBe('false');
+    const collapsedToggle = document.querySelector<HTMLButtonElement>('#period-breakdown .period-toggle')!;
+    expect(collapsedToggle.getAttribute('aria-expanded')).toBe('false');
+    collapsedToggle.focus();
+    collapsedToggle.click();
+    expect(document.activeElement?.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(models);
     document.getElementById('period-toggle-all')!.click(); expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(0);
     document.getElementById('period-toggle-all')!.click(); expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(models);
     choose('filter-group', 'week'); expect(document.querySelector('#period-caption')!.textContent).toContain('Monday');
@@ -1381,10 +1849,15 @@ describe('Settings usage dashboard', () => {
   });
   it('edits preferences through the host bridge and a repeated status-bar open returns to Dashboard', () => {
     render(); document.querySelector<HTMLButtonElement>('[data-page="preferences"]')!.click();
+    const sections = [...document.querySelectorAll('#preferences > section')];
+    expect(sections.map(section => section.querySelectorAll('.preference-card').length)).toEqual([1, 1, 1]);
+    expect(sections.map(section => section.querySelectorAll('.preference-card > .preference-row').length)).toEqual([9, 1, 2]);
     const toggle = document.getElementById('show-status-quota') as HTMLInputElement; toggle.checked = false; toggle.dispatchEvent(new Event('change'));
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { showQuotaInStatusBar: false } });
     choose('default-grouping', 'month'); expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { grouping: 'month' } });
-    document.getElementById('manage-clis')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'clis', value: undefined });
+    expect((document.getElementById('claude-conversation-target') as HTMLSelectElement).value).toBe('official');
+    choose('claude-conversation-target', 'agentTandem'); expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { claudeConversationTarget: 'agentTandem' } });
+    expect(document.getElementById('manage-clis')).toBeNull();
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'dashboard' } }));
     expect(document.getElementById('dashboard')!.hidden).toBe(false);
     document.getElementById('refresh')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'refresh', value: undefined });

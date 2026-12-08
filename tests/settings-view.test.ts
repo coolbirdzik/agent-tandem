@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { UsageDashboardState } from '../src/core/usage-dashboard';
-const host = vi.hoisted(() => ({ post: vi.fn(), receive: undefined as any, dispose: undefined as any }));
+const host = vi.hoisted(() => ({ post: vi.fn(), copy: vi.fn(), notice: vi.fn(), receive: undefined as any, dispose: undefined as any }));
 vi.mock('vscode', () => ({
   Uri: { joinPath: (_uri: unknown, ...parts: string[]) => ({ toString: () => parts.join('/') }) }, ViewColumn: { One: 1 },
-  window: { createWebviewPanel: () => ({ visible: true, reveal: vi.fn(), dispose: () => host.dispose?.(),
+  env: { clipboard: { writeText: host.copy } },
+  window: { setStatusBarMessage: host.notice, createWebviewPanel: () => ({ visible: true, reveal: vi.fn(), dispose: () => host.dispose?.(),
     onDidDispose: (fn: unknown) => { host.dispose = fn; return { dispose: vi.fn() }; },
     webview: { postMessage: host.post, asWebviewUri: (uri: unknown) => uri, cspSource: 'test',
       onDidReceiveMessage: (fn: unknown) => { host.receive = fn; return { dispose: vi.fn() }; } } }) }
@@ -11,6 +12,35 @@ vi.mock('vscode', () => ({
 import { SettingsView } from '../src/host/settings-view';
 
 describe('Settings host updates', () => {
+  it('opens CLIs directly and forwards management and diagnostic actions', async () => {
+    const state: UsageDashboardState = { status: 'ready', preferences: { grouping: 'day', showQuotaInStatusBar: true } }, invoke = vi.fn(), report = vi.fn();
+    const view = new SettingsView({} as any, () => state, invoke, report); view.open('clis');
+    await host.receive({ type: 'ready' }); expect(host.post).toHaveBeenLastCalledWith({ type: 'page', page: 'clis' });
+    view.open('clis'); expect(host.post).toHaveBeenCalledWith({ type: 'page', page: 'clis' });
+    const request = { provider: 'Codex', action: 'scan', project: '/project', revision: 'r1' };
+    for (const [type, command, value] of [['cliAction', 'cliAction', request], ['refreshCLIs', 'refreshCLIs', undefined], ['probe', 'checkProviders', 'inline']] as const) {
+      await host.receive({ type, value }); expect(invoke).toHaveBeenLastCalledWith(`agentTandem.${command}`, value);
+    }
+    await host.receive({ type: 'copyCLIPath', value: '/cli/codex' });
+    expect(host.copy).toHaveBeenLastCalledWith('/cli/codex'); expect(host.notice).toHaveBeenLastCalledWith('Copied executable path', 2500);
+    host.copy.mockClear(); await host.receive({ type: 'copyCLIPath', value: { path: '/invalid' } });
+    expect(host.copy).not.toHaveBeenCalled(); expect(report).toHaveBeenCalled(); view.dispose();
+  });
+  it('publishes CLI changes independently of unchanged usage history', () => {
+    const state: UsageDashboardState = { status: 'ready', preferences: { grouping: 'day', showQuotaInStatusBar: true }, clis: { project: '/project', providers: [], busy: false } };
+    const view = new SettingsView({} as any, () => state, vi.fn(), vi.fn()); view.open('clis'); host.post.mockClear();
+    view.update(); expect(host.post).not.toHaveBeenCalled();
+    state.clis!.busy = true; view.update(); expect(host.post).toHaveBeenCalledTimes(1);
+    state.clis!.project = '/other'; view.update(); expect(host.post).toHaveBeenCalledTimes(2);
+    state.clis!.cliManager = { trusted: false, busy: false, active: {}, registry: { version: 1, initialized: true, revision: 'r1', defaults: { Codex: '', Claude: '' }, entries: [] } };
+    view.update(); expect(host.post).toHaveBeenCalledTimes(3);
+    state.clis!.cliManager.trusted = true; view.update(); expect(host.post).toHaveBeenCalledTimes(4);
+    state.clis!.cliManager.registry.revision = 'r2'; view.update(); expect(host.post).toHaveBeenCalledTimes(5);
+    state.clis!.error = 'CLI check failed'; view.update(); expect(host.post).toHaveBeenCalledTimes(6);
+    state.clis!.checkingProviders = true; view.update(); expect(host.post).toHaveBeenCalledTimes(7);
+    state.clis!.providers = [{ provider: 'Codex', available: false, detail: 'Unavailable' }]; view.update(); expect(host.post).toHaveBeenCalledTimes(8);
+    view.dispose();
+  });
   it('posts storage progress without reading or serializing the dashboard state', () => {
     const state: UsageDashboardState = { status: 'ready', preferences: { grouping: 'day', showQuotaInStatusBar: true } };
     const getState = vi.fn(() => state);

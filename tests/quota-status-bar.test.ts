@@ -30,7 +30,7 @@ it('does not duplicate a window or retain its obsolete exhausted tone', () => {
   bar.update({ ...state, accounts: { Codex: { status: 'ready', quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 100 }, { id: '5h', label: '5h', usedPercent: 46 }] } } } });
   const codex = host.items.find(item => item.id.endsWith('codex'));
   expect(codex.text).toBe('$(agent-tandem-codex) $(agent-tandem-quota-window-5h) 54%'); expect(codex.backgroundColor).toBeUndefined();
-  expect(codex.tooltip.value.match(/&nbsp;5h&nbsp;/g)).toHaveLength(1);
+  expect(codex.tooltip.value.match(/<strong>5-hour<\/strong>/g)).toHaveLength(1);
   expect(codex.tooltip.value).toContain('<strong>54%</strong>');
   expect(codex.tooltip.value).not.toContain('<strong>0%</strong>');
   bar.dispose();
@@ -88,7 +88,7 @@ it('switches to icons only while retaining accessible agent names and full hover
 it('switches existing items to progress bars while keeping quota alerts and accessible percentages', () => {
   const bar = new QuotaStatusBar(); bar.update(state);
   host.settings.statusBarStyle = 'progress'; bar.update(state);
-  expect(host.items.map(item => item.text)).toEqual(['$(agent-tandem-codex) $(agent-tandem-quota-window-5h) ░░░░░ 0%', '$(agent-tandem-claude) $(agent-tandem-quota-window-5h) ████░ 80%']);
+  expect(host.items.map(item => item.text)).toEqual(['$(agent-tandem-codex) 5-hour ░░░░░ 0%', '$(agent-tandem-claude) 5-hour ████░ 80%']);
   expect(host.items[0].backgroundColor.id).toBe('statusBarItem.errorBackground');
   expect(host.items[1].accessibilityInformation.label).toContain('5h: 80% remaining');
   expect(host.items).toHaveLength(2); bar.dispose();

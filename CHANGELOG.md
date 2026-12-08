@@ -10,50 +10,105 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Added
 
-- Open saved Codex and Claude Code transcripts from the expanded **Subagents** section. Select **Back** to return to the parent chat.
-- Use keyboard shortcuts to focus chat, start a conversation, search history, pick a changed file, or open Quick Accounts. Chat, Review, and account picker hints show platform-specific keycaps.
-- Edit changed text in Review and select **Save edits** to write it to the workspace. You can still accept or reject the saved edits.
-- The dashboard's breakdown by model has a **Weekly quota (est.)** column showing about how much quota each model and period used. In a 5-hour or weekly cycle it shows that window, and hovering a value also shows the other window. It converts tokens with the account's observed tokens per 1%, so it is an estimate that treats every model alike. It shows `—` when several accounts share the history or no quota rate has been measured yet, and `≥` when some models in a period cannot be counted.
+- Open **Native Conversations** from the Conversations header to browse saved chats across open workspace folders. Filter by provider, use VS Code’s Find/Filter, or move the view to another sidebar tab or the bottom panel. Conversation rows sit beneath their section headings and show compact provider icons. Workspace pins appear above the date groups and follow the active filters. Use the pin button in a conversation history row or **Unpin conversation** in the native view.
+- Claude Code history and Review’s **Open conversation** open the official Claude Code extension by default. To use the built-in chat, choose **Agent Tandem** under Dashboard Preferences → **Extension tools → Claude conversation target**, or set `agentTandem.claudeConversationTarget` to `agentTandem`.
 
 ### Changed
 
-- The sidebar shows the current chat or section title and offers **Back** where available. **New chat**, **Conversation history**, and **Review changes** are in the title bar, with **Open in tab** and **Getting started** in its **⋯** menu. The dashboard’s **Open chat** icon works with any chat placement.
-- Conversation history uses compact rows grouped by the local day each chat was last updated. Expand a day manually or search to expand matching days. Hover to see full titles and timestamps. The workspace picker and provider filters stay together in narrow panels.
-- Chat groups messages by local day and shows timestamps on hover. User messages are labeled **You**, with **Restore code** and **Edit and resend** below. Consecutive calls and results appear in a collapsed **Tools** section, and image previews fill their cards without a filename label.
-- In the composer, enable Codex **Fast mode** from the model picker and turn it off with the lightning chip. Select the current reasoning level to open its keyboard-accessible slider. Model and provider menus fit narrow panels.
-- Chat and Review file rows open diffs on click and reveal actions on hover, with diff counts aligned on the right. Review shows a pending count with a tooltip beside its title, and conversation groups reveal **Open conversation** on hover.
-- Review keeps its toolbar on one row, collapsing controls as space runs out. The editor menu groups navigation and diff commands, and Workspace Changes offers **Undo**. Bulk actions use distinct icons, inline native diff actions use text, and Review only reveals files in Explorer when `agentTandem.revealReviewFileInExplorer` is enabled.
-- Review reverts, checkpoint restores, agent approvals, and saved-history cleanup use VS Code-themed dialogs with affected files or permission details.
-- **Manage CLIs** shows versions and installation origins in collapsed cards. **Add** opens a two-step wizard, editing happens in place, and long executable paths can be revealed or copied.
-- **Manage CLIs** now includes **Diagnostics**. Set a provider’s **Default** to **Automatic** or a saved installation, and use **This project** to inherit the default or replace an existing PATH override. **Choose Codex CLI** and **Choose Claude Code CLI** offer the same project choices, with unavailable installations disabled.
-- Dashboard and Review share the chat picker style, and dashboard date fields use a themed calendar. Preferences groups settings into **Status bar**, **Dashboard**, and **Extension tools**. Panel headers and settings descriptions are more compact, with **Refresh** on the right in Conversations, Review, and Manage CLIs.
-- Status bar hovers put pending files first for Review and show quota reset and earned-reset expiry countdowns for Codex and Claude Code. The Preferences preview matches the live quota hover.
-- **Review snapshots** in **Storage → App data** now has one **Clean all review data…** button that removes every review snapshot, restore point and change tracking copy. Your code and chat messages stay, and change tracking stops in every tracked project. The row says how much change tracking is holding, since **Clean now** only removes data nothing uses. Clearing pending review is a checkbox inside the preview; the three preset buttons under the technical breakdown are gone.
-- Storage deletions show numbered steps (check references, update history, remove files, refresh totals). Steps that wait show elapsed time and what is happening, file removal shows space freed and time left, and the result shows how much space was freed. Steps do not animate when reduced motion is on.
+- Use **Open native review** in the Review header to open a sidebar view with workspace-specific **View as Tree / View as List** preferences. Click a file to view its diff or use **Open file** to jump to the workspace file. Groups show provider icons, with **Shared** and **Unassigned** for other changes. **Review Latest Changes**, bulk actions, and **Undo** are available in the menu, and native reverts ask for confirmation.
+- Review uses consistent icons for multi-file diffs and bulk reverts. **Review latest** sits beside Refresh, narrow panels keep the file picker visible, and image comparisons offer an **Actual size** toggle. Review menus use shorter labels.
+- Native Review and Conversations use dedicated icons and show their full Agent Tandem titles when moved into standalone tabs. Only pending Review changes contribute to the badges.
+- Dashboard navigation uses a collapsible sidebar for Dashboard, Accounts, CLIs, Preferences, and Storage. Collapsed entries show their names on hover, and **Open Chat** is in the dashboard editor’s **⋯** menu.
+- **Manage CLIs** opens the dedicated Dashboard **CLIs** page. Switch between Codex and Claude Code to see provider-specific diagnostics, with **Scan**, **Check versions**, and **Add** beside the tabs.
+- **Preferences** groups each section in one card with dividers between settings. **All extension settings** is beside the **VS Code settings** description.
+- Dashboard tabs share consistent card spacing and section headings. Summary cards sit below the **Overview** tab, **Details** gives API token metrics and estimated costs their own cards, and reporting coverage sits with **View local breakdown**. Filters wrap, Refresh stays in the header, and charts leave room for value labels.
+- Dashboard **Conversations** lets you search by conversation or project and click anywhere on a row to open usage details. The dialog shows the title, project, and dates and offers **Assign this conversation**.
+- Click anywhere on a period row in the dashboard’s model breakdown to expand or collapse it. The quota estimate column no longer has a vertical divider.
+- **Add account** opens a dialog that closes after success and shows errors in place for retry. Account cards group email and plan above provider details and mark active accounts with an **Active** chip. Dashboard **Overview** puts **View usage** and **Assign history** together.
+- Account views and quota hovers use **5-hour** and **weekly** text labels. Quota hovers pair the account email and plan with the provider logo, show usage in two columns with wider bars, and display reset countdowns like `· in 56m`. The Preferences preview matches the live hover.
+- Storage renames **App data** to **Extension data** and adds **Refresh** for the selected tab. **Restore history** and **Extension data** share a **Cleanup** dialog, and **Clean up unused files** opens it with **Unused snapshots** selected. Storage status appears while loading or cleaning up, and the **AgentTandem data** card shows the folder path and its actions together.
+- **Storage → Conversations** loads more rows as you scroll and shows Archived and Protected chips beside titles. Filters share a card with **Delete all matching**. The selection area shows matching and protected counts beside **Select visible**, and the bottom bar shows the selected count, size, and actions.
+- Dashboard, Accounts, Preferences, chat, and Review share compact controls and theme colors. Buttons, search fields, pickers, and checkboxes use consistent sizing and focus styling. Pinned tab bars share spacing and show a shadow while content scrolls.
 
 ### Removed
 
-- Removed the standalone Diagnostics page and CLI picker, the duplicate workspace path in Conversations, and the duplicate Change tracking button in Review. Use **Change tracking…** from the **⋯** menu.
-- Removed the explanatory text and diff icon from the pending review header and provider badges from chat tools. Storage details moved from quota hovers to **Settings → Storage**.
+- Removed quota progress and reset controls from Dashboard **Overview** account cards, and banked reset counts, expiry details, and controls from **Quota** account cards.
+- Removed the status banners at the top of the Review sidebars and diff editor, including tracking, saving, and already-applied messages.
+- Removed **Quick Accounts** from the Accounts page header. Open it with its keyboard shortcut or from the Command Palette.
 
 ### Fixed
 
-- Saved Claude Code accounts no longer expire unexpectedly when you manage several of them. Claude refresh tokens are single-use, and two copies of one sign-in could revoke each other. Now the account the default CLI is signed in to is always read and refreshed through the CLI, and its saved copy only takes newer tokens. A saved account is never overwritten with another account's sign-in after a switch in another window or a terminal login. A saved account that already holds another account's sign-in shows "belongs to a different account" and is not refreshed; select **Sign in** on that account to fix it.
-- Saved accounts survive a power loss or system crash. Before, a crash shortly after an account refresh could leave the account list and saved sign-ins unreadable, so every account action failed with "Invalid native account JSON". If the account list itself is damaged, the error now names `accounts.json` and its location.
-- Codex and Claude Code quota hovers restore direct account switching and Quick Accounts, with a compact layout and a **Use 1 reset** action for available Codex banked resets.
-- Conversation cleanup reaches confirmation sooner and deletes batches of Codex chats faster. The Dashboard stays responsive during deletion and keeps token counts for deleted conversations.
-- Large storage cleanups keep deleting other files while temporarily locked files wait for retry. Progress updates leave the rest of the Dashboard responsive, and the time remaining reflects recent progress.
-- Large storage cleanups no longer make Settings slow or unresponsive. A full review cleanup can list over 160,000 files, and that list (30 MB) was sent and redrawn on every progress update; the preview now lists the largest 200 with the total count. Files are also removed several at a time, which is several times faster for large cleanups.
-- Storage cleanup previews such as **Clean all review data…** appear about three times sooner: around 10 s instead of 35 s for a data folder with 160,000 files. While a preview is being prepared, a **Preparing cleanup preview…** box shows how long it has been running.
-- A file that is briefly locked (for example by antivirus on Windows) no longer stops a cleanup from removing the rest. It is retried, and if it still fails only that file is kept.
-- Deleting a project's change tracking in **Storage** now frees its space. The tracking baseline and its **Change tracking history** restore points share the same snapshot, so they showed as two rows that each freed almost nothing (for example 1.9 KB of 3.6 GB), and deleting either one alone removed nothing. They are now one **Change tracking** row per project, showing the space it really frees; deleting it removes both and stops tracking for that project.
-- Storage cleanup (**Clean now**, **Choose what to clean…**, automatic cleanup and the size limit) no longer stops with "Storage metadata exceeds the cleanup limit" once a tracked project has very many files. One project with about 180,000 files had a 28 MB snapshot list, which blocked every cleanup.
-- Cleanup no longer stops with "A referenced snapshot is missing" when a change tracking baseline lost part of its data to a pre-0.1.49 build. The damaged baseline is left as it is and everything else is cleaned. **Storage → Restore history** also lists it again, so you can delete it there.
-- **Clean now** and **Preview unused files…** wait while another storage task is running, instead of showing "Wait for storage management to finish" when clicked again.
-- The chat composer keeps pending review actions accessible, and Review includes shared and unassigned workspace changes. **Open conversation** goes directly to the chat, and accepting or rejecting a block keeps the diff anchored while the file still has pending changes.
-- Chat spacing stays consistent around **Tools** and **Subagents**, and the last message scrolls clear of the message navigator. Conversation history excludes Codex subagents and Guardian reviews from its list and counts.
-- Quick Accounts lists each email once per provider entry. In narrow **Manage CLIs** panels, provider names stay on one line and actions move below them together.
-- Fixed the missing Agent Tandem view icon and outdated VSIX packager warning.
+- In **Storage → Conversations**, Shift-click selects or clears a range while skipping protected chats. Choosing a **Last message** age switches to **Old chats** or keeps **Archived** selected while browsing archived chats.
+- Storage tabs use consistent content widths and input styling. **Technical breakdown** shows a single expansion chevron, and the **Restore points** size limit matches other dashboard inputs.
+- The dashboard keeps the activity chart and provider totals aligned as results change. Quota cycle bars distinguish remaining quota from the recorded drop, quota summaries reflow as space changes, and account cards display `0% / hour` when no measured rate is available.
+- Codex and Claude Code sign-in changes from terminals, other windows, or Agent Tandem offer **Restart Extension Host** without duplicate prompts on refresh.
+
+## [0.1.58] - 2026-12-02
+
+### Fixed
+
+- Refreshing saved Claude Code accounts uses the active CLI sign-in for its matching account, preventing duplicate token refreshes and protecting saved sign-ins from account switches. If a saved sign-in belongs to a different account, select **Sign in** on that entry to repair it.
+
+## [0.1.57] - 2026-11-26
+
+### Fixed
+
+- Saved account data is protected against corruption if a power loss or crash interrupts an update. If the account registry is unreadable, the error shows the path to `accounts.json`.
+
+## [0.1.55] - 2026-11-25
+
+### Fixed
+
+- Switch saved accounts or open **Quick Accounts** directly from the Codex and Claude Code quota hovers. The Codex hover offers **Use 1 reset** when an earned reset is available.
+
+## [0.1.54] - 2026-11-23
+
+### Added
+
+- The dashboard’s model breakdown estimates quota used by model and period from the account’s observed tokens per 1% of quota. Hover over an estimate to see both quota windows when data is available.
+
+## [0.1.53] - 2026-11-21
+
+### Fixed
+
+- Conversation cleanup reaches confirmation sooner and deletes batches of Codex chats faster. The Dashboard stays responsive and keeps token counts for deleted chats.
+
+## [0.1.52] - 2026-11-21
+
+### Fixed
+
+- Large storage cleanups continue deleting other files while temporarily locked files wait for a retry. The Dashboard stays responsive and the time estimate follows recent progress.
+
+## [0.1.51] - 2026-11-20
+
+### Added
+
+- Read saved Codex and Claude Code transcripts from **Subagents** and select **Back** to return to the parent chat.
+- Use keyboard shortcuts to focus chat, start a conversation, search history, pick a changed file, or open Quick Accounts. Hints show platform-specific keycaps.
+- Edit changed text in Review and select **Save edits** to write it to the workspace. Saved edits remain available for Accept or Reject.
+
+### Changed
+
+- The sidebar shows the current chat or section and offers **Back** where available. **New chat**, **Conversation history**, and **Review changes** are in the title bar, with **Open in tab** and **Getting started** in its **⋯** menu.
+- Conversation history groups chats by their last active day and expands matching days during search. Chat groups messages by local day, shows timestamps on hover, and groups consecutive tool calls and results under **Tools**.
+- Turn on Codex **Fast mode** in the model picker and turn it off with the lightning chip. Select the current reasoning level to open its keyboard-accessible slider.
+- Click file rows in chat or Review to open diffs. Review shows a pending file count, offers **Undo** in Workspace Changes, and reveals files in Explorer when `agentTandem.revealReviewFileInExplorer` is enabled.
+- Review reverts, checkpoint restores, agent approvals, and saved-history cleanup use VS Code-themed dialogs.
+- **Manage CLIs** shows versions, installation origins, and diagnostics, with a two-step **Add** wizard and in-place editing. Set defaults and project overrides there or use **Choose Codex CLI** and **Choose Claude Code CLI** for project selection.
+- Dashboard and Review share the chat dropdown style, date fields use a themed calendar, and Preferences groups settings into **Status bar**, **Dashboard**, and **Extension tools**.
+- The Review status bar hover puts pending files first. Quota hovers and their Preferences previews show reset countdowns and earned-reset expiry when available.
+- **Clean all review data…** in **Storage → App data** previews removal of review snapshots, restore points, and tracking data. It stops change tracking for affected projects and can also clear pending review. Storage deletions show progress, estimated time left, and space freed.
+
+### Removed
+
+- Removed the standalone Diagnostics page and CLI picker. **Change tracking…** is available from Review’s **⋯** menu. Storage details moved from quota hovers to **Storage**.
+
+### Fixed
+
+- Storage cleanup handles large projects and missing tracking snapshots, retries briefly locked files, and waits for other storage operations. Previews open faster, and removing a project’s change tracking and its restore history together frees their shared space.
+- Accepting or rejecting a Review block keeps the diff anchored while the file has pending changes. **Open conversation** opens the chat directly.
+- The last chat message scrolls clear of the message navigator. Conversation history omits Codex subagents and Guardian reviews, and Quick Accounts shows each email once per entry.
+- Fixed a missing Agent Tandem view icon and an outdated VSIX packager warning.
 
 ## [0.1.50] - 2026-11-18
 
@@ -573,7 +628,14 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.54...HEAD
+[Unreleased]: https://github.com/nh-kng/agent-tandem/compare/0021366a4263ec2ab7cdb8314839dac97a92d1d9...HEAD
+[0.1.58]: https://github.com/nh-kng/agent-tandem/compare/107b0f245d259f03e9501b2fee15bed201f6606b...0021366a4263ec2ab7cdb8314839dac97a92d1d9
+[0.1.57]: https://github.com/nh-kng/agent-tandem/compare/5bf7a40faa42fa2ae768be47498fd272361ffebf...107b0f245d259f03e9501b2fee15bed201f6606b
+[0.1.55]: https://github.com/nh-kng/agent-tandem/compare/e9ff24a250b7271e7f0b57fd61d41ee7e3cdb3af...50a797b30c14275eacf9d988d49d6cf1ce11d754
+[0.1.54]: https://github.com/nh-kng/agent-tandem/compare/0dcfff7e9ee08bcc0381bf209e37a07b94f4c074...e9ff24a250b7271e7f0b57fd61d41ee7e3cdb3af
+[0.1.53]: https://github.com/nh-kng/agent-tandem/compare/349a92f81489f709c10d1981170418fe7e17c860...0dcfff7e9ee08bcc0381bf209e37a07b94f4c074
+[0.1.52]: https://github.com/nh-kng/agent-tandem/compare/bc2343343447820c1c11e877c972274bfa1a5d2d...349a92f81489f709c10d1981170418fe7e17c860
+[0.1.51]: https://github.com/nh-kng/agent-tandem/compare/30c2c28e53ddb2479b0b41bf4ded121908230f03...bc2343343447820c1c11e877c972274bfa1a5d2d
 [0.1.50]: https://github.com/nh-kng/agent-tandem/compare/9aa7bba7a77259fe1280cd7e6e6469053216ab67...30c2c28e53ddb2479b0b41bf4ded121908230f03
 [0.1.49]: https://github.com/nh-kng/agent-tandem/compare/638a3a648243f46c0eab9fe835ec7698e97157ad...9aa7bba7a77259fe1280cd7e6e6469053216ab67
 [0.1.48]: https://github.com/nh-kng/agent-tandem/compare/731b062092e8a8a8bfc647c37f1711a777e1fbe9...638a3a648243f46c0eab9fe835ec7698e97157ad
