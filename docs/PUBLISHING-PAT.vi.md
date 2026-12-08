@@ -65,7 +65,7 @@ Không dán token vào chat, commit, `package.json`, workflow YAML hoặc tab **
 
 Không cần chạy `vsce login` trên máy: workflow đọc `${{ secrets.VSCE_PAT }}` và truyền cho VSCE khi publish.
 
-Sau khi commit các thay đổi cần phát hành, trên `main` sạch và đã đồng bộ:
+Sau khi commit các thay đổi cần phát hành, kèm ghi chú dưới `[Unreleased]` trong `CHANGELOG.md` (lệnh bump tự chuyển ghi chú sang mục phiên bản mới), trên `main` sạch và đã đồng bộ:
 
 ```powershell
 git switch main

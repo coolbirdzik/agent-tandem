@@ -47,7 +47,7 @@ Pushing a semantic version tag such as `v0.1.1` creates a GitHub Release after t
 
 Start from a clean, up-to-date `main`, choose one bump command, then release:
 
-Before running the bump command, prepare and commit `CHANGELOG.md`: move the changes being released from `[Unreleased]` into a `[X.Y.Z] - YYYY-MM-DD` section for the intended version, group them under the applicable Keep a Changelog categories, and update the version comparison links. Keep `[Unreleased]` for subsequent work. Check that the intended version follows Semantic Versioning and that the bump command will produce it. Historical entries reconstructed from package version commits use those commit dates and comparison hashes where tags are unavailable; new releases should use their actual release dates and `vX.Y.Z` tags.
+Before bumping, commit your release notes under `[Unreleased]` in `CHANGELOG.md`, grouped by the applicable Keep a Changelog categories. The bump command moves them into a `[X.Y.Z] - YYYY-MM-DD` section dated today and updates the version comparison links, so do not create that section yourself. It stops without changing anything if `[Unreleased]` has no entries or the version tag already exists.
 
 ```powershell
 git switch main
@@ -62,7 +62,9 @@ npm run release
 | `npm run bump:minor` | `0.2.0` — features |
 | `npm run bump:major` | `1.0.0` — breaking changes |
 
-Each bump updates `package.json` and `package-lock.json`, creates a version commit and an annotated `vX.Y.Z` tag locally. `npm run release` checks that the tag points to HEAD and local main includes the latest remote main, then atomically pushes main and only that version tag to origin. Both commands require a clean `main`. Run release immediately after bump; do not insert another commit. If a network failure interrupts the push, run `npm run release` again without bumping again.
+The bump commands run `npm version`. Its `preversion` and `version` [lifecycle scripts](https://docs.npmjs.com/cli/commands/npm-version) check the workspace and update the changelog, and `.npmrc` sets the commit message and tag prefix.
+
+Each bump updates `package.json`, `package-lock.json` and `CHANGELOG.md`, creates a version commit and an annotated `vX.Y.Z` tag locally. `npm run release` checks that the tag points to HEAD and local main includes the latest remote main, then atomically pushes main and only that version tag to origin. Both commands require a clean `main`. Run release immediately after bump; do not insert another commit. If a network failure interrupts the push, run `npm run release` again without bumping again.
 
 The workflow checks out the complete history and generates release notes from the preceding reachable version tag to the tagged commit, following the [CB-File-Hub release workflow](https://github.com/coolbirdzik/CB-File-Hub/blob/main/.github/workflows/release.yml). The first release includes the initial commit history. Merge commits, `ci:` housekeeping and release-version bump commits are omitted. Notes contain commit links and a full compare link when a preceding tag exists.
 

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { releaseTagPattern } from './release-notes.mjs';
@@ -15,12 +15,37 @@ async function checkWorkspace(cwd) {
   return git;
 }
 
-export async function bumpVersion({ cwd, level, npmCli = process.env.npm_execpath }) {
-  if (!['patch', 'minor', 'major'].includes(level)) throw new Error('Choose patch, minor or major.');
-  await checkWorkspace(cwd);
-  if (!npmCli) throw new Error('Run npm run bump:patch, bump:minor or bump:major.');
-  const result = await execute(process.execPath, [npmCli, 'version', level, '--tag-version-prefix=v', '--git-tag-version=true', '-m', 'chore: bump version to %s'], { cwd, windowsHide: true });
-  return result.stdout.trim();
+const localDate = (now = new Date()) => [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, '0')).join('-');
+
+// Moves the [Unreleased] notes into a dated version section and updates the comparison links.
+export function cutChangelog(text, version, date) {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const heading = /^## \[Unreleased\][ \t]*\r?$/m.exec(text);
+  if (!heading) throw new Error('CHANGELOG.md needs a "## [Unreleased]" section.');
+  if (text.includes(`## [${version}]`)) throw new Error(`CHANGELOG.md already has a ${version} section.`);
+  const after = heading.index + heading[0].replace(/\r$/, '').length;
+  const unreleased = text.slice(after).split(/^(?:## \[|\[[^\]\r\n]+\]:)/m)[0];
+  if (!/^[ \t]*[-*] /m.test(unreleased)) throw new Error('Add release notes under [Unreleased] in CHANGELOG.md and commit them before bumping.');
+  const link = /^\[Unreleased\]: (\S+\/compare\/)(\S+?)\.\.\.HEAD/m;
+  if (!link.test(text)) throw new Error('CHANGELOG.md needs an "[Unreleased]: .../compare/PREVIOUS...HEAD" link.');
+  return `${text.slice(0, after)}${eol}${eol}## [${version}] - ${date}${text.slice(after)}`
+    .replace(link, (_, base, previous) => `[Unreleased]: ${base}v${version}...HEAD${eol}[${version}]: ${base}${previous}...v${version}`);
+}
+
+const changelogFile = cwd => path.join(cwd, 'CHANGELOG.md');
+const cutFile = async (cwd, version) => cutChangelog(await readFile(changelogFile(cwd), 'utf8'), version, localDate());
+
+// npm "preversion" hook: reject before npm changes any file.
+export async function checkBump({ cwd, version }) {
+  if (!releaseTagPattern.test(`v${version}`)) throw new Error('Run npm run bump:patch, bump:minor or bump:major.');
+  const git = await checkWorkspace(cwd);
+  if (await git('tag', '--list', `v${version}`)) throw new Error(`Tag v${version} already exists. If it was never pushed, delete it with git tag -d v${version}.`);
+  await cutFile(cwd, version);
+}
+
+// npm "version" hook: runs after the package files are bumped and before npm commits and tags.
+export async function writeChangelog({ cwd, version }) {
+  await writeFile(changelogFile(cwd), await cutFile(cwd, version));
 }
 
 export async function pushRelease({ cwd }) {
@@ -44,8 +69,9 @@ export async function pushRelease({ cwd }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    const [command, level] = process.argv.slice(2);
-    if (command === 'bump') console.log(`${await bumpVersion({ cwd: process.cwd(), level })}\nVersion commit and tag created. Run npm run release to push them.`);
+    const [command] = process.argv.slice(2), options = { cwd: process.cwd(), version: process.env.npm_new_version };
+    if (command === 'check') await checkBump(options);
+    else if (command === 'changelog') await writeChangelog(options);
     else if (command === 'push') console.log(`Pushed main and ${await pushRelease({ cwd: process.cwd() })}. GitHub Actions will test, build the VSIX, create the release and publish to VS Code Marketplace.`);
     else throw new Error('Use npm run bump:patch, bump:minor, bump:major or release.');
   } catch (error) {

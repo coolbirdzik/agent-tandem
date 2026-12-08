@@ -3,10 +3,17 @@ import { promisify } from 'node:util';
 import { mkdtemp, readFile, writeFile, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { bumpVersion, pushRelease } from '../scripts/release.mjs';
+import { cutChangelog, pushRelease } from '../scripts/release.mjs';
 
 const execute = promisify(execFile), roots = [];
+const repository = fileURLToPath(new URL('..', import.meta.url));
+const releaseScript = `node "${path.join(repository, 'scripts', 'release.mjs').replaceAll('\\', '/')}"`;
+const scripts = { preversion: `${releaseScript} check`, version: `${releaseScript} changelog && git add CHANGELOG.md` };
+const bumpVersion = ({ cwd, level }) => execute(process.execPath, [process.env.npm_execpath, 'version', level], { cwd, windowsHide: true });
+const compare = 'https://example.test/repo/compare/';
+const changelog = ['# Changelog', '', '## [Unreleased]', '', '### Fixed', '', '- A fix.', '', '## [0.1.0] - 2026-01-01', '', `[Unreleased]: ${compare}v0.1.0...HEAD`, '[0.1.0]: https://example.test/repo/tree/v0.1.0', ''].join('\n');
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function fixture() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'agenttandem-release-command-'))); roots.push(root);
@@ -17,8 +24,10 @@ async function fixture() {
   const git = (...args) => run(cwd, ...args);
   await git('config', 'user.name', 'Release test'); await git('config', 'user.email', 'release@example.test');
   await git('config', 'commit.gpgsign', 'false'); await git('config', 'tag.gpgsign', 'false');
-  await writeFile(path.join(cwd, 'package.json'), JSON.stringify({ name: 'release-fixture', version: '0.1.0', private: true }));
+  await writeFile(path.join(cwd, 'package.json'), JSON.stringify({ name: 'release-fixture', version: '0.1.0', private: true, scripts }));
+  await writeFile(path.join(cwd, '.npmrc'), await readFile(path.join(repository, '.npmrc'), 'utf8'));
   await writeFile(path.join(cwd, 'package-lock.json'), JSON.stringify({ name: 'release-fixture', version: '0.1.0', lockfileVersion: 3, packages: { '': { name: 'release-fixture', version: '0.1.0' } } }));
+  await writeFile(path.join(cwd, 'CHANGELOG.md'), changelog);
   await git('add', '.'); await git('commit', '-q', '-m', 'Initial');
   await git('remote', 'add', 'origin', remote); await git('push', '-q', '-u', 'origin', 'main');
   return { cwd, remote, root, git, remoteGit: (...args) => run(remote, ...args), run };
@@ -27,6 +36,10 @@ async function fixture() {
 describe('Maintainer release commands', () => {
   it.each([['patch', '0.1.1'], ['minor', '0.2.0'], ['major', '1.0.0']])('bumps %s, commits matching versions and creates an annotated tag', async (level, version) => {
     const f = await fixture(); await bumpVersion({ cwd: f.cwd, level });
+    const notes = await readFile(path.join(f.cwd, 'CHANGELOG.md'), 'utf8');
+    expect(notes).toMatch(new RegExp(`## \\[Unreleased\\]\n\n## \\[${version}\\] - \\d{4}-\\d{2}-\\d{2}\n\n### Fixed\n\n- A fix\\.`));
+    expect(notes).toContain(`[Unreleased]: ${compare}v${version}...HEAD\n[${version}]: ${compare}v0.1.0...v${version}\n`);
+    expect(await f.git('show', '--name-only', '--format=', 'HEAD')).toContain('CHANGELOG.md');
     const manifest = JSON.parse(await readFile(path.join(f.cwd, 'package.json'), 'utf8'));
     const lock = JSON.parse(await readFile(path.join(f.cwd, 'package-lock.json'), 'utf8'));
     expect(manifest.version).toBe(version); expect(lock.version).toBe(version); expect(lock.packages[''].version).toBe(version);
@@ -34,6 +47,24 @@ describe('Maintainer release commands', () => {
     expect(await f.git('cat-file', '-t', `v${version}`)).toBe('tag');
     expect(await f.git('rev-parse', `v${version}^{commit}`)).toBe(await f.git('rev-parse', 'HEAD'));
     expect(await f.git('status', '--porcelain')).toBe('');
+  });
+  it('keeps CRLF line endings when cutting the changelog', () => {
+    const result = cutChangelog(changelog.replaceAll('\n', '\r\n'), '0.1.1', '2026-02-03');
+    expect(result).toContain('## [Unreleased]\r\n\r\n## [0.1.1] - 2026-02-03\r\n\r\n### Fixed');
+    expect(result.replaceAll('\r\n', '')).not.toMatch(/[\r\n]/);
+  });
+  it('rejects empty release notes and existing tags without changing anything', async () => {
+    const f = await fixture();
+    await f.git('tag', 'v0.1.1');
+    await expect(bumpVersion({ cwd: f.cwd, level: 'patch' })).rejects.toThrow('already exists');
+    await f.git('tag', '-d', 'v0.1.1');
+    await writeFile(path.join(f.cwd, 'CHANGELOG.md'), changelog.replace('- A fix.', ''));
+    await f.git('commit', '-q', '-am', 'Empty notes');
+    const head = await f.git('rev-parse', 'HEAD');
+    await expect(bumpVersion({ cwd: f.cwd, level: 'patch' })).rejects.toThrow('Add release notes');
+    expect(await f.git('rev-parse', 'HEAD')).toBe(head);
+    expect(await f.git('status', '--porcelain')).toBe('');
+    expect(await f.git('tag', '--list')).toBe('');
   });
   it('pushes main and the current tag together, skips other tags and supports retries', async () => {
     const f = await fixture(); await f.git('tag', '-a', 'v9.0.0', '-m', 'Unrelated');
