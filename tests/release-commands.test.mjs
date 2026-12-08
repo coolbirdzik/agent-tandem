@@ -75,6 +75,18 @@ describe('Maintainer release commands', () => {
     expect(await f.remoteGit('tag', '--list')).toBe('v0.1.1');
     expect(await pushRelease({ cwd: f.cwd })).toBe('v0.1.1');
   });
+  it('pushes to the selected remote only and rejects unknown remotes', async () => {
+    const f = await fixture(), upstream = path.join(f.root, 'upstream.git'), original = await f.remoteGit('rev-parse', 'main');
+    await f.run(f.root, 'init', '--bare', '-q', upstream);
+    await f.git('remote', 'add', 'upstream', upstream); await f.git('push', '-q', 'upstream', 'main');
+    await bumpVersion({ cwd: f.cwd, level: 'patch' });
+    await expect(pushRelease({ cwd: f.cwd, remote: 'missing' })).rejects.toThrow('Unknown git remote');
+    expect(await pushRelease({ cwd: f.cwd, remote: 'upstream' })).toBe('v0.1.1');
+    expect(await f.run(upstream, 'rev-parse', 'main')).toBe(await f.git('rev-parse', 'HEAD'));
+    expect(await f.run(upstream, 'tag', '--list')).toBe('v0.1.1');
+    expect(await f.remoteGit('rev-parse', 'main')).toBe(original);
+    expect(await f.remoteGit('tag', '--list')).toBe('');
+  });
   it('rejects dirty workspaces and feature branches before bump or push', async () => {
     const f = await fixture(); await writeFile(path.join(f.cwd, 'untracked.txt'), 'Pending change');
     await expect(bumpVersion({ cwd: f.cwd, level: 'patch' })).rejects.toThrow('Commit or stash');

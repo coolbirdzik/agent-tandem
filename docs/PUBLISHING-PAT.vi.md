@@ -74,7 +74,7 @@ npm run bump:patch
 npm run release
 ```
 
-`npm run release` đẩy `main` và tag phiên bản, nên chạy khi bạn thực sự muốn phát hành. Xem [luồng release](PUBLISHING.md#automatic-github-releases-and-marketplace-publishing-from-main-tags).
+`npm run release` đẩy `main` và tag phiên bản, nên chạy khi bạn thực sự muốn phát hành. Mặc định lệnh đẩy tới `origin`; để chọn remote khác, ví dụ khi `origin` là fork, chạy `npm run release -- upstream`. Xem [luồng release](PUBLISHING.md#automatic-github-releases-and-marketplace-publishing-from-main-tags).
 
 Trong [GitHub Actions](https://github.com/coolbirdzik/agent-tandem/actions), mở run của tag `vX.Y.Z`. Thứ tự là **build → release → Publish to VS Code Marketplace**. Job cuối kiểm tra checksum rồi đăng đúng VSIX đã test. Run thủ công chỉ build package; không dùng nó để kiểm tra rằng publish đã thành công.
 

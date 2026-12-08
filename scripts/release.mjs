@@ -48,8 +48,9 @@ export async function writeChangelog({ cwd, version }) {
   await writeFile(changelogFile(cwd), await cutFile(cwd, version));
 }
 
-export async function pushRelease({ cwd }) {
+export async function pushRelease({ cwd, remote = 'origin' }) {
   const git = await checkWorkspace(cwd);
+  if (!(await git('remote')).split(/\r?\n/).includes(remote)) throw new Error(`Unknown git remote "${remote}". Run git remote -v to list remotes.`);
   const manifest = JSON.parse(await readFile(path.join(cwd, 'package.json'), 'utf8'));
   const lock = JSON.parse(await readFile(path.join(cwd, 'package-lock.json'), 'utf8'));
   const tag = `v${manifest.version}`;
@@ -59,20 +60,20 @@ export async function pushRelease({ cwd }) {
   try { taggedCommit = await git('rev-parse', '--verify', `refs/tags/${tag}^{commit}`); }
   catch { throw new Error(`Missing ${tag}. Run npm run bump:patch, bump:minor or bump:major first.`); }
   if (taggedCommit !== await git('rev-parse', 'HEAD')) throw new Error(`${tag} must point to HEAD. Do not add commits between bump and release.`);
-  await git('fetch', '--no-tags', 'origin', 'main');
+  await git('fetch', '--no-tags', remote, 'main');
   try { await git('merge-base', '--is-ancestor', 'FETCH_HEAD', 'HEAD'); }
-  catch { throw new Error('Local main is behind or diverged from origin/main. Synchronize main before releasing.'); }
+  catch { throw new Error(`Local main is behind or diverged from ${remote}/main. Synchronize main before releasing.`); }
   // Push only this version tag, with main, in one transaction. Never force or push unrelated tags.
-  await git('push', '--atomic', 'origin', 'HEAD:refs/heads/main', `refs/tags/${tag}:refs/tags/${tag}`);
+  await git('push', '--atomic', remote, 'HEAD:refs/heads/main', `refs/tags/${tag}:refs/tags/${tag}`);
   return tag;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    const [command] = process.argv.slice(2), options = { cwd: process.cwd(), version: process.env.npm_new_version };
+    const [command, remote = 'origin'] = process.argv.slice(2), options = { cwd: process.cwd(), version: process.env.npm_new_version };
     if (command === 'check') await checkBump(options);
     else if (command === 'changelog') await writeChangelog(options);
-    else if (command === 'push') console.log(`Pushed main and ${await pushRelease({ cwd: process.cwd() })}. GitHub Actions will test, build the VSIX, create the release and publish to VS Code Marketplace.`);
+    else if (command === 'push') console.log(`Pushed main and ${await pushRelease({ cwd: process.cwd(), remote })} to ${remote}. GitHub Actions will test, build the VSIX, create the release and publish to VS Code Marketplace.`);
     else throw new Error('Use npm run bump:patch, bump:minor, bump:major or release.');
   } catch (error) {
     console.error(error.stderr?.trim() || error.message);
