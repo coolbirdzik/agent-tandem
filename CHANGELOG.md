@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.59] - 2026-12-08
+
 ### Added
 
 - Open **Native Conversations** from the Conversations header to browse saved chats across open workspace folders. Filter by provider, use VS Code’s Find/Filter, or move the view to another sidebar tab or the bottom panel. Conversation rows sit beneath their section headings and show compact provider icons. Workspace pins appear above the date groups and follow the active filters. Use the pin button in a conversation history row or **Unpin conversation** in the native view.
@@ -628,7 +630,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.58...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.59...HEAD
+[0.1.59]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.58...v0.1.59
 [0.1.58]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.57...v0.1.58
 [0.1.57]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.56...v0.1.57
 [0.1.55]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.54...v0.1.55

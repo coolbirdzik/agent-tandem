@@ -2,7 +2,7 @@
   "name": "agent-tandem",
   "displayName": "AgentTandem — Claude Code & Codex Chat, Code Review & Usage",
   "description": "Chat with Claude Code and Codex, review code changes, restore checkpoints, resume conversations and track usage in VS Code.",
-  "version": "0.1.58",
+  "version": "0.1.59",
   "publisher": "agent-tandem-local",
   "private": true,
   "repository": {
@@ -1369,8 +1369,14 @@
         },
         "agentTandem.claudeConversationTarget": {
           "type": "string",
-          "enum": ["official", "agentTandem"],
-          "enumDescriptions": ["Open saved Claude conversations in the official Claude Code extension.", "Open saved Claude conversations in Agent Tandem."],
+          "enum": [
+            "official",
+            "agentTandem"
+          ],
+          "enumDescriptions": [
+            "Open saved Claude conversations in the official Claude Code extension.",
+            "Open saved Claude conversations in Agent Tandem."
+          ],
           "default": "official",
           "scope": "window",
           "markdownDescription": "Where Claude Code history items and Review's **Open conversation** button open the saved chat. Requires the official Claude Code extension when set to `official`; if opening fails, you can choose Agent Tandem. Codex conversations always open in Agent Tandem."
