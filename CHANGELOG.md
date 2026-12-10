@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.60] - 2026-12-10
+
 ### Fixed
 
 - The **Progress** status bar style shows the filled **5h** and **7d** badges again instead of spelling out "5-hour" and "weekly".
@@ -634,7 +636,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.59...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.60...HEAD
+[0.1.60]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.59...v0.1.60
 [0.1.59]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.58...v0.1.59
 [0.1.58]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.57...v0.1.58
 [0.1.57]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.56...v0.1.57
