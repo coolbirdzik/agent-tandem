@@ -1,7 +1,7 @@
 import type { ViewState } from './types';
 import { bankedResetCountdown, bankedResetDetails } from './banked-resets';
 import { statusBarPreferences, type StatusBarPreferences } from './status-bar-preferences';
-import { quotaWindowText, uniqueQuotaWindows } from './quota-windows';
+import { uniqueQuotaWindows } from './quota-windows';
 type QuotaState = Pick<ViewState, 'conversation' | 'composeProvider' | 'accounts'>;
 /** Five cells (fits narrow laptop status bars) with eighth-block precision; reserve empty/full bars for the exact endpoints. */
 function quotaProgress(remaining: number) {
@@ -75,7 +75,7 @@ export function quotaStatus(state: QuotaState, options: Partial<StatusBarPrefere
   // Minimal: one column per window and only the tightest percentage (and its reset); hover names each window.
   const summary = preferences.style === 'minimal' ? tightest ? `${visibleWindows.map(window => quotaGlyph('level', left(window))).join('')} ${Math.round(left(tightest))}%${merged && reset(tightest) ? ` ${reset(tightest)}` : ''}` : ''
     : visibleWindows.map(window => {
-      const remaining = left(window), label = preferences.style === 'progress' ? quotaWindowText(window.label) : quotaWindowLabel(window.label, preferences.style);
+      const remaining = left(window), label = quotaWindowLabel(window.label, preferences.style);
       const quota = `${label} ${preferences.style === 'progress' ? quotaProgress(remaining) : preferences.style === 'rings' ? `${quotaGlyph('ring', remaining)} ${Math.round(remaining)}%` : `${Math.round(remaining)}%`}`;
       return merged && reset(window) ? `${quota} ${reset(window)}` : quota;
     }).join(' · ');

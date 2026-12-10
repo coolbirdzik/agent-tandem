@@ -66,12 +66,12 @@ it('supports icons only with full hover data and verbose detail labels without a
 it('persists progress mode and shows each remaining quota window with compact banked resets', () => {
   expect(statusBarPreferenceChanges({ style: 'progress' })).toEqual([{ key: 'statusBarStyle', value: 'progress' }]);
   const status = quotaStatuses(state, statusBarPreferences({ style: 'progress', providers: 'codex', quotaWindows: 'main' }))[0]!;
-  expect(status.text).toBe('$(agent-tandem-codex) 5-hour ███▊░ 75% · weekly ████▌ 90% · ↻ 2');
+  expect(status.text).toBe('$(agent-tandem-codex) $(agent-tandem-quota-window-5h) ███▊░ 75% · $(agent-tandem-quota-window-7d) ████▌ 90% · ↻ 2');
   expect(status.tooltip).toContain('5h: 75% remaining'); expect(status.tooltip).toContain('Reserve: 100% remaining');
 });
 it.each([[0, '█████ 100%'], [0.1, '████▉ 99.9%'], [27.5, '███▋░ 72.5%'], [99.9, '▏░░░░ 0.1%'], [100, '░░░░░ 0%']] as const)('shows fractional progress and percentages while reserving endpoints (used %s%%)', (usedPercent, bar) => {
   const [status] = quotaStatuses({ accounts: { Codex: { status: 'ready', quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent }] } } } }, statusBarPreferences({ providers: 'codex', style: 'progress' }));
-  expect(status!.text).toBe(`$(agent-tandem-codex) 5-hour ${bar}`);
+  expect(status!.text).toBe(`$(agent-tandem-codex) $(agent-tandem-quota-window-5h) ${bar}`);
 });
 it('shows a quota ring per window and a minimal column meter with only the lowest percentage', () => {
   expect(statusBarPreferenceChanges({ style: 'rings' })).toEqual([{ key: 'statusBarStyle', value: 'rings' }]);

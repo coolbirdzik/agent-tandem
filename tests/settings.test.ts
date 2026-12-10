@@ -771,13 +771,13 @@ describe('Settings usage dashboard', () => {
     render(); choose('status-bar-style', 'progress');
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { statusBar: { style: 'progress' } } });
     const items = [...document.querySelectorAll<HTMLElement>('.status-bar-preview-item')];
-    expect(items.map(item => item.textContent)).toEqual(['Quota —', '5-hour ███▊░ 75%']);
+    expect(items.map(item => item.textContent)).toEqual(['Quota —', '\uE030 ███▊░ 75%']);
     expect(items[1]!.getAttribute('aria-label')).toContain('Claude Code');
     expect(items[1]!.getAttribute('aria-label')).toContain('5h: 75% remaining');
     expect(document.querySelector<HTMLInputElement>('[data-status-field="quota"]')!.disabled).toBe(false);
     render({ ...value, preferences: { ...value.preferences, statusBar: { providers: 'claude', fields: ['quota'], quotaWindows: 'all', alignment: 'right', style: 'progress', codexColor: '', claudeColor: '' } } });
     expect(document.querySelector<HTMLSelectElement>('#status-bar-style')!.value).toBe('progress');
-    expect(document.querySelector('#status-bar-preview')!.textContent).toBe('5-hour ███▊░ 75%');
+    expect(document.querySelector('#status-bar-preview')!.textContent).toBe('\uE030 ███▊░ 75%');
     choose('status-bar-style', 'compact');
     expect(document.querySelector('#status-bar-preview')!.textContent).toBe('\uE030 75%');
     choose('status-bar-style', 'rings');

@@ -88,7 +88,7 @@ it('switches to icons only while retaining accessible agent names and full hover
 it('switches existing items to progress bars while keeping quota alerts and accessible percentages', () => {
   const bar = new QuotaStatusBar(); bar.update(state);
   host.settings.statusBarStyle = 'progress'; bar.update(state);
-  expect(host.items.map(item => item.text)).toEqual(['$(agent-tandem-codex) 5-hour ░░░░░ 0%', '$(agent-tandem-claude) 5-hour ████░ 80%']);
+  expect(host.items.map(item => item.text)).toEqual(['$(agent-tandem-codex) $(agent-tandem-quota-window-5h) ░░░░░ 0%', '$(agent-tandem-claude) $(agent-tandem-quota-window-5h) ████░ 80%']);
   expect(host.items[0].backgroundColor.id).toBe('statusBarItem.errorBackground');
   expect(host.items[1].accessibilityInformation.label).toContain('5h: 80% remaining');
   expect(host.items).toHaveLength(2); bar.dispose();

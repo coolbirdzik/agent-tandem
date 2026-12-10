@@ -8,6 +8,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Fixed
+
+- The **Progress** status bar style shows the filled **5h** and **7d** badges again instead of spelling out "5-hour" and "weekly".
+
 ## [0.1.59] - 2026-12-08
 
 ### Added
