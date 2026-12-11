@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.63] - 2026-12-12
+
 ### Added
 
 - After you switch a Codex or Claude Code account, the switch dialog in the Dashboard and the quick accounts popup show a **Reload** button. It restarts the extension host so the editor extension picks up the new sign-in, without waiting for the notification.
@@ -659,7 +661,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.62...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.63...HEAD
+[0.1.63]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.62...v0.1.63
 [0.1.62]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.61...v0.1.62
 [0.1.61]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.60...v0.1.61
 [0.1.60]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.59...v0.1.60
