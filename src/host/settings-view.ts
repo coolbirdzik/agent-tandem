@@ -42,7 +42,7 @@ export class SettingsView implements vscode.Disposable {
         commands.antivirusTip = 'agentTandem.antivirusTip';
         commands.setAutoCleanReview = 'agentTandem.setAutoCleanReview'; commands.autoCleanNow = 'agentTandem.autoCleanNow'; commands.compressTokenHistory = 'agentTandem.compressTokenHistory';
         commands.purgeRetainedUsage = 'agentTandem.purgeRetainedUsage'; commands.setStorageLimit = 'agentTandem.setStorageLimit';
-        commands.usageWindow = 'agentTandem.usageWindow';
+        commands.usageWindow = 'agentTandem.usageWindow'; commands.reloadAfterSwitch = 'agentTandem.reloadAfterSwitch';
         if (!Object.hasOwn(commands, data.type)) throw new Error('Unsupported settings request.');
         await this.invoke(commands[data.type]!, data.value);
       } catch (error) { this.report(error); }

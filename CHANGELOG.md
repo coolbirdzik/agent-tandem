@@ -8,6 +8,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- After you switch a Codex or Claude Code account, the switch dialog in the Dashboard and the quick accounts popup show a **Reload** button. It restarts the extension host so the editor extension picks up the new sign-in, without waiting for the notification.
+
 ## [0.1.62] - 2026-12-12
 
 ### Added

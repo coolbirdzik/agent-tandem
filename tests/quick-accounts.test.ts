@@ -136,6 +136,15 @@ describe('Quick quota/account popup', () => {
     finish(); await vi.waitFor(() => expect(picker.busy).toBe(false)); expect(picker.items.some((i: any) => i.label.includes('Account switched'))).toBe(true); expect(f.deps.open).not.toHaveBeenCalled();
     picker.accept('Account switched'); expect(picker.items.some((i: any) => i.label.includes('Verifying the new native'))).toBe(true); f.popup.dispose();
   });
+  it('offers Reload after a successful chat-provider switch and closes the popup when chosen', async () => {
+    const reload = vi.fn(async () => {}), f = fixture(); const popup = new QuickAccounts({ ...f.deps, reload });
+    f.state.accountSwitch = { id: 'switch', profileId: 'second', label: 'Work', provider: 'Codex', status: 'success', outcome: 'switched', startedAt: Date.now(), logs: [] };
+    await popup.show('Codex'); const picker = f.picker();
+    expect(picker.items.some((i: any) => i.label.includes('Reload now'))).toBe(true);
+    picker.accept('Reload now'); expect(reload).toHaveBeenCalledOnce(); expect(picker.dispose).toHaveBeenCalled();
+    f.state.accountSwitch = { ...f.state.accountSwitch, provider: 'Cursor' }; await popup.show('Codex');
+    expect(f.picker().items.some((i: any) => i.label.includes('Reload now'))).toBe(false); popup.dispose();
+  });
   it('blocks switches during agent work and opens settings from the menu', async () => {
     const f = fixture(); f.state.accountSwitchBlocked = 'Finish the active turn.'; await f.popup.show('Codex');
     expect(f.picker().items.find((i: any) => i.id === 'second').action).toBeUndefined(); f.picker().accept('Work'); expect(f.deps.switch).not.toHaveBeenCalled();

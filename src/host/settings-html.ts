@@ -236,7 +236,7 @@ export function settingsHtml(resources: PanelResources) {
     <div class="account-switch-heading"><span id="account-switch-icon" class="codicon codicon-loading account-switch-spinner" aria-hidden="true"></span><div><p id="account-switch-target" class="muted"></p><h2 id="account-switch-title">Switching account</h2></div></div>
     <p id="account-switch-result" role="status" aria-live="polite"></p><p id="account-switch-error" class="dashboard-error" role="alert" hidden></p>
     <ol id="account-switch-log" class="account-switch-log" aria-label="Account switch activity"></ol>
-    <div class="account-switch-footer"><span id="account-switch-duration" class="muted"></span><button id="account-switch-close" class="quiet">Hide</button></div>
+    <div class="account-switch-footer"><span id="account-switch-duration" class="muted"></span><span class="account-switch-actions"><button id="account-switch-reload" title="Restart the extension host so the editor extension uses the new sign-in" hidden>Reload</button><button id="account-switch-close" class="quiet">Hide</button></span></div>
   </dialog>
   <dialog id="native-cleanup-dialog" class="account-switch-dialog native-cleanup-dialog" aria-labelledby="native-cleanup-title" aria-describedby="native-cleanup-summary">
     <div class="account-switch-heading"><span id="native-cleanup-icon" class="codicon codicon-loading account-switch-spinner" aria-hidden="true"></span><div><p id="native-cleanup-scope" class="muted"></p><h2 id="native-cleanup-title">Deleting conversations</h2></div></div>

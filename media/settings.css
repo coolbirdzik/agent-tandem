@@ -628,6 +628,7 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-switch-log .codicon { font-size: 12px; color: var(--muted); }
 .account-switch-log [data-level=error] > span { color: var(--vscode-errorForeground); }
 .account-switch-log [data-level=success] > .codicon { color: var(--vscode-testing-iconPassed, #287844); }
+.account-switch-actions { display: flex; gap: 8px; }
 .account-switch-footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 20px; font-size: 11px; }
 .account-switch-spinner { animation: account-switch-spin 1s linear infinite; }
 @keyframes account-switch-spin { to { transform: rotate(360deg); } }

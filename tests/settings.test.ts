@@ -896,6 +896,13 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#account-switch-title')?.textContent).toBe('Switch failed'); expect(document.querySelector('#account-switch-result')?.textContent).toContain('previous sign-in was restored');
     expect(document.querySelector('#account-switch-log')?.textContent).toContain('Previous sign-in restored'); expect(document.querySelector('#account-switch-error')?.textContent).toContain('did not verify');
     expect(document.querySelector('#account-switch-close')?.textContent).toBe('Close');
+    const reload = document.querySelector<HTMLButtonElement>('#account-switch-reload')!;
+    expect(reload.hidden).toBe(true);
+    render({ ...value, accountSwitch: { ...operation, status: 'success', outcome: 'switched', finishedAt: Date.now() } });
+    expect(reload.hidden).toBe(false);
+    reload.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'reloadAfterSwitch', value: undefined }); expect(dialog.open).toBe(false);
+    render({ ...value, accountSwitch: { ...operation, provider: 'Cursor', status: 'success', outcome: 'switched', finishedAt: Date.now() } });
+    expect(reload.hidden).toBe(true);
   });
   it('filters and searches all four account apps, with native desktop actions and a connection modal', () => {
     const profile = (provider: 'Codex' | 'Cursor' | 'Antigravity', email: string) => ({ id: `${provider}-opaque-id`, provider, label: `${provider} work`, createdAt: 1, identity: { signedIn: true, email, method: `${provider} account` } });

@@ -407,6 +407,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => { 
 el('accounts-refresh').onclick = () => send('accountAction', { action: 'refresh', force: true });
 el('account-switch-view').onclick = showSwitchDialog;
 el('account-switch-close').onclick = hideSwitchDialog;
+el('account-switch-reload').onclick = () => { hideSwitchDialog(); send('reloadAfterSwitch'); };
 el('account-switch-dialog').addEventListener('cancel', event => { event.preventDefault(); hideSwitchDialog(); });
 let accountConnectionPending = false;
 function accountConnection(open: boolean) {
@@ -1041,6 +1042,8 @@ function renderAccountSwitch() {
   if (wasAtBottom) log.scrollTop = log.scrollHeight;
   el('account-switch-duration').textContent = operation.finishedAt ? `Finished in ${Math.max(0.1, (operation.finishedAt - operation.startedAt) / 1000).toFixed(1)}s` : 'You can hide this window while the switch continues.';
   el('account-switch-close').textContent = running ? 'Hide' : 'Close';
+  // A chat-provider switch only reaches the editor extension after it restarts.
+  el('account-switch-reload').hidden = !(operation.status === 'success' && operation.provider && isChatAccount(operation.provider));
   if (operation.id !== observedSwitchId) { observedSwitchId = operation.id; if (running) showSwitchDialog(); }
 }
 const svgNode = <K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string, string | number>) => {

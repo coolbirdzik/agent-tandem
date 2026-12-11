@@ -273,6 +273,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     const restart = 'Restart Extension Host';
     const choice = await vscode.window.showInformationMessage(`${provider} sign-in changed. Restart the extension host so the ${provider} extension uses the current sign-in?`, restart, 'Later');
     if (choice !== restart || disposed) return;
+    await restartExtensionHost();
+  }
+  async function restartExtensionHost() {
     if (chatAbort || reviewing) { await vscode.window.showWarningMessage('Finish the active agent turn, then restart the extension host.'); return; }
     await vscode.commands.executeCommand('workbench.action.restartExtensionHost');
   }
@@ -454,6 +457,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     },
     switch: id => accountManager.action({ action: 'switch', id }),
     resetUsage: () => accountManager.action({ action: 'resetUsage', provider: 'Codex' }),
+    reload: restartExtensionHost,
     open: async page => { await vscode.commands.executeCommand(page === 'dashboard' ? 'agentTandem.openSettings' : 'agentTandem.manageAccounts'); }, report });
   context.subscriptions.push(quickAccounts, accountManager);
   function update() {
@@ -1331,6 +1335,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   });
   register('agentTandem.openExtensionStorage', async () => { settings.open('storage', 'unused'); await vscode.commands.executeCommand('agentTandem.refreshStorage'); return dashboardState(); });
   register('agentTandem.manageAccounts', async () => { settings.open('accounts'); await accountManager.refresh(); return dashboardState(); });
+  register('agentTandem.reloadAfterSwitch', async () => { await restartExtensionHost(); });
   register('agentTandem.accountAction', async value => { await accountManager.action(value); return dashboardState(); });
   register('agentTandem.openStorage', async () => { settings.open('storage'); await vscode.commands.executeCommand('agentTandem.refreshStorage'); return dashboardState(); });
   register('agentTandem.refreshUsageDashboard', async () => {
