@@ -127,14 +127,14 @@ document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => {
     event.preventDefault(); showTab(DASHBOARD_TABS[(next + DASHBOARD_TABS.length) % DASHBOARD_TABS.length]!, true);
   };
 });
-const RANGE_CHIPS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time'], ['custom', 'Custom'], ['cycle-5h', '5-hour cycle'], ['cycle-weekly', 'Weekly cycle']] as const;
+const RANGE_CHIPS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All time'], ['custom', 'Custom'], ['cycle-5h', '5h'], ['cycle-weekly', '7d']] as const;
 function renderRangeChips() {
   const root = el('range-chips'), value = el<HTMLSelectElement>('filter-range').value;
   if (!root.children.length) for (const [key, label] of RANGE_CHIPS) {
     if (key === 'cycle-5h') { const divider = node('span', undefined, 'range-divider'); divider.setAttribute('aria-hidden', 'true'); root.append(divider); }
     const chip = node('button', label, 'range-chip'); chip.type = 'button'; chip.dataset.range = key;
     if (key.startsWith('cycle-')) {
-      chip.title = 'Usage of one account between its quota resets';
+      chip.title = `${key === 'cycle-5h' ? '5-hour' : 'Weekly'} quota cycle: usage of one account between its quota resets`;
       const icon = node('span', undefined, 'codicon codicon-history'); icon.setAttribute('aria-hidden', 'true'); chip.prepend(icon);
     }
     chip.onclick = () => { const select = el<HTMLSelectElement>('filter-range'); if (select.value !== key) { select.value = key; select.dispatchEvent(new Event('change')); } };
@@ -636,12 +636,55 @@ el<HTMLSelectElement>('default-grouping').onchange = () => {
   const grouping = el<HTMLSelectElement>('default-grouping').value;
   el<HTMLSelectElement>('filter-group').value = grouping; renderUsage(); send('preferences', { grouping });
 };
+function filtersChanged() { periodLimit = 60; renderUsage(); renderAccounts(); renderQuotaEstimates(); renderQuotaPace(); }
 for (const id of ['filter-provider', 'filter-account', 'filter-model', 'filter-range', 'filter-group', 'filter-from', 'filter-to']) el(id).onchange = () => {
   if (['filter-provider', 'filter-account', 'filter-range'].includes(id)) cycleIndex = 0;
   if (id === 'filter-account') el<HTMLSelectElement>('filter-provider').value = '';
   // A cycle belongs to one account, so all accounts return to a calendar range.
   if (id === 'filter-account' && !el<HTMLSelectElement>(id).value && cycleWindow()) el<HTMLSelectElement>('filter-range').value = 'today';
-  periodLimit = 60; renderUsage(); renderAccounts(); renderQuotaEstimates(); renderQuotaPace();
+  filtersChanged();
+};
+/** The account picker and account cards share one path: an account, every account of one provider, or everything. */
+function selectScope(accountId: string, provider: ConversationProvider | '' = '') {
+  const accountSelect = el<HTMLSelectElement>('filter-account'), providerSelect = el<HTMLSelectElement>('filter-provider');
+  if (accountSelect.value === accountId && providerSelect.value === provider) return;
+  accountSelect.value = accountId; providerSelect.value = provider; cycleIndex = 0;
+  // A cycle belongs to one account, so all accounts return to a calendar range.
+  if (!accountId && !provider && cycleWindow()) el<HTMLSelectElement>('filter-range').value = 'today';
+  filtersChanged();
+}
+/** One picker scopes the whole dashboard: everything, every account of one provider, or one account. */
+const PROVIDER_SCOPE = 'provider:';
+const UNKNOWN_SCOPE = 'unknown:';
+function renderScopeOptions(choices: Array<[string, AccountChoice]>, providers: ReadonlySet<ConversationProvider>, unknownProviders: ReadonlySet<ConversationProvider>) {
+  const options = [accountOption('')];
+  for (const provider of ['Codex', 'Claude'] as const) {
+    // A provider with only unattributed history still gets its option, which replaces the old Provider filter.
+    const accounts = choices.filter(([, choice]) => choice.provider === provider);
+    if (!accounts.length && !providers.has(provider)) continue;
+    const all = new Option(`All ${providerLabel(provider)}`, `${PROVIDER_SCOPE}${provider}`);
+    all.title = `Every ${providerLabel(provider)} account`; all.dataset.icon = provider.toLowerCase();
+    all.dataset.iconSrc = document.body.dataset[`${all.dataset.icon}Icon`] ?? '';
+    options.push(all, ...accounts.map(([id, choice]) => accountOption(id, choice)));
+    // Account cards split unknown history by provider, so the picker can name the same slice.
+    if (unknownProviders.has(provider)) {
+      const unknown = accountOption(UNKNOWN_ACCOUNT, { title: `Unknown ${providerLabel(provider)} account`, info: 'Unattributed history', sortLabel: '' });
+      unknown.value = `${UNKNOWN_SCOPE}${provider}`; options.push(unknown);
+    }
+  }
+  const unknown = choices.find(([id]) => id === UNKNOWN_ACCOUNT);
+  if (unknown) options.push(accountOption(UNKNOWN_ACCOUNT, unknown[1]));
+  el<HTMLSelectElement>('filter-scope').replaceChildren(...options);
+}
+function syncScope() {
+  const account = el<HTMLSelectElement>('filter-account').value, provider = el<HTMLSelectElement>('filter-provider').value;
+  el<HTMLSelectElement>('filter-scope').value = account === UNKNOWN_ACCOUNT && provider ? `${UNKNOWN_SCOPE}${provider}` : account || (provider ? `${PROVIDER_SCOPE}${provider}` : '');
+}
+el('filter-scope').onchange = () => {
+  const value = el<HTMLSelectElement>('filter-scope').value;
+  if (value.startsWith(PROVIDER_SCOPE)) selectScope('', value.slice(PROVIDER_SCOPE.length) as ConversationProvider);
+  else if (value.startsWith(UNKNOWN_SCOPE)) selectScope(UNKNOWN_ACCOUNT, value.slice(UNKNOWN_SCOPE.length) as ConversationProvider);
+  else selectScope(value);
 };
 el('reset-filters').onclick = () => {
   for (const id of ['filter-provider', 'filter-account', 'filter-model', 'filter-from', 'filter-to']) el<HTMLInputElement>(id).value = '';
@@ -880,12 +923,9 @@ function renderAccountGroups(filters: UsageFilters) {
       if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity remain unknown. Assign history to the account used for these conversations.', 'muted'));
       const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider); actions.append(assign);
     }
-    const open = node('button', selected ? 'Viewing usage' : 'View usage'); open.disabled = selected;
-    open.onclick = () => {
-      el<HTMLSelectElement>('filter-provider').value = group.provider; el<HTMLSelectElement>('filter-model').value = '';
-      renderUsage(); el<HTMLSelectElement>('filter-account').value = id;
-      renderUsage(); renderAccounts(); renderQuotaEstimates(); renderQuotaPace(); el('dashboard').scrollIntoView?.({ block: 'start' });
-    };
+    const open = node('button', 'View usage');
+    // Unknown history is grouped per provider here, so it keeps its provider; a known account implies one.
+    open.onclick = () => { selectScope(id, group.account ? '' : group.provider); el('dashboard').scrollIntoView?.({ block: 'start' }); };
     open.classList.add('account-group-open'); actions.prepend(open); item.append(actions); root.append(item);
   }
   if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) if (!isChatAccount(profile.provider)) {
@@ -1367,10 +1407,9 @@ function renderUsage() {
   const window = cycleWindow(), target = window ? cycleAccount() : undefined;
   if (target) el<HTMLSelectElement>('filter-provider').value = target.provider;
   el<HTMLSelectElement>('filter-group').disabled = !!window;
-  // A specific account already implies its provider, so the Provider filter is hidden and must not narrow the account list.
+  // A specific account already implies its provider, so a pinned account ignores the Provider filter.
   const pickedAccount = el<HTMLSelectElement>('filter-account').value, accountPinned = !!pickedAccount && pickedAccount !== UNKNOWN_ACCOUNT;
   const provider = (accountPinned && !window ? '' : el<HTMLSelectElement>('filter-provider').value) as ConversationProvider | '', modelSelect = el<HTMLSelectElement>('filter-model');
-  const pickerProvider = accountPinned || target ? '' : provider;
   const accountSelect = el<HTMLSelectElement>('filter-account'), previousAccount = accountSelect.value;
   const accounts = new Map<string, AccountChoice>();
   const choice = (account: UsageAccount, label?: string): AccountChoice => ({
@@ -1378,28 +1417,30 @@ function renderUsage() {
     info: account.organization || account.nativeAccountId || (!label || label === account.email ? account.method : account.email),
     sortLabel: `${label === undefined ? '' : `${label} · `}${usageAccountLabel(account)} · ${account.provider}`,
   });
-  for (const row of state.data?.days ?? []) if (!pickerProvider || row.provider === pickerProvider) {
+  for (const row of state.data?.days ?? []) {
     const id = row.account?.id ?? UNKNOWN_ACCOUNT;
     accounts.set(id, row.account ? choice(row.account) : { title: 'Unknown account', info: 'Unattributed history', sortLabel: 'Unknown account' });
   }
-  for (const agent of ['Codex', 'Claude'] as const) if (!pickerProvider || agent === pickerProvider) {
+  for (const agent of ['Codex', 'Claude'] as const) {
     const account = usageAccount(agent, state.accounts?.[agent]?.account);
     if (account) accounts.set(account.id, choice(account));
   }
-  for (const profile of state.managedAccounts ?? []) if (isChatAccount(profile.provider) && (!pickerProvider || profile.provider === pickerProvider)) {
+  for (const profile of state.managedAccounts ?? []) if (isChatAccount(profile.provider)) {
     const account = usageAccount(profile.provider, profile.status?.account || profile.identity);
     if (account) accounts.set(account.id, choice(account, profile.label));
   }
   const accountOptions = [...accounts].sort((a, b) => a[1].sortLabel.localeCompare(b[1].sortLabel));
-  const nextAccountSignature = JSON.stringify(accountOptions);
+  const usedProviders = new Set((state.data?.days ?? []).map(row => row.provider)), unknownProviders = new Set((state.data?.days ?? []).filter(row => !row.account).map(row => row.provider));
+  const nextAccountSignature = JSON.stringify([accountOptions, [...usedProviders].sort(), [...unknownProviders].sort()]);
   if (accountSignature !== nextAccountSignature) {
     accountSignature = nextAccountSignature;
     accountSelect.replaceChildren(accountOption(''), ...accountOptions.map(([id, details]) => accountOption(id, details)));
     accountSelect.value = accounts.has(previousAccount) ? previousAccount : '';
+    renderScopeOptions(accountOptions, usedProviders, unknownProviders);
   }
   if (target && accounts.has(target.id)) accountSelect.value = target.id;
   const accountId = accountSelect.value;
-  el('filter-provider').closest('label')!.hidden = !!accountId && accountId !== UNKNOWN_ACCOUNT;
+  syncScope();
   const models = [...new Set(state.data?.days.filter(row => (!provider || row.provider === provider) && (!accountId || (row.account?.id ?? UNKNOWN_ACCOUNT) === accountId)).map(row => row.model) ?? [])].sort();
   const signature = JSON.stringify(models);
   if (modelSignature !== signature) {
@@ -1536,6 +1577,7 @@ function renderStorageHistories(storage: UsageDashboardState['storage']) {
     const copy = node('span', undefined, 'storage-history-copy');
     const detail = group.kind === 'tracking' ? `${group.count ? `Baseline and ${plural(group.count, 'restore point')} · ` : ''}Deleting stops change tracking for this project · Last saved` : `${group.kind === 'undo' ? 'Restore backup' : `${group.count} message checkpoint${group.count === 1 ? '' : 's'}`} · Last saved`;
     copy.append(node('strong', group.label), node('small', group.project), node('small', `${detail} ${new Date(group.updatedAt).toLocaleString()}`));
+    if (group.missingFiles) copy.append(node('small', `Incomplete history · ${plural(group.missingFiles, 'snapshot file')} missing`));
     const bytes = node('span', fileSize(group.reclaimable), 'storage-history-size'); bytes.append(node('small', `of ${fileSize(group.bytes)} referenced`));
     bytes.title = 'Space freed by deleting only this history. Data shared with other history or Review stays; deleting those together can free more.';
     row.append(checkbox, copy, bytes); list.append(row);
@@ -1576,6 +1618,10 @@ function renderStorageHistories(storage: UsageDashboardState['storage']) {
         el('storage-history-plan-heading').textContent = 'Clear saved review data';
         el('storage-history-delete-label').textContent = 'Clear saved review data';
         el('storage-history-impact').textContent = 'Permanently removes saved comparisons and revert Undo for the projects below, plus all message checkpoints and restore backups. These changes can no longer be reverted from Review. Change tracking stops. Workspace files, chat messages and recorded demos are kept. Recent captures and data still referenced elsewhere are kept.';
+      }
+      if (preview.recentSnapshots) {
+        const recent = preview.recentSnapshots;
+        el('storage-history-impact').append(document.createTextNode(` The file copies required by ${plural(recent.count, 'recent snapshot')} stay protected for at least 10 minutes, including with Clean all. If unused, they can be removed by running cleanup again after ${new Date(recent.eligibleAt).toLocaleTimeString()}.`));
       }
     }
     const owners = el('storage-history-plan-groups'); owners.replaceChildren();
@@ -1918,6 +1964,9 @@ function renderStorage(storage: UsageDashboardState['storage']) {
   renderStorageStatus(storage);
   const error = storage?.error ?? storage?.cleanupBlocked;
   el('storage-error').hidden = !error; el('storage-error').textContent = error ?? '';
+  const missing = storage?.missingBlobs ?? 0;
+  el('storage-warning').hidden = !missing;
+  el('storage-warning').textContent = missing ? `${plural(missing, 'saved snapshot file')} already missing. Some saved comparisons or restore points may be incomplete. Cleanup can continue; remaining referenced files are kept. Choose the affected restore history to remove it.` : '';
   previewCleanup.disabled = busy || !!error || !!storage?.historyPlan?.kinds || !storage?.cleanable?.files;
   el<HTMLButtonElement>('storage-clean-all').disabled = busy || !!error || !!storage?.historyPlan?.kinds || (!storage?.histories?.length && !storage?.cleanable?.files);
   const totals = el('storage-totals'); totals.replaceChildren();
@@ -1974,7 +2023,7 @@ function renderDataPolicies(value: UsageDashboardState) {
   rows.push({
     key: 'review', title: 'Review snapshots', bytes: size('Review snapshots & tracking'),
     chip: auto?.error ? 'Cleanup blocked' : auto?.enabled ? 'Cleaned automatically' : 'Automatic cleanup off', tone: auto?.error ? 'protected' : auto?.enabled ? 'auto' : 'choice',
-    text: 'Copies of your files that let you review, accept and undo agent changes. Ones nothing needs any more, for example after you accept changes, are removed once they are an hour old. Change tracking keeps a full copy of each tracked project, which only Clean all removes. Pending review is kept unless you also choose to clear it.',
+    text: 'Copies of your files that let you review, accept and undo agent changes. Ones nothing needs any more, for example after you accept changes, are removed once they are an hour old. Change tracking keeps a full copy of each tracked project, which only Clean all removes. Pending review is kept unless you also choose to clear it. Captures less than 10 minutes old and their required file copies stay protected even with Clean all; run cleanup again after that time if they are unused.',
     facts: [
       unused ? (unused.bytes ? `${fileSize(unused.bytes)} unused right now` : 'Nothing unused right now') : 'Measuring…',
       ...(tracked ? [`${fileSize(tracked)} kept by change tracking in ${plural(tracking.length, 'project')} · Clean all frees it and stops tracking`] : []),

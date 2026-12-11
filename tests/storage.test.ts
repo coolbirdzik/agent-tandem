@@ -12,7 +12,7 @@ import { withStorageLock } from '../src/core/storage-lock';
 
 vi.mock('node:fs/promises', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...fs, unlink: vi.fn(fs.unlink) };
+  return { ...fs, unlink: vi.fn(fs.unlink), readFile: vi.fn(fs.readFile) };
 });
 
 const folders: string[] = [];
@@ -62,6 +62,22 @@ describe('Snapshot storage management', () => {
     expect(review.revision).not.toBe(reverted.revision);
     expect(await readFile(path.join(f.project, 'source.ts'))).toEqual(before);
     expect((await f.manager.inspect()).retainedReviews).toEqual([]);
+  });
+  it('explains recent captures kept by Clean all and removes them once the publication grace expires', async () => {
+    const f = await fixture(), old = await f.orphan(); await f.age();
+    const recent = await f.orphan(f.reviews.history, 'recent unpublished capture');
+    const preview = await f.manager.previewReviewCleanup('all');
+    expect(preview.recentSnapshots?.count).toBe(1);
+    expect(preview.recentSnapshots!.eligibleAt).toBeGreaterThan(Date.now());
+    expect(preview.files.some(file => file.relative.endsWith(`${old.id}.json`))).toBe(true);
+    expect(preview.files.some(file => file.relative.endsWith(`${recent.id}.json`) || file.relative.endsWith(recent.blob))).toBe(false);
+    expect(await f.manager.deleteHistory(preview)).toMatchObject({ removed: 2, skipped: 0, failures: [] });
+    expect(await f.reviews.history.readBlob(recent.blob)).toBeTruthy();
+    await f.age();
+    const retry = await f.manager.previewReviewCleanup('all');
+    expect(retry.recentSnapshots).toBeUndefined();
+    expect(await f.manager.deleteHistory(retry)).toMatchObject({ removed: 2, skipped: 0, failures: [] });
+    expect((await f.manager.inspect()).cleanable).toEqual({ files: 0, bytes: 0 });
   });
   it('rejects changed review metadata and active captures after a discard preview', async () => {
     const f = await fixture(); await f.reviews.begin(f.project, 'pending');
@@ -419,6 +435,51 @@ describe('Snapshot storage management', () => {
     const record = path.join(f.root, 'checkpoints', `${'a'.repeat(64)}.json`); await writeFile(record, '{broken');
     expect((await f.manager.inspect()).cleanupBlocked).toContain('unreadable metadata'); await expect(f.manager.preview()).rejects.toThrow('unreadable metadata');
     await writeFile(record, JSON.stringify([{ id: randomUUID(), snapshot: randomUUID() }])); await expect(f.manager.preview()).rejects.toThrow('referenced snapshot is missing');
+  });
+  it('cleans unrelated garbage with missing protected payloads, keeping review, Undo and shared history intact', async () => {
+    const f = await fixture(); await f.reviews.initializeExternalTracking(f.project);
+    await f.reviews.begin(f.project, 'pending');
+    await writeFile(path.join(f.project, 'source.ts'), 'pending edits\n');
+    const pending = await f.reviews.finish(f.project, 'pending');
+    const kept = pending.files[0]!.after!, lost = pending.files[0]!.before!;
+    await unlink(path.join(f.reviews.history.directory, 'blobs', lost));
+    const point = await f.orphan(f.reviews.history, 'checkpoint content');
+    await writeFile(point.file, JSON.stringify({ id: point.id, files: { 'lost.ts': lost, 'shared.ts': kept, 'saved.ts': point.blob } }));
+    await f.checkpoints.record(f.project, 'Codex:damaged', ['message'], point.id);
+    await f.checkpoints.saveUndo(f.project, point.id);
+    const unused = await f.orphan(); await f.age();
+    const summary = await f.manager.inspectAndPreview({ kinds: ['unused'] });
+    expect(summary.cleanupBlocked).toBeUndefined(); expect(summary.missingBlobs).toBe(1);
+    expect(summary.histories!.filter(history => history.kind !== 'tracking').every(history => history.missingFiles === 1)).toBe(true);
+    expect(summary.historyPlan.files.map(file => file.relative).sort()).toEqual([
+      `reviews/history/snapshots/${unused.id}.json`, `reviews/history/blobs/${unused.blob}`,
+    ].sort());
+    expect(await f.manager.deleteHistory(summary.historyPlan)).toMatchObject({ removed: 2, skipped: 0, failures: [] });
+    expect((await f.reviews.read(f.project)).files).toEqual(pending.files);
+    expect((await f.manager.autoCleanReview()).failures).toEqual([]);
+    expect(await f.reviews.history.readBlob(kept)).toEqual(Buffer.from('pending edits\n'));
+    const plan = await f.manager.previewKindCleanup(['checkpoints', 'undo', 'tracking']);
+    expect(await f.manager.deleteHistory(plan)).toMatchObject({ checkpointsRemoved: 2, trackingStopped: 1, failures: [] });
+    await expect(lstat(point.file)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(path.join(f.reviews.history.directory, 'blobs', point.blob))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await f.reviews.history.readBlob(kept)).toBeTruthy();
+    expect((await f.manager.inspect()).missingBlobs).toBe(1);
+    const discard = await f.manager.inspectAndPreview({ review: 'discard' });
+    expect(await f.manager.deleteHistory(discard.historyPlan)).toMatchObject({ failures: [] });
+    expect((await f.manager.inspect()).missingBlobs).toBe(0);
+    expect(await readFile(path.join(f.project, 'source.ts'), 'utf8')).toBe('pending edits\n');
+  });
+  it('does not parse old garbage and reads kept metadata once per preview, without caching across scans', async () => {
+    const f = await fixture(), old = await f.orphan(); await f.age();
+    const kept = await f.orphan(f.reviews.history, 'recent capture');
+    vi.mocked(readFile).mockClear();
+    const summary = await f.manager.inspectAndPreview({ unused: true });
+    const reads = (file: string) => vi.mocked(readFile).mock.calls.filter(args => String(args[0]) === file).length;
+    expect(reads(old.file)).toBe(0); expect(reads(kept.file)).toBe(1);
+    expect(summary.plan.files.some(file => file.relative.endsWith(`${old.id}.json`))).toBe(true);
+    await writeFile(kept.file, '{broken');
+    await expect(f.manager.preview()).rejects.toThrow('unreadable metadata');
+    expect(await readFile(old.file, 'utf8')).toContain(old.id);
   });
   it('rejects linked storage folders and serializes cleanup with other snapshot operations', async () => {
     const f = await fixture(); await f.orphan(); await f.age(); const plan = await f.manager.preview();

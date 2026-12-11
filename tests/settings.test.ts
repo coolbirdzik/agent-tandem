@@ -19,6 +19,10 @@ const render = (state = value) => window.dispatchEvent(new MessageEvent('message
 /** The cycle table sits under the chart: one column per cycle, oldest first, so the latest cycle is the last cell of a row. */
 const cycleCells = (root: ParentNode, field: string) => [...root.querySelectorAll<HTMLElement>(`.quota-cycle-cell[data-field="${field}"]`)];
 const latestCell = (root: ParentNode, field: string) => cycleCells(root, field).at(-1)!;
+function pickScope(value: string) {
+  document.querySelector<HTMLButtonElement>('#filter-scope-trigger')!.click();
+  [...document.querySelectorAll<HTMLElement>('#filter-scope-options [role=option]')].find(option => option.dataset.value === value)!.click();
+}
 function choose(id: string, value: string) { const element = document.getElementById(id) as HTMLSelectElement; element.value = value; element.dispatchEvent(new Event('change')); }
 beforeEach(async () => {
   vi.resetModules(); postMessage.mockClear(); getState.mockReset(); setState.mockReset();
@@ -357,6 +361,12 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#storage-history-plan-heading')!.textContent).toBe('Clean all review snapshots & tracking');
     expect(document.querySelector('#storage-history-impact')!.textContent).toContain('Change tracking stops in 1 project');
     expect(document.querySelector('#storage-history-impact')!.textContent).toContain('Pending review and its revert Undo stay protected');
+    const eligibleAt = Date.now() + 600_000;
+    render({ ...value, storage: { ...storage, historyPlan: { ...historyPlan, token: 'recent', reviewScope: 'all', histories, records: [], recentSnapshots: { count: 1, eligibleAt } } } });
+    expect(document.querySelector('#storage-history-impact')!.textContent).toContain('1 recent snapshot');
+    expect(document.querySelector('#storage-history-impact')!.textContent).toContain('at least 10 minutes, including with Clean all');
+    expect(document.querySelector('#storage-history-impact')!.textContent).toContain(new Date(eligibleAt).toLocaleTimeString());
+    render({ ...value, storage: { ...storage, historyPlan: { ...historyPlan, token: 'all', reviewScope: 'all', histories, records: [{ relative: 'reviews/one.json', digest: 'one', ids: [] }] } } });
     const discard = document.querySelector<HTMLInputElement>('#storage-history-discard-box')!;
     expect(document.querySelector<HTMLElement>('#storage-history-discard')!.hidden).toBe(false); expect(discard.checked).toBe(false);
     expect(document.querySelector('#storage-history-discard')!.textContent).toContain('7 saved comparisons in 1 project');
@@ -526,6 +536,23 @@ describe('Settings usage dashboard', () => {
     click(1, true); expect(selected()).toEqual(['history-2', 'history-3']);
     document.querySelector<HTMLButtonElement>('#storage-history-preview')!.click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewHistoryDeletion', value: { ids: ['history-2', 'history-3'] } });
+  });
+  it('warns about incomplete snapshots while keeping cleanup and damaged history selection available', () => {
+    const storage = { status: 'ready' as const, root: '/extension', missingBlobs: 2, cleanable: { files: 3, bytes: 100 }, histories: [{
+      id: 'damaged', projectId: 'repo', project: '/repo', label: 'Incomplete checkpoint', kind: 'checkpoints' as const,
+      count: 1, bytes: 50, reclaimable: 50, createdAt: 1, updatedAt: 2, missingFiles: 2,
+    }] };
+    render({ ...value, storage });
+    const warning = document.querySelector<HTMLElement>('#storage-warning')!;
+    expect(warning.hidden).toBe(false); expect(warning.textContent).toContain('2 saved snapshot files already missing');
+    expect(document.querySelector<HTMLElement>('#storage-error')!.hidden).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('#storage-preview')!.disabled).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('#storage-clean-all')!.disabled).toBe(false);
+    expect(document.querySelector('#storage-histories')!.textContent).toContain('Incomplete history · 2 snapshot files missing');
+    document.querySelector<HTMLInputElement>('#storage-histories input')!.click();
+    document.querySelector<HTMLButtonElement>('#storage-history-preview')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'previewHistoryDeletion', value: { ids: ['damaged'] } });
+    render({ ...value, storage: { ...storage, missingBlobs: 0 } }); expect(warning.hidden).toBe(true);
   });
   it('lists each kind of saved data with who decides its removal, and sends the cleanup actions', () => {
     const categories = [{ label: 'Review snapshots & tracking', bytes: 96 * 1024 ** 2, files: 840 }, { label: 'Message checkpoints & Undo', bytes: 1024 ** 2, files: 12 }, { label: 'Chat attachments', bytes: 28 * 1024 ** 2, files: 18 }, { label: 'Usage & account evidence', bytes: 3 * 1024 ** 2, files: 24 }, { label: 'Preferences & other data', bytes: 300 * 1024 ** 2, files: 2900 }];
@@ -987,13 +1014,15 @@ describe('Settings usage dashboard', () => {
     }
     expect(document.querySelector<HTMLElement>('#account-overview')!.hidden).toBe(true);
     expect(document.querySelector('#account-detail-bar')).toBeNull();
-    expect(document.querySelector('#filter-account-trigger')!.textContent).toContain('Work');
-    expect(document.querySelector('#filter-account-trigger')!.textContent).toContain('Codex');
-    expect(document.querySelector('#filter-account-trigger img')!.getAttribute('src')).toBe('/codex.svg');
-    document.querySelector<HTMLButtonElement>('#filter-account-trigger')!.click();
-    expect(document.activeElement?.id).toBe('filter-account-options');
-    document.querySelector<HTMLElement>('#filter-account-options [data-value=""]')!.click();
-    expect(document.activeElement?.id).toBe('filter-account-trigger');
+    // One picker on the pinned tab bar names the account in view and offers every scope.
+    const scope = document.querySelector<HTMLSelectElement>('#filter-scope')!;
+    expect([...scope.options].map(option => option.text)).toEqual(['All accounts', 'All Codex', 'one@test', 'Work']);
+    expect(scope.value).toBe(second.account.id);
+    expect(document.querySelector('#filter-scope-trigger')!.textContent).toContain('Work');
+    expect(document.querySelector('#filter-scope-trigger img')!.getAttribute('src')).toBe('/codex.svg');
+    expect(document.querySelector('.dashboard-toolbar #account-picker')).not.toBeNull();
+    pickScope('');
+    expect(document.activeElement?.id).toBe('filter-scope-trigger');
     expect(document.querySelector<HTMLSelectElement>('#filter-account')!.value).toBe('');
     expect(document.querySelector<HTMLElement>('#account-overview')!.hidden).toBe(false);
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('300');
@@ -1057,7 +1086,7 @@ describe('Settings usage dashboard', () => {
     render();
     const chips = [...document.querySelectorAll<HTMLButtonElement>('#range-chips [data-range]')];
     expect(chips.map(chip => chip.dataset.range)).toEqual(['today', 'yesterday', 'week', 'month', 'year', 'all', 'custom', 'cycle-5h', 'cycle-weekly']);
-    expect(chips.find(chip => chip.dataset.range === 'cycle-5h')!.textContent).toBe('5-hour cycle');
+    expect(chips.find(chip => chip.dataset.range === 'cycle-5h')!.textContent).toBe('5h');
     expect(chips.find(chip => chip.dataset.range === 'cycle-5h')!.querySelector('.quota-window-badge')).toBeNull();
     expect(chips.find(chip => chip.getAttribute('aria-pressed') === 'true')!.dataset.range).toBe('today');
     chips.find(chip => chip.dataset.range === 'month')!.click();
@@ -1100,7 +1129,7 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#cycle-meta')!.textContent).toContain('2 of 2 recorded');
     expect(document.querySelector<HTMLButtonElement>('#cycle-prev')!.disabled).toBe(true);
     document.querySelector<HTMLButtonElement>('#cycle-current')!.click(); expect(document.querySelector('#cycle-meta')!.textContent).toContain('Current');
-    postMessage.mockClear(); document.querySelector<HTMLElement>('#filter-account-options [data-value=""]')!.click();
+    postMessage.mockClear(); pickScope('');
     expect(document.querySelector<HTMLSelectElement>('#filter-range')!.value).toBe('today');
     expect(postMessage).toHaveBeenCalledWith({ type: 'usageWindow', value: null });
     expect(document.querySelector<HTMLElement>('#cycle-bar')!.hidden).toBe(true);
@@ -1118,10 +1147,10 @@ describe('Settings usage dashboard', () => {
     ] };
     render(fixture); choose('filter-account', codex.id); choose('filter-range', range);
     const accountSelect = document.querySelector<HTMLSelectElement>('#filter-account')!, providerSelect = document.querySelector<HTMLSelectElement>('#filter-provider')!;
-    expect(providerSelect.closest('label')!.hidden).toBe(true);
+    expect(providerSelect.closest<HTMLElement>('[hidden]')).not.toBeNull();
     expect([...accountSelect.options].map(option => option.value)).toContain(claude.id);
     postMessage.mockClear();
-    [...document.querySelectorAll<HTMLElement>('#filter-account-options [role=option]')].find(option => option.dataset.value === claude.id)!.click();
+    pickScope(claude.id);
     expect(document.querySelector<HTMLSelectElement>('#filter-range')!.value).toBe(range);
     expect(accountSelect.value).toBe(claude.id); expect(providerSelect.value).toBe('Claude');
     expect([...accountSelect.options].map(option => option.value)).toContain(codex.id);
@@ -1130,8 +1159,7 @@ describe('Settings usage dashboard', () => {
     const bucket = label === '5h' ? 'hour' : 'day', day = label === '5h' ? '2026-10-13 12:00' : '2026-10-13';
     render({ ...fixture, usageWindow: { ...request, bucket, days: [{ ...row(day, 'Codex', 'codex-model', 100), account: codex }, { ...row(day, 'Claude', 'claude-model', 700), account: claude }], conversations: [] } });
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('700');
-    expect(document.querySelector('#filter-account-trigger')!.textContent).toContain('claude@test');
-    expect(providerSelect.closest('label')!.hidden).toBe(true);
+    expect(document.querySelector('#filter-scope-trigger')!.textContent).toContain('claude@test');
   });
   it('explains when a cycle has no account or no recorded cycles', () => {
     render({ ...value, accounts: {} }); choose('filter-range', 'cycle-weekly');
@@ -1695,9 +1723,9 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#account-breakdown')!.textContent).toContain('Unknown account');
     const quotaBefore = document.querySelector('#quota-estimates')!.textContent;
     choose('filter-account', one.id);
-    expect(document.querySelector('#filter-account-trigger .dropdown-caption')!.textContent).toBe('one@test.invalid');
-    expect(document.querySelector('#filter-account-trigger .dropdown-description')!.textContent).toContain('Codex');
-    expect(document.querySelector('#filter-account-trigger .dropdown-description')!.textContent).not.toContain('Unattributed history');
+    expect(document.querySelector('#filter-scope-trigger .dropdown-caption')!.textContent).toBe('one@test.invalid');
+    expect(document.querySelector('#filter-scope-trigger .dropdown-description')!.textContent).toContain('Codex');
+    expect(document.querySelector('#filter-scope-trigger .dropdown-description')!.textContent).not.toContain('Unattributed history');
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('200');
     expect(document.querySelector('#period-breakdown')!.textContent).toContain('one-model');
     expect(document.querySelector('#period-breakdown')!.textContent).not.toContain('two-model');
@@ -1712,6 +1740,20 @@ describe('Settings usage dashboard', () => {
     expect((document.querySelector('#filter-account') as HTMLSelectElement).value).toBe('');
     render(); choose('filter-range', 'all'); choose('filter-account', UNKNOWN_ACCOUNT);
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('1,200');
+    // A provider option shows every account of that provider and clears a picked account.
+    pickScope('provider:Codex');
+    expect((document.querySelector('#filter-account') as HTMLSelectElement).value).toBe('');
+    expect((document.querySelector('#filter-provider') as HTMLSelectElement).value).toBe('Codex');
+    expect(document.querySelector('#filter-scope-trigger')!.textContent).toContain('All Codex');
+    // Unknown history from one provider's card keeps that provider, and the picker names that slice.
+    pickScope('');
+    const unknownCard = [...document.querySelectorAll<HTMLElement>('.account-group[data-provider=Claude]')].find(card => card.textContent?.includes('Unknown account'))!;
+    unknownCard.querySelector<HTMLButtonElement>('.account-group-open')!.click();
+    expect((document.querySelector('#filter-account') as HTMLSelectElement).value).toBe(UNKNOWN_ACCOUNT);
+    expect((document.querySelector('#filter-provider') as HTMLSelectElement).value).toBe('Claude');
+    expect((document.querySelector('#filter-scope') as HTMLSelectElement).value).toBe('unknown:Claude');
+    expect(document.querySelector('#filter-scope-trigger')!.textContent).toContain('Unknown Claude Code account');
+    expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('400');
   });
   it('shows skeletons before data arrives, preserves data during refresh and clears loading on an error', () => {
     const dashboard = document.getElementById('dashboard')!;

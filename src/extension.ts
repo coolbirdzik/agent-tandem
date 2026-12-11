@@ -1189,9 +1189,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   register('agentTandem.refreshStorage', () => { void refreshTokenHistory(); return storageAction(async () => { cleanupPlan = undefined; historyDeletionPlan = undefined; return storage.inspect(); }); });
   register('agentTandem.previewStorageCleanup', () => storageAction(async () => {
     historyDeletionPlan = undefined;
-    const summary = await storage.inspect();
-    if (summary.cleanupBlocked) throw new Error(summary.cleanupBlocked);
-    cleanupPlan = await storage.preview(); return { ...summary, plan: cleanupPlan };
+    const summary = await storage.inspectAndPreview({ unused: true });
+    cleanupPlan = summary.plan; return summary;
   }));
   register('agentTandem.previewHistoryDeletion', value => storageAction(async () => {
     if (!value || typeof value !== 'object' || !Array.isArray((value as { ids?: unknown }).ids)) throw new Error('Select saved history to delete.');

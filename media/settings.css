@@ -273,6 +273,7 @@ body[data-sidebar-collapsed=true] { --settings-sidebar-width: 44px; }
 body[data-sidebar-collapsed=true] .settings-page-title { display: none; }
 main { box-sizing: border-box; width: calc(100% - var(--settings-sidebar-width)); max-width: 1440px; margin: 0 auto 0 var(--settings-sidebar-width); padding: 16px; min-width: 0; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+/* The account picker sits on the pinned tab bar, so the scope can change from anywhere on the page. */
 .account-picker { position: relative; flex: 0 1 240px; min-width: 140px; max-width: 280px; }
 .dropdown-trigger { min-height: var(--settings-field-height); border-color: var(--line); }
 .account-picker .dropdown-trigger { padding: 4px var(--tandem-button-icon-padding); }
@@ -848,8 +849,12 @@ html.overlay-scrollbars::-webkit-scrollbar-button, html.overlay-scrollbars *::-w
 .range-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .range-chip .codicon { font-size: 13px; }
 .range-divider { width: 1px; align-self: stretch; margin: 2px 4px; background: var(--line); }
-.filter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(90px, .8fr) auto; align-items: end; gap: 10px; }
-.filter-row label { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 12px; color: var(--muted); }
+.filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.filter-row > .range-chips { flex: 1 1 auto; }
+.filter-controls { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; margin-left: auto; }
+.filter-controls > .tandem-dropdown { width: 170px; min-width: 0; }
+.filter-controls > .tandem-dropdown[data-select=filter-group] { width: 110px; }
+.filter-reset { padding: 4px 6px; }
 .cycle-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--surface); }
 .cycle-copy { flex: 1; min-width: 180px; display: flex; flex-direction: column; }
 .cycle-copy strong { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -868,7 +873,7 @@ html.overlay-scrollbars::-webkit-scrollbar-button, html.overlay-scrollbars *::-w
 .quota-now .dashboard-accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
 .quota-now .dashboard-accounts article, .quota-now .dashboard-accounts article + article { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 @media (max-width: 1000px) { .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filter-bar, .cycle-bar { padding: 12px; } .summary-card { padding: 10px 12px; } }
+@media (max-width: 600px) { .filter-controls { flex-basis: 100%; } .filter-controls > .tandem-dropdown { flex: 1; width: auto; } .filter-bar, .cycle-bar { padding: 12px; } .summary-card { padding: 10px 12px; } }
 @media (max-width: 380px) { .summary-card, .storage-overview-card { padding: 10px; } .summary-card strong, .storage-overview-card > strong { font-size: 20px; } .cycle-copy { min-width: 0; } }
 
 .banked-reset { position: relative; }

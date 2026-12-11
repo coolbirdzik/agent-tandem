@@ -8,6 +8,16 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Changed
+
+- The Dashboard filters are more compact. One account picker on the pinned tab bar replaces the Provider and Account dropdowns, so you can change it without scrolling back up. Choose all accounts, all accounts of one provider, one account or unknown history. **View usage** on an account card selects the same scope in the picker. Date ranges use shorter labels (**5h** and **7d** for quota cycles), and Model, grouping and reset share the date row.
+
+### Fixed
+
+- Storage cleanup continues when saved snapshots have missing content, reports incomplete history, and keeps all remaining referenced files. Incomplete restore history can still be selected for deletion.
+- Cleanup previews open faster in large stores by skipping unused snapshot contents and reusing metadata within each scan.
+- **Clean all review data** explains when recent snapshots remain protected for 10 minutes and shows when to retry cleanup for them.
+
 ## [0.1.60] - 2026-12-10
 
 ### Fixed

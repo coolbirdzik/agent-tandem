@@ -29,6 +29,8 @@ export interface StoredHistory {
    * (`count`), which share the baseline's snapshots and so can only free space together.
    */
   count: number; bytes: number; reclaimable: number; createdAt: number; updatedAt: number;
+  /** Missing payloads are reported separately; the remaining referenced files stay protected. */
+  missingFiles?: number;
 }
 export interface HistoryDeletionPlan extends CleanupPlan {
   histories: StoredHistory[];
@@ -39,6 +41,8 @@ export interface HistoryDeletionPlan extends CleanupPlan {
   /** One-click presets limited to Review history; demo snapshots are never included. */
   reviewScope?: 'accepted' | 'all' | 'discard';
   discardedReviews?: { project: string; files: number; undo: number }[];
+  /** Captures still inside the cross-window publication grace period and excluded from this preview. */
+  recentSnapshots?: { count: number; eligibleAt: number };
 }
 export const CLEANUP_KINDS = ['checkpoints', 'undo', 'tracking', 'unused'] as const;
 export type CleanupKind = typeof CLEANUP_KINDS[number];
@@ -93,6 +97,7 @@ export interface StorageState {
   status: 'idle' | 'loading' | 'ready' | 'cleaning' | 'error'; root: string; total?: number;
   categories?: { label: string; bytes: number; files: number }[];
   cleanable?: { bytes: number; files: number }; cleanupBlocked?: string; error?: string;
+  missingBlobs?: number;
   plan?: CleanupPlan; result?: CleanupResult; progress?: StorageProgress;
   histories?: StoredHistory[]; historyPlan?: HistoryDeletionPlan; historyResult?: HistoryDeletionResult;
   retainedReviews?: { project: string; files: number; undo: number; bytes: number }[];
@@ -127,6 +132,9 @@ const category = (name: string) => name.startsWith('reviews/') ? 'Review snapsho
 
 export class StorageManager {
   constructor(readonly root: string) {}
+  // Inventory entries belong to one locked scan. Reuse its parsed metadata across summary, preview and
+  // revalidation, but never across a new inventory (even if a file kept the same size and timestamp).
+  private metadata = new WeakMap<StoredFile, Promise<any>>();
   private async inventory(): Promise<StoredFile[]> {
     const result: StoredFile[] = [];
     const walk = async (directory: string, prefix: string) => {
@@ -165,8 +173,12 @@ export class StorageManager {
   }
   private async json(file: StoredFile): Promise<any> {
     if (file.bytes > maxMetadataBytes) throw new Error(`Storage metadata exceeds the cleanup limit: ${file.relative}`);
-    try { return JSON.parse(await readFile(path.join(this.root, file.relative), 'utf8')); }
-    catch { throw new Error(`Cleanup blocked by unreadable metadata: ${file.relative}`); }
+    let value = this.metadata.get(file);
+    if (!value) {
+      value = readFile(path.join(this.root, file.relative), 'utf8').then(text => JSON.parse(text)).catch(() => { throw new Error(`Cleanup blocked by unreadable metadata: ${file.relative}`); });
+      this.metadata.set(file, value);
+    }
+    return value;
   }
   /** Snapshots and blobs a project's Review state keeps: tracking baseline (unless `tracking` is false), active capture, pending changes and revert Undo. */
   private async reviewReferences(file: StoredFile, snapshots: Set<string>, blobs: Set<string>, override?: unknown, tracking = true) {
@@ -190,7 +202,7 @@ export class StorageManager {
     }
     return value as { project: string; external?: string; externalCapturedAt?: number };
   }
-  private async candidates(files: StoredFile[], now: number, overrides = new Map<string, unknown>(), released = new Set<string>(), selectedOnly = false, minAge = grace): Promise<StoredFile[]> {
+  private async candidates(files: StoredFile[], now: number, overrides = new Map<string, unknown>(), released = new Set<string>(), selectedOnly = false, minAge = grace, missing = new Set<string>()): Promise<StoredFile[]> {
     const snapshots = { review: new Set<string>(), demo: new Set<string>() }, blobs = { review: new Set<string>(), demo: new Set<string>() };
     for (const file of files) {
       if (reviewFile.test(file.relative)) await this.reviewReferences(file, snapshots.review, blobs.review, overrides.get(file.relative));
@@ -209,13 +221,23 @@ export class StorageManager {
         }
       } else if (/^(reviews|checkpoints)\/[^/]+\.json$/.test(file.relative)) throw new Error(`Unrecognized reference metadata: ${file.relative}`);
     }
-    const removable: StoredFile[] = [], manifests = new Map<string, { file: StoredFile; scope: 'review' | 'demo'; info: ManifestInfo }>();
+    const removable: StoredFile[] = [], manifests = new Map<string, { file: StoredFile; scope: 'review' | 'demo' }>();
+    const infos = new Map<string, Promise<ManifestInfo>>();
+    const infoOf = (key: string) => {
+      let info = infos.get(key);
+      if (!info) {
+        const { file } = manifests.get(key)!;
+        info = this.json(file).then(value => manifestInfo(value, key.slice(key.indexOf(':') + 1), file.relative));
+        infos.set(key, info);
+      }
+      return info;
+    };
     for (const file of files) {
       const match = /^(reviews\/history\/)?snapshots\/([^/]+)\.json$/.exec(file.relative);
       if (!match) continue;
       const scope = match[1] ? 'review' : 'demo', id = match[2]!;
       if (!uuid.test(id)) throw new Error(`Invalid snapshot filename: ${file.relative}`);
-      manifests.set(`${scope}:${id}`, { file, scope, info: manifestInfo(await this.json(file), id, file.relative) });
+      manifests.set(`${scope}:${id}`, { file, scope });
     }
     for (const scope of ['review', 'demo'] as const) for (const id of snapshots[scope]) if (!manifests.has(`${scope}:${id}`)) throw new Error('A referenced snapshot is missing. Repair storage before cleanup.');
     // Referenced and recent manifests need every entry. Others stay unless they are candidates for removal.
@@ -231,21 +253,24 @@ export class StorageManager {
     // be restored, so there is nothing left to protect for it: it stays where it is and cleanup carries on.
     const damaged = new Set<string>();
     for (const key of [...kept]) {
-      const { scope, info } = manifests.get(key)!;
+      const { scope } = manifests.get(key)!, info = await infoOf(key);
       if (!info.base) continue;
       const base = manifests.get(`${scope}:${info.base}`);
       if (!base) { damaged.add(key); continue; }
-      if (base.info.base) throw new Error(`Invalid snapshot: ${base.file.relative}`);
+      if ((await infoOf(`${scope}:${info.base}`)).base) throw new Error(`Invalid snapshot: ${base.file.relative}`);
       kept.add(`${scope}:${info.base}`); bases.add(`${scope}:${info.base}`);
     }
     const blobFiles = new Set(files.map(file => file.relative)), blobPath = (scope: 'review' | 'demo', id: string) => `${scope === 'review' ? 'reviews/history/' : ''}blobs/${id}`;
-    for (const [key, { file, scope, info }] of manifests) {
+    for (const [key, { file, scope }] of manifests) {
       if (!kept.has(key)) { removable.push(file); continue; }
+      const info = await infoOf(key);
       if (!info.base && bases.has(key) && !needed.has(key)) continue;
-      const base = info.base ? manifests.get(`${scope}:${info.base}`)?.info : undefined;
+      const base = info.base && manifests.has(`${scope}:${info.base}`) ? await infoOf(`${scope}:${info.base}`) : undefined;
       for (const blob of neededBlobs(info, base)) if (!damaged.has(key) || blobFiles.has(blobPath(scope, blob))) blobs[scope].add(blob);
     }
-    for (const scope of ['review', 'demo'] as const) for (const id of blobs[scope]) if (!blobFiles.has(blobPath(scope, id))) throw new Error('A protected snapshot blob is missing. Repair storage before cleanup.');
+    // An absent payload cannot be deleted. Keep its reference and every surviving sibling, and let unrelated
+    // garbage be collected. Missing bytes must never make all storage permanently impossible to clean.
+    for (const scope of ['review', 'demo'] as const) for (const id of blobs[scope]) if (!blobFiles.has(blobPath(scope, id))) missing.add(blobPath(scope, id));
     for (const file of files) {
       const match = /^(reviews\/history\/)?blobs\/([a-f0-9]{64})$/.exec(file.relative);
       if (match && (released.has(file.relative) || (!selectedOnly && now - file.modified >= minAge)) && !blobs[match[1] ? 'review' : 'demo'].has(match[2]!)) removable.push(file);
@@ -333,7 +358,8 @@ export class StorageManager {
     for (const id of reviewSnapshots) for (const relative of await manifestBlobs(id)) kept.add(relative);
     for (const group of groups.values()) for (const relative of group.paths) owners.set(relative, (owners.get(relative) ?? 0) + 1);
     for (const group of groups.values()) for (const relative of group.paths) {
-      const file = byPath.get(relative); if (!file) throw new Error('A protected snapshot blob is missing. Repair storage before cleanup.');
+      const file = byPath.get(relative);
+      if (!file) { group.history.missingFiles = (group.history.missingFiles ?? 0) + 1; continue; }
       group.history.bytes += file.bytes;
       if (owners.get(relative) === 1 && !kept.has(relative)) group.history.reclaimable += file.bytes;
     }
@@ -390,16 +416,25 @@ export class StorageManager {
       plan.files = await this.candidates(inventory, Date.now(), overrides, released);
     }
     const files = plan.files.filter(file => file.relative.startsWith('reviews/history/'));
-    return { ...plan, files, bytes: files.reduce((sum, file) => sum + file.bytes, 0), reviewScope: scope };
+    const removing = new Set(files.map(file => file.relative)), now = Date.now();
+    const recent = inventory.filter(file => /^reviews\/history\/snapshots\/[a-f0-9-]{36}\.json$/i.test(file.relative) && now - file.modified < grace && !removing.has(file.relative));
+    return { ...plan, files, bytes: files.reduce((sum, file) => sum + file.bytes, 0), reviewScope: scope,
+      recentSnapshots: recent.length ? { count: recent.length, eligibleAt: recent.reduce((latest, file) => Math.max(latest, file.modified), 0) + grace } : undefined };
   }
   /**
    * The Storage summary and a deletion preview from one scan of the data folder. With 160,000 snapshot files each
    * scan takes seconds, and showing a preview used to scan twice. Unreadable metadata blocks the preview.
    */
-  async inspectAndPreview(request: { history: unknown } | { kinds: unknown } | { review: unknown }): Promise<StorageState & { historyPlan: HistoryDeletionPlan }> {
+  async inspectAndPreview(request: { unused: true }): Promise<StorageState & { plan: CleanupPlan }>;
+  async inspectAndPreview(request: { history: unknown } | { kinds: unknown } | { review: unknown }): Promise<StorageState & { historyPlan: HistoryDeletionPlan }>;
+  async inspectAndPreview(request: { unused: true } | { history: unknown } | { kinds: unknown } | { review: unknown }): Promise<StorageState> {
     return withStorageLock(this.root, async () => {
       const files = await this.inventory(), state = await this.summarize(files);
       if (state.cleanupBlocked) throw new Error(state.cleanupBlocked);
+      if ('unused' in request) {
+        const candidates = await this.candidates(files, Date.now());
+        return { ...state, plan: { token: randomUUID(), createdAt: Date.now(), files: candidates, bytes: candidates.reduce((sum, file) => sum + file.bytes, 0) } };
+      }
       const historyPlan = 'history' in request ? await this.historyPlan(files, request.history) : 'kinds' in request ? await this.kindPlan(files, request.kinds) : await this.reviewPlan(files, request.review);
       return { ...state, historyPlan };
     });
@@ -483,7 +518,9 @@ export class StorageManager {
     const state: StorageState = { status: 'ready', root: this.root, total: files.reduce((n, file) => n + file.bytes, 0), categories: [...groups.values()] };
     try {
       state.histories = [...(await this.historyInventory(files)).values()].map(group => group.history).sort((a, b) => b.reclaimable - a.reclaimable || b.bytes - a.bytes || a.id.localeCompare(b.id));
-      const unused = await this.candidates(files, Date.now()); state.cleanable = { files: unused.length, bytes: unused.reduce((n, file) => n + file.bytes, 0) };
+      const missing = new Set<string>(), unused = await this.candidates(files, Date.now(), new Map(), new Set(), false, grace, missing);
+      state.missingBlobs = missing.size;
+      state.cleanable = { files: unused.length, bytes: unused.reduce((n, file) => n + file.bytes, 0) };
       const byPath = new Map(files.map(file => [file.relative, file]));
       state.retainedReviews = [];
       for (const file of files.filter(file => reviewFile.test(file.relative))) {
