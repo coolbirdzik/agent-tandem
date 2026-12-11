@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.61] - 2026-12-11
+
 ### Changed
 
 - The Dashboard filters are more compact. One account picker on the pinned tab bar replaces the Provider and Account dropdowns, so you can change it without scrolling back up. Choose all accounts, all accounts of one provider, one account or unknown history. **View usage** on an account card selects the same scope in the picker. Date ranges use shorter labels (**5h** and **7d** for quota cycles), and Model, grouping and reset share the date row.
@@ -646,7 +648,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.60...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.61...HEAD
+[0.1.61]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.60...v0.1.61
 [0.1.60]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.59...v0.1.60
 [0.1.59]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.58...v0.1.59
 [0.1.58]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.57...v0.1.58
