@@ -46,7 +46,7 @@ export interface UsageDashboardState {
   clis?: Pick<import('./types').ViewState, 'project' | 'cliManager' | 'error' | 'providers' | 'checkingProviders'> & { busy: boolean };
   usageWindow?: UsageWindowData;
   quotaTicks?: import('./quota-pace').QuotaTick[];
-  managedAccounts?: Array<import('./account-profiles').AccountProfile & { status?: ProviderAccountStatus; active?: boolean }>;
+  managedAccounts?: Array<import('./account-profiles').AccountProfile & { status?: ProviderAccountStatus; active?: boolean; /** Claude: fixed at sign-in; renewing tokens does not extend it. */ signInExpiresAt?: number }>;
   accountsBusy?: boolean; accountsRefreshing?: boolean; accountsError?: string; accountsNotice?: string;
   accountSwitch?: import('./account-switch').AccountSwitchOperation;
   accountSwitchBlocked?: string;

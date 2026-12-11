@@ -8,6 +8,11 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- Each account in **Accounts** has a **Refresh** button. For a saved Codex or Claude Code account that isn't active, it renews the saved sign-in right away and refreshes its quota. For the active account, it reads the native CLI again. **Refresh all** does the same for every account, without waiting for the ten-minute refresh interval. If a sign-in can't be renewed, the card says so and tells you to sign in again.
+- Claude Code account cards show the date the sign-in stays valid until. Claude sets this date when you sign in, and renewing tokens does not extend it. The date turns amber three days before it passes and red once it has passed, so you can **Sign in** again before the account stops working.
+
 ## [0.1.61] - 2026-12-11
 
 ### Changed

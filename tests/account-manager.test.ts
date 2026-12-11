@@ -464,4 +464,58 @@ describe('Account switching controller', () => {
       manager.dispose();
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+  it('refreshes one saved account or all accounts on demand, renewing saved grants and reading the active one from native', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-forced-refresh-')), home = path.join(root, 'native'); await mkdir(home);
+    try {
+      const store = new AccountProfiles(path.join(root, 'accounts'), () => home), deadline = Date.UTC(2027, 0, 6);
+      const claude = (email: string) => ({ signedIn: true, method: 'Claude account', email }), codex = { signedIn: true, method: 'ChatGPT', email: 'active@test' };
+      const grant = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: `${token}-access`, refreshToken: `${token}-refresh`, expiresAt: Date.now() + 3600000, refreshTokenExpiresAt: deadline } });
+      const a = await store.import('Claude', grant('a'), claude('a@test')), b = await store.import('Claude', grant('b'), claude('b@test'));
+      const active = await store.import('Codex', JSON.stringify({ tokens: { access_token: 'codex' } }), codex);
+      const read = vi.fn(async (profile: AccountProfile | ConversationProvider, _signal?: AbortSignal, _options?: AccountReadOptions): Promise<ProviderAccountStatus> =>
+        ({ status: 'ready', updatedAt: Date.now(), account: profile === 'Codex' ? codex : profile === 'Claude' ? undefined : (profile as AccountProfile).identity }));
+      const manager = new AccountManager(store, { busy: () => false, project: () => root, current: provider => provider === 'Codex' ? { status: 'ready', account: codex, updatedAt: 1 } : undefined, read, executable: vi.fn(), changed: vi.fn(), update: vi.fn() });
+      await manager.refresh(); read.mockClear();
+      await manager.refresh(); expect(read).not.toHaveBeenCalled();
+      await manager.action({ action: 'refreshAccount', id: a.id });
+      expect(read.mock.calls.map(call => [(call[0] as AccountProfile).id ?? call[0], call[2]])).toEqual([[a.id, { refreshToken: true }]]);
+      expect(manager.state.accountsNotice).toBe('Account refreshed.');
+      read.mockClear(); await manager.action({ action: 'refresh', force: true });
+      expect(read.mock.calls.map(call => [typeof call[0] === 'string' ? call[0] : call[0].id, call[2]])).toEqual(expect.arrayContaining([[a.id, { refreshToken: true }], [b.id, { refreshToken: true }], ['Codex', undefined]]));
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(manager.state.managedAccounts?.find(row => row.id === a.id)).toMatchObject({ signInExpiresAt: deadline });
+      expect(manager.state.managedAccounts?.find(row => row.id === active.id)).toMatchObject({ active: true });
+      expect(JSON.stringify(manager.state)).not.toMatch(/-refresh|-access/);
+      read.mockClear(); read.mockRejectedValueOnce(new Error('Claude Code could not renew this saved sign-in. Sign in again to this account.'));
+      await manager.action({ action: 'refreshAccount', id: b.id });
+      expect(manager.state.managedAccounts?.find(row => row.id === b.id)?.status).toMatchObject({ status: 'error', error: expect.stringContaining('could not renew') });
+      expect(manager.state.accountsNotice).toBe('b@test needs attention.');
+      // A fresh terminal sign-in awaiting activation holds its own grant and renews on demand too.
+      const pending = await store.import('Claude', grant('p'), claude('p@test')); await store.identify(pending.id, claude('p@test'), true);
+      read.mockClear(); await manager.action({ action: 'refreshAccount', id: pending.id });
+      expect(read.mock.calls.map(call => [(call[0] as AccountProfile).id, call[2]])).toEqual([[pending.id, { refreshToken: true }]]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('waits for a forced refresh to finish before switching instead of aborting a renewal in flight', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-switch-forced-')), home = path.join(root, 'native'); await mkdir(home);
+    try {
+      const store = new AccountProfiles(path.join(root, 'profiles'), () => home);
+      const identity = { signedIn: true, email: 'selected@test', method: 'ChatGPT' };
+      const selected = await store.import('Codex', JSON.stringify({ tokens: { access_token: 'selected' } }), identity);
+      let renewing: AbortSignal | undefined, finish!: () => void; const renewal = new Promise<void>(resolve => { finish = resolve; });
+      const read = vi.fn(async (value: AccountProfile | ConversationProvider, signal?: AbortSignal, options?: AccountReadOptions) => {
+        // The switch itself also refreshes the selected Codex grant; hold only the forced pass's read.
+        if (options?.refreshToken && !renewing) { renewing = signal; await renewal; }
+        return { status: 'ready' as const, account: typeof value === 'string' && !(await readFile(path.join(home, 'auth.json'), 'utf8').catch(() => '')) ? { signedIn: false, method: 'ChatGPT' } : identity };
+      });
+      const manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => undefined, read, executable: vi.fn(), changed: vi.fn(), update: vi.fn() });
+      const refresh = manager.action({ action: 'refresh', force: true });
+      await vi.waitFor(() => expect(renewing).toBeDefined());
+      const switching = manager.action({ action: 'switch', id: selected.id });
+      await vi.waitFor(() => expect(manager.state.accountSwitch?.logs.map(log => log.message)).toContain('Waiting for the account refresh to finish.'));
+      expect(renewing!.aborted).toBe(false);
+      finish(); await refresh; await switching;
+      expect(renewing!.aborted).toBe(false); expect(manager.state.accountSwitch?.status).toBe('success');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
 });

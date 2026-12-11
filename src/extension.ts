@@ -388,15 +388,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       }
       if (typeof profile !== 'string') await accountProfiles.assertClaudeOwner(profile);
       const cli = await managedCLI(provider, state.project, signal), env = typeof profile === 'string' ? undefined : accountProfiles.environment(profile);
+      // A forced Claude renewal applies only to a saved profile: the native CLI owns the active grant.
+      const renew = provider === 'Claude' && typeof profile !== 'string' && options?.refreshToken === true;
       const read = async () => {
         signal?.throwIfAborted();
         try {
           if (provider === 'Codex') return await readCodexAccount(state.project!, cli.cli.executable, signal, undefined, env, options);
           const sdk = await nativeImport(pathToFileURL(path.join(context.extensionUri.fsPath, 'dist/claude-history.mjs')).href) as typeof import('./providers/claude-history');
-          return await readClaudeAccount(state.project!, sdk.query, cli.cli.executable, signal, env);
+          return await readClaudeAccount(state.project!, sdk.query, cli.cli.executable, signal, env, renew ? 120000 : undefined);
         } catch (error) { if (!signal?.aborted) cliResolver.invalidateOnFailure(provider, error); throw error; }
       };
-      return typeof profile === 'string' ? read() : withStorageLock(accountProfiles.home(profile.id), read);
+      if (typeof profile === 'string') return read();
+      return withStorageLock(accountProfiles.home(profile.id), async () => {
+        if (!renew) return read();
+        // An expired access token makes the CLI renew the grant through its own refresh path.
+        const before = await accountProfiles.expireClaudeAccess(profile), status = await read();
+        if (status.account?.signedIn && (await accountProfiles.claudeGrantState(profile)).refreshMarker === before) throw new Error('Claude Code could not renew this saved sign-in. Sign in again to this account.');
+        return status;
+      });
     },
     changed: async provider => {
       if (!isChatAccount(provider)) { await accountManager.publish(); return; }

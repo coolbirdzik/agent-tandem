@@ -580,6 +580,9 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-state[data-state=error] { color: var(--vscode-errorForeground); }
 .account-plan { padding: 1px 6px; background: var(--vscode-editor-background); color: var(--muted); border-radius: 3px; }
 .managed-account > .managed-account-heading { margin-bottom: 18px; }
+.account-deadline { display: block; margin: -4px 0 10px; font-size: 11px; }
+.account-deadline[data-level=low] { color: var(--vscode-editorWarning-foreground, #cca700); }
+.account-deadline[data-level=expired] { color: var(--vscode-errorForeground); }
 .managed-account-quota { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; min-height: 48px; }
 .managed-account-quota > p { grid-column: 1 / -1; font-size: 11px; margin: 0; align-self: center; overflow-wrap: anywhere; }
 .managed-account-quota > div { display: grid; gap: 5px; font-variant-numeric: tabular-nums; }

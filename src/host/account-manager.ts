@@ -33,6 +33,8 @@ export class AccountManager {
   private current(provider: AccountProvider) { return isChatAccount(provider) ? this.deps.current(provider) : this.desktopCurrent.get(provider); }
   private job?: Promise<void>;
   private refreshAbort?: AbortController;
+  /** A forced pass is renewing grants; aborting it could kill a CLI between the token response and its write. */
+  private forcedJob = false;
   private quotaCache: AccountQuotaCache;
   private quotaRefresh = new QuotaRefreshPolicy();
   private authRevisions = new Map<string, string | undefined>();
@@ -97,11 +99,26 @@ export class AccountManager {
     await this.quotaCache.remember(provider, status);
     return this.quotaCache.restore(provider, status);
   }
-  async refresh(signal?: AbortSignal, background = false, signedInProfile?: string) {
+  /** Claude sign-in deadlines by profile id; the tokens themselves never leave the host. */
+  private signInDeadlines = new Map<string, number | undefined>();
+  private async rememberDeadline(row: AccountProfile) {
+    if (row.provider !== 'Claude') return;
+    this.signInDeadlines.set(row.id, (await this.store.claudeGrantState(row).catch(() => ({ signInExpiresAt: undefined }))).signInExpiresAt);
+  }
+  /**
+   * `force` reads now, ignoring the refresh interval: 'all' or one profile id. Saved (inactive) accounts
+   * also renew their grant; the active account reads the native CLI, which owns its token rotation.
+   */
+  async refresh(signal?: AbortSignal, background = false, signedInProfile?: string, force?: 'all' | string) {
+    if (this.disposed || this.state.accountsBusy) return;
+    // Never abort a running pass for a forced one: killing a CLI mid-renewal spends the grant.
+    if (force) while (this.job) await this.job.catch(() => undefined);
     if (this.disposed || this.state.accountsBusy) return;
     if (this.job) return this.job;
     if (signal?.aborted) return;
-    const abort = new AbortController(); this.refreshAbort = abort;
+    const forced = (row: AccountProfile) => force === 'all' || force === row.id;
+    let renewed = 0; const failed: string[] = [];
+    const abort = new AbortController(); this.refreshAbort = abort; this.forcedJob = !!force;
     const stop = () => abort.abort(); signal?.addEventListener('abort', stop, { once: true });
     // A cache-only hover must not toggle the tooltip's refreshing state: that
     // would invalidate the lazy tooltip and cause another hover resolution.
@@ -109,10 +126,10 @@ export class AccountManager {
     this.job = (async () => {
       await this.quotaCache.load();
       const allProfiles = (await this.store.read()).profiles;
-      const profiles = allProfiles.filter(row => !signedInProfile || row.id === signedInProfile);
+      const profiles = allProfiles.filter(row => (!signedInProfile || row.id === signedInProfile) && (!force || forced(row)));
       for (const provider of ['Cursor', 'Antigravity'] as const) if (profiles.some(row => row.provider === provider)) {
         if (abort.signal.aborted) return;
-        if (!this.quotaRefresh.due(provider, background, this.desktopCurrent.get(provider)?.updatedAt)) continue;
+        if (!force && !this.quotaRefresh.due(provider, background, this.desktopCurrent.get(provider)?.updatedAt)) continue;
         markRefreshing();
         this.quotaRefresh.start(provider);
         try { const status = await this.deps.read(provider, abort.signal); if (!abort.signal.aborted) { this.desktopCurrent.set(provider, status); this.quotaRefresh.complete(provider, status.status === 'error', status.quota?.retryAfterAt); } }
@@ -121,7 +138,7 @@ export class AccountManager {
       // One disk (or macOS Keychain) read per refresh, not per saved account.
       let nativeIdentity: Promise<AccountIdentity | undefined> | undefined;
       const nativeClaude = () => nativeIdentity ??= this.store.nativeClaudeIdentity().catch(() => undefined);
-      if (!signedInProfile) for (const id of this.statuses.keys()) if (!profiles.some(row => row.id === id)) { this.statuses.delete(id); this.authRevisions.delete(id); }
+      if (!signedInProfile) for (const id of this.statuses.keys()) if (!allProfiles.some(row => row.id === id)) { this.statuses.delete(id); this.authRevisions.delete(id); this.signInDeadlines.delete(id); }
       // Read saved accounts sequentially to avoid a burst of subscription queries.
       for (const row of profiles) {
         if (abort.signal.aborted) return;
@@ -136,9 +153,11 @@ export class AccountManager {
         const mirrored = !active && owned && row.provider === 'Claude' && sameAccountIdentity(row.identity, await nativeClaude());
         const refreshKey = id ?? row.id;
         const saved = this.statuses.get(row.id) ?? this.quotaCache.restore(row.provider, { status: 'ready', account: row.identity });
-        if (!active && !signedInProfile && !authChanged && !this.quotaRefresh.due(refreshKey, background, saved.updatedAt)) continue;
+        // A row awaiting activation holds its own private grant from a terminal sign-in, so it renews too.
+        const forceRow = forced(row) && !signedInProfile && !this.logins.has(row.id), renew = forceRow && !active && !mirrored && isChatAccount(row.provider);
+        if (!forceRow && !active && !signedInProfile && !authChanged && !this.quotaRefresh.due(refreshKey, background, saved.updatedAt)) continue;
         // Background polls reuse another window's recent read of this saved account, or skip it while that window reads.
-        const sharedKey = `profile:${row.id}`, shared = !active && background && !signedInProfile && !authChanged ? this.deps.shared : undefined;
+        const sharedKey = `profile:${row.id}`, shared = !forceRow && !active && background && !signedInProfile && !authChanged ? this.deps.shared : undefined;
         let claimed = false;
         if (shared) {
           const adopted = await shared.latest(sharedKey, SAVED_QUOTA_REFRESH_MS).catch(() => undefined);
@@ -151,8 +170,10 @@ export class AccountManager {
           claimed = true;
         }
         try {
-          if (!active) { markRefreshing(); this.quotaRefresh.start(refreshKey); }
-          const status = active && native ? native : await this.deps.read(mirrored ? row.provider : row, abort.signal);
+          if (!active || forceRow) markRefreshing();
+          if (!active) this.quotaRefresh.start(refreshKey);
+          // A forced read of the active account asks the native CLI again instead of reusing this window's status.
+          const status = active && native && !forceRow ? native : await this.deps.read(active || mirrored ? row.provider : row, abort.signal, renew ? { refreshToken: true } : undefined);
           if (abort.signal.aborted) return;
           if ((signedInProfile || this.logins.has(row.id)) && revision !== await this.store.authRevision(row)) {
             // Login can replace both credentials and account metadata while an
@@ -168,6 +189,7 @@ export class AccountManager {
           if (!active) this.quotaRefresh.complete(refreshKey, status.status === 'error' || status.quota?.status === 'error', status.quota?.retryAfterAt);
           this.statuses.set(row.id, await this.rememberQuota(row.provider, status));
           if (!active) await this.deps.shared?.publish(sharedKey, status).catch(() => undefined);
+          if (forceRow) { if (status.status === 'ready' && status.account?.signedIn) renewed++; else failed.push(row.label); }
           // An old signed-out/error read must not consume credentials written
           // while the CLI query was in flight. Successful reads may rotate auth.
           this.authRevisions.set(row.id, status.status === 'ready' && status.account?.signedIn ? await this.store.authRevision(row) : revision);
@@ -175,20 +197,30 @@ export class AccountManager {
         catch (error) { if (!abort.signal.aborted) {
           this.authRevisions.set(row.id, revision);
           if (!active) this.quotaRefresh.complete(refreshKey, true, quotaRetryAfter(error));
-          this.statuses.set(row.id, this.quotaCache.restore(row.provider, { status: 'error', account: row.identity, error: error instanceof AccountIdentityMismatchError ? error.message : 'Could not refresh this sign-in.' }));
+          // A forced renewal names its failure; a background one keeps the generic message.
+          const message = error instanceof AccountIdentityMismatchError || (forceRow && error instanceof Error) ? (error as Error).message : 'Could not refresh this sign-in.';
+          this.statuses.set(row.id, this.quotaCache.restore(row.provider, { status: 'error', account: row.identity, error: message }));
+          if (forceRow) failed.push(row.label);
         } }
         finally { if (claimed) await shared!.release(sharedKey).catch(() => undefined); }
+        await this.rememberDeadline(row);
         if (!abort.signal.aborted) await this.publish();
       }
       if (abort.signal.aborted) return;
+      if (force) this.state.accountsNotice = failed.length
+        ? `${failed.length === 1 ? `${failed[0]} needs` : `${failed.length} accounts need`} attention${renewed ? `; ${renewed} refreshed` : ''}.`
+        : renewed ? `${renewed === 1 ? 'Account' : `${renewed} accounts`} refreshed.` : undefined;
       await this.deps.observed?.(allProfiles.filter(row => isChatAccount(row.provider)).flatMap(row => this.statuses.get(row.id) ? [this.statuses.get(row.id)!] : []));
       await this.publish();
-    })().catch(error => { if (!abort.signal.aborted) { this.state.accountsError = error instanceof Error ? error.message : 'Could not load accounts.'; this.deps.update(); } }).finally(() => { signal?.removeEventListener('abort', stop); this.refreshAbort = undefined; this.job = undefined; this.state.accountsRefreshing = false; this.deps.update(); });
+    })().catch(error => { if (!abort.signal.aborted) { this.state.accountsError = error instanceof Error ? error.message : 'Could not load accounts.'; this.deps.update(); } }).finally(() => { signal?.removeEventListener('abort', stop); this.refreshAbort = undefined; this.job = undefined; this.forcedJob = false; this.state.accountsRefreshing = false; this.deps.update(); });
     return this.job;
   }
   async publish() {
     await this.quotaCache.load();
-    try { this.state.managedAccounts = (await this.store.read()).profiles.map(row => {
+    try {
+      const profiles = (await this.store.read()).profiles;
+      await Promise.all(profiles.filter(row => row.provider === 'Claude' && !this.signInDeadlines.has(row.id)).map(row => this.rememberDeadline(row)));
+      this.state.managedAccounts = profiles.map(row => {
       const current = profileIdentityKey(row.provider, this.current(row.provider)?.account);
       let active = !row.needsActivation && !!current && current === profileIdentityKey(row.provider, row.identity);
       const saved = this.statuses.get(row.id), native = this.current(row.provider);
@@ -197,16 +229,22 @@ export class AccountManager {
         active = false; status = { status: 'error', account: row.identity, error: 'Saved sign-in belongs to a different account. Sign in again.' };
       }
       const restored = this.quotaCache.restore(row.provider, status || { status: 'ready', account: row.identity });
-      return { ...row, status: status || restored.quota ? restored : undefined, active };
+      const signInExpiresAt = this.signInDeadlines.get(row.id);
+      return { ...row, status: status || restored.quota ? restored : undefined, active, ...(signInExpiresAt ? { signInExpiresAt } : {}) };
     }); } catch (error) { this.state.accountsError = error instanceof Error ? error.message : 'Could not load accounts.'; }
     this.deps.update();
   }
   async action(value: unknown) {
     if (!value || typeof value !== 'object') throw new Error('Invalid account action.');
-    const request = value as { action?: string; provider?: AccountProvider; id?: string; label?: string };
-    if (!['refresh', 'importCurrent', 'importFile', 'add', 'login', 'open', 'switch', 'rename', 'remove', 'resetUsage'].includes(request.action || '')) throw new Error('Unsupported account action.');
+    const request = value as { action?: string; provider?: AccountProvider; id?: string; label?: string; force?: boolean };
+    if (!['refresh', 'refreshAccount', 'importCurrent', 'importFile', 'add', 'login', 'open', 'switch', 'rename', 'remove', 'resetUsage'].includes(request.action || '')) throw new Error('Unsupported account action.');
     if (this.state.accountsBusy) throw new Error('Account operation is still running.');
-    if (request.action === 'refresh') { this.state.accountsError = undefined; await this.refresh(); return; }
+    if (request.action === 'refresh') { this.state.accountsError = undefined; await this.refresh(undefined, false, undefined, request.force === true ? 'all' : undefined); return; }
+    if (request.action === 'refreshAccount') {
+      if (typeof request.id !== 'string') throw new Error('Choose an account to refresh.');
+      await this.store.get(request.id); this.state.accountsError = undefined; this.state.accountsNotice = undefined;
+      await this.refresh(undefined, false, undefined, request.id); return;
+    }
     this.state.accountsBusy = true; this.state.accountsError = undefined; this.state.accountsNotice = undefined; this.deps.update();
     let reload: { provider: 'Codex' | 'Claude'; account: AccountIdentity } | undefined;
     if (request.action === 'switch') {
@@ -215,7 +253,10 @@ export class AccountManager {
       this.switchLog('Preparing account switch.');
     }
     try {
-      if ((request.action === 'switch' || request.action === 'resetUsage') && this.job) { if (request.action === 'switch') this.switchLog('Stopping background account refresh.'); this.refreshAbort?.abort(); }
+      if ((request.action === 'switch' || request.action === 'resetUsage') && this.job) {
+        if (this.forcedJob) { if (request.action === 'switch') this.switchLog('Waiting for the account refresh to finish.'); }
+        else { if (request.action === 'switch') this.switchLog('Stopping background account refresh.'); this.refreshAbort?.abort(); }
+      }
       await this.job;
       const provider = request.id ? (await this.store.get(request.id)).provider : request.provider;
       if (!isAccountProvider(provider)) throw new Error('Choose a supported app.');

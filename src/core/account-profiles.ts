@@ -61,6 +61,15 @@ function claudeGrant(content?: string): ClaudeGrant | undefined {
     return { accessToken: text(oauth.accessToken), refreshToken: text(oauth.refreshToken), expiresAt: Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : undefined };
   } catch { return; }
 }
+/** A one-way marker of the refresh token (never the token) and the fixed sign-in deadline. */
+function claudeOAuthState(content?: string): { refreshMarker?: string; signInExpiresAt?: number } {
+  let oauth: Record<string, unknown> | undefined;
+  try { oauth = content ? JSON.parse(content)?.claudeAiOauth : undefined; } catch { return {}; }
+  if (!oauth || typeof oauth !== 'object') return {};
+  const refresh = typeof oauth.refreshToken === 'string' && oauth.refreshToken ? oauth.refreshToken : undefined;
+  const deadline = Number.isFinite(oauth.refreshTokenExpiresAt) && (oauth.refreshTokenExpiresAt as number) > 0 ? oauth.refreshTokenExpiresAt as number : undefined;
+  return { ...(refresh ? { refreshMarker: createHash('sha256').update(refresh).digest('hex') } : {}), ...(deadline ? { signInExpiresAt: deadline } : {}) };
+}
 /**
  * Claude refresh tokens rotate and are single-use, so only a strictly later expiry proves a
  * rotation. A different token with the same expiry may be the spent copy an idle CLI left behind.
@@ -164,6 +173,30 @@ export class AccountProfiles {
     if (profile.provider !== 'Claude') return;
     const actual = claudeMetadataIdentity(await optional(claudeMetadata(this.home(profile.id))));
     if (actual && !accountIdentityMatches(profile.identity, actual)) throw new AccountIdentityMismatchError();
+  }
+  /**
+   * A saved Claude grant's renewal state, without the tokens. `signInExpiresAt` is fixed at sign-in:
+   * renewing the access token does not move it, so only a new sign-in extends the account.
+   */
+  async claudeGrantState(profile: AccountProfile): Promise<{ refreshMarker?: string; signInExpiresAt?: number }> {
+    if (profile.provider !== 'Claude') return {};
+    return claudeOAuthState(await this.credentials('Claude', this.home(profile.id)));
+  }
+  /**
+   * Mark a saved Claude access token as expired so the CLI renews the grant on its next read.
+   * The caller must hold the profile's storage lock. Returns the refresh marker before renewal.
+   */
+  async expireClaudeAccess(profile: AccountProfile): Promise<string> {
+    if (profile.provider !== 'Claude') throw new Error('Only Claude sign-ins can be renewed here.');
+    const home = this.home(profile.id), item = await this.keychain?.read(claudeService(home));
+    const content = item?.content ?? await optional(path.join(home, authFile('Claude')));
+    const auth = content ? json(content) : undefined, oauth = auth?.claudeAiOauth as Record<string, unknown> | undefined;
+    const marker = claudeOAuthState(content).refreshMarker;
+    if (!auth || !oauth || typeof oauth !== 'object' || !marker) throw new Error('This saved sign-in cannot be renewed. Sign in again to this account.');
+    oauth.expiresAt = Date.now() - 60000;
+    if (item) await this.keychain!.write(claudeService(home), item.account, JSON.stringify(auth));
+    else await atomic(path.join(home, authFile('Claude')), JSON.stringify(auth));
+    return marker;
   }
   /** Before a terminal login, drop another account's grant so the login CLI cannot refresh or revoke it. */
   async clearForeignClaude(profile: AccountProfile) {

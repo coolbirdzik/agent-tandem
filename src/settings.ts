@@ -404,7 +404,7 @@ function storagePage(value: string) {
 }
 document.querySelectorAll<HTMLButtonElement>('[data-storage-page]').forEach(button => { button.onclick = () => storagePage(button.dataset.storagePage!); });
 document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => { button.onclick = () => { page(button.dataset.page!); if (button.dataset.page === 'clis') send('refreshCLIs'); if (button.dataset.page === 'storage') send('storage'); if (button.dataset.page === 'accounts') send('accountAction', { action: 'refresh' }); }; });
-el('accounts-refresh').onclick = () => send('accountAction', { action: 'refresh' });
+el('accounts-refresh').onclick = () => send('accountAction', { action: 'refresh', force: true });
 el('account-switch-view').onclick = showSwitchDialog;
 el('account-switch-close').onclick = hideSwitchDialog;
 el('account-switch-dialog').addEventListener('cancel', event => { event.preventDefault(); hideSwitchDialog(); });
@@ -996,10 +996,12 @@ function renderManagedAccounts() {
     const reset = profile.active && codexResetControls(profile.provider, profile.status); if (reset) windows.append(reset);
     if (!windows.children.length) windows.append(node('p', profile.status?.error || (isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : 'Sign-in saved locally · quota in app'), 'muted'));
     item.append(windows);
+    const deadline = signInDeadline(profile.signInExpiresAt); if (deadline) item.append(deadline);
     const actions = node('div', undefined, 'actions');
-    for (const [action, label] of [['switch', profile.active ? 'Active' : 'Switch account'], [isChatAccount(profile.provider) ? 'login' : 'open', isChatAccount(profile.provider) ? 'Sign in' : 'Open app'], ['rename', 'Rename'], ['remove', 'Remove']]) {
+    for (const [action, label] of [['switch', profile.active ? 'Active' : 'Switch account'], ['refreshAccount', 'Refresh'], [isChatAccount(profile.provider) ? 'login' : 'open', isChatAccount(profile.provider) ? 'Sign in' : 'Open app'], ['rename', 'Rename'], ['remove', 'Remove']]) {
       const switching = action === 'switch' && state?.accountSwitch?.status === 'running' && state.accountSwitch.profileId === profile.id;
-      const button = node('button', switching ? 'Switching…' : label, action === 'switch' ? '' : 'quiet'); button.disabled = busy || (action === 'switch' && (!!profile.active || !!state?.accountSwitchBlocked));
+      const button = node('button', switching ? 'Switching…' : label, action === 'switch' ? '' : 'quiet'); button.disabled = busy || (action === 'switch' && (!!profile.active || !!state?.accountSwitchBlocked)) || (action === 'refreshAccount' && !!state?.accountsRefreshing);
+      if (action === 'refreshAccount') button.title = profile.active ? 'Read this account from the active CLI sign-in' : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : 'Check this saved sign-in';
       if (switching) { const spinner = node('span', undefined, 'codicon codicon-loading account-switch-spinner'); spinner.setAttribute('aria-hidden', 'true'); button.prepend(spinner); }
       button.onclick = () => send('accountAction', { action, id: profile.id });
       if (action === 'switch') button.title = state?.accountSwitchBlocked || (isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : 'Close all app windows, switch, then reopen');
@@ -1008,6 +1010,15 @@ function renderManagedAccounts() {
     }
     item.append(actions); const footer = node('small', profile.status?.updatedAt ? `${profile.status.quotaCached ? 'Cached quota' : 'Checked'} ${new Date(profile.status.updatedAt).toLocaleString()}` : accountProviderDetail(profile.provider), 'account-checked muted'); item.append(footer); root.append(item);
   }
+}
+/** Claude's refresh token expires on a fixed date set at sign-in; renewing tokens does not move it. */
+function signInDeadline(expiresAt?: number) {
+  if (!expiresAt) return;
+  const days = (expiresAt - Date.now()) / 86400000, date = new Date(expiresAt).toLocaleDateString();
+  const line = node('small', days <= 0 ? `Sign-in expired ${date}. Sign in again to keep this account.` : `Sign-in valid until ${date} · ${days < 1 ? 'less than a day' : `${Math.floor(days)} day${Math.floor(days) === 1 ? '' : 's'}`} left`, 'account-deadline muted');
+  line.dataset.level = days <= 0 ? 'expired' : days <= 3 ? 'low' : 'ok';
+  line.title = 'Set when you signed in. Refreshing renews the access token but cannot extend this date; Sign in again before it passes.';
+  return line;
 }
 function renderAccountSwitch() {
   const operation = state?.accountSwitch; el('account-switch-view').hidden = !operation;

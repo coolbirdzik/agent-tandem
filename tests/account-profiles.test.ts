@@ -193,4 +193,18 @@ describe('Native account profiles', () => {
     expect(await readFile(path.join(home, 'auth.json'), 'utf8')).toBe(codex('native'));
     expect(await readFile(path.join(store.home(a.id), 'sessions', 'kept'), 'utf8')).toBe('history');
   });
+  it('marks a saved Claude access token expired for renewal, keeping every other field and never exposing tokens', async () => {
+    const { store } = await setup(), deadline = Date.UTC(2027, 0, 6);
+    const oauth = { accessToken: 'secret-access', refreshToken: 'secret-refresh', expiresAt: Date.now() + 3600000, refreshTokenExpiresAt: deadline, scopes: ['user:inference'], subscriptionType: 'pro', accountUuid: 'acct' };
+    const row = await store.import('Claude', JSON.stringify({ claudeAiOauth: oauth }), { signedIn: true, method: 'Claude account', email: 'saved@test' });
+    const state = await store.claudeGrantState(row);
+    expect(state.signInExpiresAt).toBe(deadline);
+    expect(JSON.stringify(state)).not.toContain('secret');
+    expect(await store.expireClaudeAccess(row)).toBe(state.refreshMarker);
+    const saved = JSON.parse(await readFile(path.join(store.home(row.id), '.credentials.json'), 'utf8')).claudeAiOauth;
+    expect(saved.expiresAt).toBeLessThan(Date.now());
+    expect({ ...saved, expiresAt: 0 }).toEqual({ ...oauth, expiresAt: 0 });
+    const spent = await store.import('Claude', JSON.stringify({ claudeAiOauth: { accessToken: 'only-access' } }), { signedIn: true, method: 'Claude account', email: 'spent@test' });
+    await expect(store.expireClaudeAccess(spent)).rejects.toThrow('Sign in again');
+  });
 });
