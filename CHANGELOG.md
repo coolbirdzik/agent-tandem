@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.62] - 2026-12-12
+
 ### Added
 
 - Each account in **Accounts** has a **Refresh** button. For a saved Codex or Claude Code account that isn't active, it renews the saved sign-in right away and refreshes its quota. For the active account, it reads the native CLI again. **Refresh all** does the same for every account, without waiting for the ten-minute refresh interval. If a sign-in can't be renewed, the card says so and tells you to sign in again.
@@ -653,7 +655,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.61...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.62...HEAD
+[0.1.62]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.61...v0.1.62
 [0.1.61]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.60...v0.1.61
 [0.1.60]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.59...v0.1.60
 [0.1.59]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.58...v0.1.59
