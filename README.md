@@ -9,7 +9,7 @@ Keep working in your native agent or use the built-in chat. AgentTandem brings s
 | --- | --- |
 | Code and image review | Compare saved snapshots, accept or reject individual blocks, navigate files and undo the latest revert. |
 | Chat and history | Run Codex or Claude Code, resume project conversations, attach files and queue follow-ups. |
-| Account management | Save and switch Codex, Claude Code, Cursor and Antigravity sign-ins. |
+| Account management | Save and switch Codex, Claude Code, Claude Desktop, Cursor and Antigravity sign-ins. |
 | Token dashboard | Explore account, model and conversation totals, cache usage and estimated API costs. |
 | Live quota | See remaining allowance, reset times, observed burn rate and quota estimates. |
 | Checkpoints and storage | Preview code restores, see what agent history takes up, delete old Codex/Claude conversations and track how much space you have freed. |
@@ -41,10 +41,10 @@ Review opens with changed files grouped by conversation. Shared and unassigned c
 
 ## Manage accounts
 
-Run **AgentTandem: Manage Accounts**, or open **Settings → Accounts**. Filter by app and search saved profiles for **Codex, Claude Code, Cursor and Antigravity**.
+Run **AgentTandem: Manage Accounts**, or open **Settings → Accounts**. Filter by app and search saved profiles for **Codex, Claude Code, Claude Desktop, Cursor and Antigravity**.
 
-1. Select **Add account** and choose an app. For Codex or Claude Code, sign in through the native CLI, **Save current sign-in**, or **Import JSON**. For Cursor or Antigravity, open the installed app, sign in there and save its current sign-in.
-2. Select **Switch account** to update the default CLI or IDE sign-in. Finish active agent turns first; close Cursor/Antigravity windows before switching and reopen the app afterward.
+1. Select **Add account** and choose an app. For Codex or Claude Code, sign in through the native CLI, **Save current sign-in**, or **Import JSON**. For Claude Desktop, Cursor or Antigravity, open the installed app, sign in there and save its current sign-in. Quit Claude Desktop completely (including its tray icon) before saving.
+2. Select **Switch account** to update the default CLI or IDE sign-in. Finish active agent turns first; quit Claude Desktop, Cursor or Antigravity before switching and reopen the app afterward.
 3. Follow the progress dialog and timestamped log. **Hide** keeps the operation running; **View switch log** reopens the latest result. The switch saves the outgoing sign-in, verifies the selected identity and attempts rollback if verification fails.
 
 After a Codex or Claude Code switch, select **Restart Extension Host** to let the native VS Code extension pick up the new sign-in, or **Later** to defer it.
@@ -65,7 +65,7 @@ Saved profile identity is checked against credential metadata before native sign
 
 For the active Codex ChatGPT account, **Reset usage** uses **one earned reset** to restore eligible quota. The available count is shown beside the action. After redemption, AgentTandem reads quota from Codex again and reports the result. The action is disabled when no earned resets are available or an agent turn is active; token history stays intact. The same action is available in the account picker and dashboard account cards. Requires a selected Codex CLI that supports earned resets. See [OpenAI Docs: earned rate-limit resets](https://learn.chatgpt.com/docs/app-server#8-earned-rate-limit-resets-chatgpt).
 
-Saved credentials stay in local native-auth profile storage and are not sent to the webview or included in switch logs. Removing a saved profile keeps the default native sign-in and conversation history. Cursor/Antigravity quota stays in the native app; Antigravity 2 OS-vault switching currently supports Windows.
+Saved credentials stay in local native-auth profile storage and are not sent to the webview or included in switch logs. Removing a saved profile keeps the default native sign-in and conversation history. Claude Desktop, Cursor and Antigravity quota stays in the native app; Antigravity 2 OS-vault switching currently supports Windows.
 
 <details>
 <summary>Account switch progress</summary>

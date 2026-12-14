@@ -8,6 +8,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- **Accounts** manages **Claude Desktop** sign-ins. Sign in in the app, quit it (including its tray icon), then **Save current sign-in**; **Switch account** swaps only the app's sign-in and keeps your MCP servers, settings and device ID. Quit Claude Desktop before switching and reopen it afterward. Quota stays in the app.
+
 ## [0.1.63] - 2026-12-12
 
 ### Added

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { AccountProfiles, profileIdentityKey, type AccountProfile } from '../core/account-profiles';
-import { isAccountProvider, isChatAccount, type AccountProvider } from '../core/account-providers';
+import { ACCOUNT_PROVIDERS, isAccountProvider, isChatAccount, type AccountProvider, type AppAccountProvider } from '../core/account-providers';
 import type { AccountIdentity, AccountReadOptions, ProviderAccountStatus } from '../providers/account-status';
 import type { UsageDashboardState } from '../core/usage-dashboard';
 import { withStorageLock } from '../core/storage-lock';
@@ -17,7 +17,7 @@ interface Dependencies {
   shared?: Pick<SharedAccountReads, 'latest' | 'claim' | 'release' | 'publish'>;
   read(profile: AccountProfile | AccountProvider, signal?: AbortSignal, options?: AccountReadOptions): Promise<ProviderAccountStatus>;
   executable(provider: AccountProvider): Promise<string>; changed(provider: AccountProvider): Promise<void>; update(): void;
-  openDesktop?(provider: 'Cursor' | 'Antigravity'): Promise<void>;
+  openDesktop?(provider: AppAccountProvider): Promise<void>;
   observed?(statuses: ProviderAccountStatus[]): Promise<void>;
   resetUsage?(account: AccountIdentity): Promise<string>;
   // Native IDE extensions read the CLI sign-in at startup, so offer an extension host restart.
@@ -127,7 +127,7 @@ export class AccountManager {
       await this.quotaCache.load();
       const allProfiles = (await this.store.read()).profiles;
       const profiles = allProfiles.filter(row => (!signedInProfile || row.id === signedInProfile) && (!force || forced(row)));
-      for (const provider of ['Cursor', 'Antigravity'] as const) if (profiles.some(row => row.provider === provider)) {
+      for (const provider of ACCOUNT_PROVIDERS) if (!isChatAccount(provider) && profiles.some(row => row.provider === provider)) {
         if (abort.signal.aborted) return;
         if (!force && !this.quotaRefresh.due(provider, background, this.desktopCurrent.get(provider)?.updatedAt)) continue;
         markRefreshing();
@@ -281,7 +281,7 @@ export class AccountManager {
       } else if (!isChatAccount(provider) && ['add', 'login', 'open'].includes(request.action!)) {
         if (!this.deps.openDesktop) throw new Error('Desktop app launch is unavailable.');
         await this.deps.openDesktop(provider);
-        this.state.accountsNotice = `Sign in in ${provider}, then Save current sign-in here.`;
+        this.state.accountsNotice = provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then Save current sign-in here.' : `Sign in in ${provider}, then Save current sign-in here.`;
       } else if (request.action === 'add' || request.action === 'login') {
         const row = request.id ? await this.store.get(request.id) : await this.store.create(provider);
         const executable = await this.deps.executable(provider);
@@ -311,7 +311,7 @@ export class AccountManager {
             ? await this.deps.read(row, undefined, { refreshToken: true }) : await this.deps.read(row);
           assertAccountIdentity(row.identity, expected.account);
           if (!expected.account?.signedIn) throw new Error('Sign in to this account before switching.');
-          this.switchLog(isChatAccount(provider) ? 'Updating the default CLI sign-in.' : 'Checking IDE windows and updating native sign-in.');
+          this.switchLog(isChatAccount(provider) ? 'Updating the default CLI sign-in.' : 'Checking app windows and updating native sign-in.');
           this.state.accountSwitch!.outcome = 'unknown';
           const rollback = await this.store.apply(row.id, status => {
             if (status === 'success') { this.state.accountSwitch!.outcome = 'restored'; this.switchLog('Previous sign-in restored.', 'success'); }
@@ -334,7 +334,7 @@ export class AccountManager {
         if (isChatAccount(provider)) reload = { provider, account: switchedAccount };
         this.switchLog(isChatAccount(provider) ? 'Refreshing account, models and usage.' : 'Refreshing the saved account list.');
         await this.deps.changed(provider); this.state.accountsNotice = isChatAccount(provider) ? `${provider} switched in AgentTandem and the default CLI.` : `${provider} default sign-in switched. Reopen the app to use it.`;
-        this.state.accountSwitch!.status = 'success'; this.state.accountSwitch!.notice = this.state.accountsNotice; this.switchLog(isChatAccount(provider) ? 'Account switch complete.' : 'Account switch complete. Reopen the IDE to use it.', 'success');
+        this.state.accountSwitch!.status = 'success'; this.state.accountSwitch!.notice = this.state.accountsNotice; this.switchLog(isChatAccount(provider) ? 'Account switch complete.' : 'Account switch complete. Reopen the app to use it.', 'success');
       } else if (request.action === 'rename') {
         const row = await this.store.get(request.id!);
         const label = request.label ?? await vscode.window.showInputBox({ prompt: 'Account name', value: row.label });

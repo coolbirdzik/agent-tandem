@@ -1,9 +1,10 @@
-import { mkdir, readFile, open, rename, unlink, stat } from 'node:fs/promises';
+import { mkdir, readFile, open, rename, unlink, stat, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
-import { isAccountProvider, isChatAccount, type AccountProvider } from './account-providers';
+import { isAccountProvider, isChatAccount, type AccountProvider, type AppAccountProvider } from './account-providers';
 import { DesktopAccounts, desktopHome, validateDesktopSignIn, readDesktopSignIn } from './desktop-accounts';
+import { ClaudeDesktopAccounts, claudeDesktopHome } from './claude-desktop-accounts';
 import type { AccountIdentity } from '../providers/account-status';
 import { withStorageLock } from './storage-lock';
 import type { RollbackProgress } from './account-switch';
@@ -14,7 +15,7 @@ export interface AccountProfile { id: string; provider: AccountProvider; label: 
 export interface ProfileRegistry { version: 1; profiles: AccountProfile[] }
 export function nativeHome(provider: 'Codex' | 'Claude'): string;
 export function nativeHome(provider: AccountProvider): string | Promise<string>;
-export function nativeHome(provider: AccountProvider) { return !isChatAccount(provider) ? desktopHome(provider) : provider === 'Codex' ? process.env.CODEX_HOME || path.join(os.homedir(), '.codex') : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'); }
+export function nativeHome(provider: AccountProvider) { return provider === 'Claude Desktop' ? claudeDesktopHome() : !isChatAccount(provider) ? desktopHome(provider) : provider === 'Codex' ? process.env.CODEX_HOME || path.join(os.homedir(), '.codex') : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'); }
 export { profileIdentityKey } from './account-identity';
 const validId = (id: string) => /^[a-f0-9-]{36}$/i.test(id);
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -87,7 +88,7 @@ export function shouldAdoptClaudeGrant(saved: string | undefined, incoming: stri
 /** Only native auth files live in private profile homes. The registry/webview never contains tokens. */
 export class AccountProfiles {
   constructor(readonly root: string, private defaults: (provider: AccountProvider) => string | Promise<string> = nativeHome, readonly desktop = new DesktopAccounts(),
-    private keychain: ClaudeKeychain | undefined = process.platform === 'darwin' ? macKeychain : undefined) {}
+    private keychain: ClaudeKeychain | undefined = process.platform === 'darwin' ? macKeychain : undefined, readonly claudeDesktop = new ClaudeDesktopAccounts()) {}
   // The CLI reads its Keychain item before the plaintext fallback file, so mirror that order.
   private async credentials(provider: AccountProvider, home: string) {
     if (provider === 'Claude') { const item = await this.keychain?.read(claudeService(home)); if (item) return item.content; }
@@ -212,6 +213,7 @@ export class AccountProfiles {
   }
   async importCurrent(provider: AccountProvider, identity?: AccountIdentity) {
     const home = await this.defaults(provider);
+    if (provider === 'Claude Desktop') return this.importClaudeDesktop(home, identity);
     if (!isChatAccount(provider)) {
       const snapshot = await this.desktop.snapshot(provider, home);
       return this.import(provider, JSON.stringify(snapshot), identity || await this.desktop.identity(snapshot));
@@ -229,8 +231,26 @@ export class AccountProfiles {
     if (actual) { assertAccountIdentity(identity, actual); identity = identity?.signedIn ? identity : actual; }
     return this.import(provider, content, identity, metadata, true);
   }
+  /** The app's profile folder is copied whole (login items only), so it cannot come from a JSON file. */
+  private async importClaudeDesktop(home: string, identity?: AccountIdentity) {
+    // Serialize with switches in other windows: both recover and rewrite the same live profile.
+    return withStorageLock(this.root, async () => {
+      const staging = path.join(this.root, 'staging', randomUUID());
+      try {
+        const actual = await this.claudeDesktop.capture(home, staging);
+        // The caller's status can describe the previous native account; never file a copy under it.
+        if (identity?.signedIn) assertAccountIdentity(identity, actual);
+        const existing = (await this.read()).profiles.find(row => row.provider === 'Claude Desktop' && sameAccountIdentity(row.identity, actual));
+        const profile = existing || await this.create('Claude Desktop', actual.email || 'New account');
+        await withStorageLock(this.home(profile.id), () => this.claudeDesktop.commit(staging, this.home(profile.id)));
+        await this.identify(profile.id, actual);
+        return profile;
+      } finally { await rm(staging, { recursive: true, force: true }); }
+    });
+  }
   async import(provider: AccountProvider, content: string, identity?: AccountIdentity, metadata?: string, keepNewer = false) {
     if (!isAccountProvider(provider)) throw new Error('Invalid provider.');
+    if (provider === 'Claude Desktop') throw new Error('Claude Desktop sign-ins cannot be imported from JSON. Sign in in the app, quit it, then Save current sign-in.');
     const auth = isChatAccount(provider) ? json(content) : validateDesktopSignIn(json(content), provider);
     if (provider === 'Codex') {
       const actual = codexAuthIdentity(auth as Record<string, unknown>);
@@ -259,6 +279,7 @@ export class AccountProfiles {
   /** Reversible native switch; rollback is retained until the CLI verifies the new sign-in. */
   async apply(id: string, onRollback?: RollbackProgress): Promise<() => Promise<void>> {
     const profile = await this.get(id), home = await this.defaults(profile.provider);
+    if (profile.provider === 'Claude Desktop') return this.claudeDesktop.apply(this.home(id), home, onRollback);
     if (!isChatAccount(profile.provider)) return this.desktop.apply(await readDesktopSignIn(path.join(this.home(id), 'sign-in.json'), profile.provider), home, onRollback);
     const content = await this.credentials(profile.provider, this.home(id));
     if (!content) throw new Error('Finish signing in before switching.');
@@ -302,16 +323,19 @@ export class AccountProfiles {
       for (const file of [authFile(profile.provider), '.claude.json']) await unlink(path.join(this.home(id), file)).catch(error => { if (!missing(error)) throw error; });
       const item = profile.provider === 'Claude' ? await this.keychain?.read(claudeService(this.home(id))) : undefined;
       if (item) await this.keychain!.remove(claudeService(this.home(id)), item.account);
+      if (profile.provider === 'Claude Desktop') await rm(this.claudeDesktop.snapshotDir(this.home(id)), { recursive: true, force: true });
       const data = await this.read(); data.profiles = data.profiles.filter(row => row.id !== id); await this.save(data);
     });
   }
-  async desktopStatus(profile: AccountProfile | 'Cursor' | 'Antigravity') {
+  async desktopStatus(profile: AccountProfile | AppAccountProvider) {
     const provider = typeof profile === 'string' ? profile : profile.provider;
     if (isChatAccount(provider)) throw new Error('Choose a desktop provider.');
+    if (provider === 'Claude Desktop') return this.claudeDesktop.status(typeof profile === 'string' ? await this.defaults(provider) : this.claudeDesktop.snapshotDir(this.home(profile.id)));
     const snapshot = typeof profile === 'string' ? await this.desktop.snapshot(provider, await this.defaults(provider)) : await readDesktopSignIn(path.join(this.home(profile.id), 'sign-in.json'), provider);
     return this.desktop.status(snapshot);
   }
   async importFile(provider: AccountProvider, file: string) {
+    if (provider === 'Claude Desktop') return this.import(provider, '');
     if ((await stat(file)).size > 2 * 1024 * 1024) throw new Error('Account file is too large.');
     return this.import(provider, await readFile(file, 'utf8'), undefined, provider === 'Claude' ? await optional(path.join(path.dirname(file), '.claude.json')) : undefined);
   }

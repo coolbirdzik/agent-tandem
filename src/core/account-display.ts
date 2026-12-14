@@ -6,7 +6,7 @@ import { accountProviderName, type AccountProvider } from './account-providers';
 /** Display metadata only: never expose opaque native IDs or repeat the title in the description. */
 export function accountHeading(provider: AccountProvider, identity?: AccountIdentity, label?: string, fallback = 'Unknown account') {
   const name = accountProviderName(provider), email = identity?.email?.trim(), customName = label?.trim(), method = identity?.method.trim();
-  const genericMethod = !method || ['Claude account', 'Cursor account', 'Antigravity account', 'Not signed in'].includes(method);
+  const genericMethod = !method || ['Claude account', 'Claude Desktop account', 'Cursor account', 'Antigravity account', 'Not signed in'].includes(method);
   const title = email || customName || (!genericMethod ? method! : fallback);
   const plan = identity?.plan?.trim().replace(/_/g, ' ') || undefined;
   const seen = new Set([title, name, plan ?? '', email ?? ''].map(value => value.toLowerCase()));

@@ -938,13 +938,16 @@ function renderAccountGroups(filters: UsageFilters) {
 }
 function accountAppIcon(provider: AccountProvider) {
   if (isChatAccount(provider)) return providerIcon(provider);
+  if (provider === 'Claude Desktop') return providerIcon('Claude');
   const mark = node('span', provider === 'Cursor' ? '↗' : 'A', 'account-app-mark'); mark.dataset.provider = provider; mark.setAttribute('aria-hidden', 'true'); return mark;
 }
 function renderAccountConnection() {
   const provider = el<HTMLSelectElement>('account-provider').value as AccountProvider;
   el('account-add').textContent = isChatAccount(provider) ? 'Sign in' : `Open ${provider}`;
-  el('account-connection-detail').textContent = isChatAccount(provider) ? 'Sign in in a separate CLI profile, or save the account you already use.' : `Sign in in ${provider}, then save its current sign-in here. Quota stays in the app.`;
-  el('account-import').title = isChatAccount(provider) ? 'Import native CLI account JSON' : 'Import an AgentTandem desktop sign-in JSON';
+  el('account-connection-detail').textContent = isChatAccount(provider) ? 'Sign in in a separate CLI profile, or save the account you already use.' : provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then save its current sign-in here. Quota stays in the app.' : `Sign in in ${provider}, then save its current sign-in here. Quota stays in the app.`;
+  el('account-import').title = isChatAccount(provider) ? 'Import native CLI account JSON' : provider === 'Claude Desktop' ? 'Claude Desktop sign-ins are saved from the app, not imported' : 'Import an AgentTandem desktop sign-in JSON';
+  // Claude Desktop saves a whole profile folder bound to this computer, never a JSON file.
+  el<HTMLButtonElement>('account-import').hidden = provider === 'Claude Desktop';
   dropdowns.sync();
 }
 function renderManagedAccounts() {
@@ -1005,7 +1008,7 @@ function renderManagedAccounts() {
       if (action === 'refreshAccount') button.title = profile.active ? 'Read this account from the active CLI sign-in' : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : 'Check this saved sign-in';
       if (switching) { const spinner = node('span', undefined, 'codicon codicon-loading account-switch-spinner'); spinner.setAttribute('aria-hidden', 'true'); button.prepend(spinner); }
       button.onclick = () => send('accountAction', { action, id: profile.id });
-      if (action === 'switch') button.title = state?.accountSwitchBlocked || (isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : 'Close all app windows, switch, then reopen');
+      if (action === 'switch') button.title = state?.accountSwitchBlocked || (isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : profile.provider === 'Claude Desktop' ? 'Quit Claude Desktop (including its tray icon), switch, then reopen' : 'Close all app windows, switch, then reopen');
       if (action === 'remove') button.classList.add('account-remove');
       actions.append(button);
     }

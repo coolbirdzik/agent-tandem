@@ -904,10 +904,11 @@ describe('Settings usage dashboard', () => {
     render({ ...value, accountSwitch: { ...operation, provider: 'Cursor', status: 'success', outcome: 'switched', finishedAt: Date.now() } });
     expect(reload.hidden).toBe(true);
   });
-  it('filters and searches all four account apps, with native desktop actions and a connection modal', () => {
+  it('filters and searches all account apps, with native desktop actions and a connection modal', () => {
     const profile = (provider: 'Codex' | 'Cursor' | 'Antigravity', email: string) => ({ id: `${provider}-opaque-id`, provider, label: `${provider} work`, createdAt: 1, identity: { signedIn: true, email, method: `${provider} account` } });
     render({ ...value, managedAccounts: [profile('Codex', 'codex@test'), profile('Cursor', 'cursor@test'), profile('Antigravity', 'gravity@test')] });
-    expect(document.querySelectorAll('#account-platforms button')).toHaveLength(5);
+    expect(document.querySelectorAll('#account-platforms button')).toHaveLength(6);
+    expect([...document.querySelectorAll('#account-platforms button')].some(button => button.textContent?.includes('Claude Desktop'))).toBe(true);
     expect(document.querySelectorAll('.managed-account')).toHaveLength(3);
     [...document.querySelectorAll<HTMLButtonElement>('#account-platforms button')].find(button => button.textContent?.includes('Cursor'))!.click();
     expect(document.querySelectorAll('.managed-account')).toHaveLength(1); expect(document.querySelector('.managed-account .account-state')?.textContent).toBe('Saved');
@@ -918,6 +919,11 @@ describe('Settings usage dashboard', () => {
     expect(document.activeElement?.id).toBe('account-provider-trigger');
     expect(document.activeElement?.textContent).toBe('Cursor');
     document.querySelector<HTMLButtonElement>('#account-save')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'importCurrent', provider: 'Cursor' } });
+    expect(document.querySelector<HTMLButtonElement>('#account-import')!.hidden).toBe(false);
+    const select = document.querySelector<HTMLSelectElement>('#account-provider')!; select.value = 'Claude Desktop'; select.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#account-add')!.textContent).toBe('Open Claude Desktop');
+    // A Claude Desktop sign-in is a profile folder bound to this computer, never a JSON file.
+    expect(document.querySelector<HTMLButtonElement>('#account-import')!.hidden).toBe(true);
     const search = document.querySelector<HTMLInputElement>('#account-search')!; search.value = 'no-match'; search.dispatchEvent(new Event('input')); expect(document.querySelectorAll('.managed-account')).toHaveLength(0); expect(document.querySelector('.account-empty')?.textContent).toContain('No matching accounts');
   });
   it.each([
