@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.64] - 2026-12-14
+
 ### Added
 
 - **Accounts** manages **Claude Desktop** sign-ins. Sign in in the app, quit it (including its tray icon), then **Save current sign-in**; **Switch account** swaps only the app's sign-in and keeps your MCP servers, settings and device ID. Quit Claude Desktop before switching and reopen it afterward. Quota stays in the app.
@@ -665,7 +667,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.63...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.64...HEAD
+[0.1.64]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.63...v0.1.64
 [0.1.63]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.62...v0.1.63
 [0.1.62]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.61...v0.1.62
 [0.1.61]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.60...v0.1.61
