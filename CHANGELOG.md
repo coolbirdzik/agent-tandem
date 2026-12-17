@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.66] - 2026-12-17
+
 ### Added
 
 - **Accounts** automatically scans currently signed-in native accounts (**Codex**, **Claude Code**, **Claude Desktop**, **Cursor**, and **Antigravity**) during refresh without requiring manual add, skipping accounts that are already saved. Removing an account keeps it skipped during background refreshes until you run **Refresh all**.
@@ -689,7 +691,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.65...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.66...HEAD
+[0.1.66]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.65...v0.1.66
 [0.1.65]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.64...v0.1.65
 [0.1.64]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.63...v0.1.64
 [0.1.63]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.62...v0.1.63
