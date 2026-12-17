@@ -1,8 +1,12 @@
 import type { ProviderAccountStatus, QuotaWindow } from '../providers/account-status';
-import type { ConversationProvider } from '../providers/conversations';
-import type { UsageHistoryData } from './usage-dashboard';
+import type { UsageHistoryData, UsageProvider } from './usage-dashboard';
 import { usageAccount } from './usage-account';
-import { quotaCycleScope, type QuotaCycleStart } from './quota-cycle-start';
+import { quotaCycleScope, quotaPeriodLabel, type QuotaCycleStart } from './quota-cycle-start';
+
+export function findQuotaWindow(windows: readonly QuotaWindow[] | undefined, label: '5h' | 'Weekly'): QuotaWindow | undefined {
+  const short = label === '5h' ? '5h' : '7d';
+  return windows?.find(row => row.label === short) ?? windows?.find(row => quotaPeriodLabel(row.label) === label);
+}
 
 export interface QuotaEstimate {
   label: '5h' | 'Weekly'; usedPercent?: number; observedTokens?: number;
@@ -12,7 +16,7 @@ export interface QuotaEstimate {
 }
 export type QuotaSource = 'API' | 'Local' | 'Device';
 export interface QuotaObservation {
-  provider: ConversationProvider; accountId: string; plan: string; label: QuotaEstimate['label'];
+  provider: UsageProvider; accountId: string; plan: string; label: QuotaEstimate['label'];
   from: number; resetsAt: number; to: number; observedTokens: number; usedPercent: number;
   source?: QuotaSource;
   /** Quota already used when recording began. Missing on older API observations. */
@@ -27,7 +31,7 @@ const currentDeviceRow = (row: QuotaObservation) => row.source !== 'Device' || (
 /** Rows saved before unseen resets were detected can span several windows, so their tokens belong to more quota than they show. */
 const withinOneWindow = (row: QuotaObservation) => row.to - row.from <= (row.label === '5h' ? 5 * 3600000 : 7 * 86400000) + 120000;
 export interface QuotaMeter {
-  provider: ConversationProvider; accountId: string; plan: string; label: QuotaEstimate['label'];
+  provider: UsageProvider; accountId: string; plan: string; label: QuotaEstimate['label'];
   from: number; resetsAt: number; to: number; totalTokens: number; usedPercent: number;
   cycleStartedAt?: number; cycleStartKnown?: boolean;
 }
@@ -40,7 +44,7 @@ export function sameQuotaCycle(a: QuotaMeter | QuotaObservation, b: QuotaMeter |
     ? a.cycleStartedAt === b.cycleStartedAt : Math.abs(a.resetsAt - b.resetsAt) <= 120000);
 }
 /** Account-wide API counters are paired with the same account's quota, never with daily buckets. */
-export function quotaMeters(provider: ConversationProvider, account: ProviderAccountStatus | undefined, now = Date.now(), cycleStarts?: QuotaCycleStart[]): QuotaMeter[] {
+export function quotaMeters(provider: UsageProvider, account: ProviderAccountStatus | undefined, now = Date.now(), cycleStarts?: QuotaCycleStart[]): QuotaMeter[] {
   const identity = usageAccount(provider, account?.account), usage = account?.usage;
   const totalTokens = usage?.summary?.lifetimeTokens;
   // The server sometimes reports a lifetime total of 0. Used as a starting point it makes the next real reading
@@ -50,7 +54,7 @@ export function quotaMeters(provider: ConversationProvider, account: ProviderAcc
     now - account.updatedAt > 5 * 60000 || Math.abs(account.updatedAt - usage.updatedAt) > 2 * 60000) return [];
   const to = Math.min(account.updatedAt, usage.updatedAt);
   return ([['5h', 5 * 3600000], ['Weekly', 7 * 86400000]] as const).flatMap(([label, duration]) => {
-    const window = account.quota!.windows.find(row => row.label === (label === '5h' ? '5h' : '7d'));
+    const window = findQuotaWindow(account.quota!.windows, label);
     if (!window?.resetsAt || window.resetsAt <= now || !Number.isFinite(window.usedPercent) || window.usedPercent < 0 || window.usedPercent > 100) return [];
     const scope = { provider, accountId: identity.id, plan: account.account?.plan ?? '', label };
     const start = cycleStarts?.find(row => quotaCycleScope(row) === quotaCycleScope(scope) && row.from <= to);
@@ -120,7 +124,7 @@ export function withoutCounterGlitches(rows: QuotaObservation[]): QuotaObservati
   }
   return limits.size ? rows.filter(row => row.source !== 'API' || !(row.observedTokens / row.usedPercent > (limits.get(quotaScopeKey(row)) ?? Infinity))) : rows;
 }
-export function quotaObservations(provider: ConversationProvider, account: ProviderAccountStatus | undefined, data: UsageHistoryData | undefined, now = Date.now(), cycleStarts?: QuotaCycleStart[]): QuotaObservation[] {
+export function quotaObservations(provider: UsageProvider, account: ProviderAccountStatus | undefined, data: UsageHistoryData | undefined, now = Date.now(), cycleStarts?: QuotaCycleStart[]): QuotaObservation[] {
   const identity = usageAccount(provider, account?.account);
   if (!identity) return [];
   const local = quotaEstimates(provider, account, data, now, 'Account', cycleStarts), device = quotaEstimates(provider, account, data, now, 'Device', cycleStarts);
@@ -129,7 +133,7 @@ export function quotaObservations(provider: ConversationProvider, account: Provi
       .map(estimate => ({ ...estimate, source: 'Device' as const, deviceVersion: deviceObservationVersion }))];
   return estimates.flatMap(estimate => estimate.tokensPerPercent === undefined ? [] : [{
     provider, accountId: identity.id, plan: account?.account?.plan ?? '', label: estimate.label,
-    from: estimate.from!, resetsAt: account!.quota!.windows.find(row => row.label === (estimate.label === '5h' ? '5h' : '7d'))!.resetsAt!,
+    from: estimate.from!, resetsAt: findQuotaWindow(account!.quota!.windows, estimate.label)!.resetsAt!,
     to: estimate.to!, observedTokens: estimate.observedTokens!, usedPercent: estimate.usedPercent! - (estimate.startUsedPercent ?? 0),
     ...(estimate.cycleStartedAt === undefined ? {} : { cycleStartedAt: estimate.cycleStartedAt, cycleStartKnown: estimate.cycleStartKnown, startUsedPercent: estimate.startUsedPercent }),
     ...(estimate.source ? { source: estimate.source } : {}),
@@ -142,7 +146,7 @@ export interface QuotaTrend {
   latestTokensPerPercent?: number; baselineTokensPerPercent?: number; changePercent?: number;
 }
 /** Compare like-for-like accounts, plans and windows, across all projects/models. */
-export function quotaTrends(provider: ConversationProvider, account: ProviderAccountStatus | undefined, history: QuotaObservation[]): QuotaTrend[] {
+export function quotaTrends(provider: UsageProvider, account: ProviderAccountStatus | undefined, history: QuotaObservation[]): QuotaTrend[] {
   const identity = usageAccount(provider, account?.account);
   return (['5h', 'Weekly'] as const).map(label => {
     const matched = withoutCounterGlitches(mergeQuotaObservations([], history).filter(row => currentDeviceRow(row) && withinOneWindow(row))).filter(row => row.provider === provider && row.accountId === identity?.id && row.plan === (account?.account?.plan ?? '') && row.label === label);
@@ -185,9 +189,9 @@ export function quotaCycles(observations: QuotaObservation[], now = Date.now(), 
   });
 }
 /** An observed local ratio, never a provider-defined token allowance. */
-export function quotaEstimates(provider: ConversationProvider, account: ProviderAccountStatus | undefined, data: UsageHistoryData | undefined, now = Date.now(), scope: 'Account' | 'Device' = 'Account', cycleStarts?: QuotaCycleStart[]): QuotaEstimate[] {
+export function quotaEstimates(provider: UsageProvider, account: ProviderAccountStatus | undefined, data: UsageHistoryData | undefined, now = Date.now(), scope: 'Account' | 'Device' = 'Account', cycleStarts?: QuotaCycleStart[]): QuotaEstimate[] {
   return ([['5h', 5 * 3600000], ['Weekly', 7 * 86400000]] as const).map(([label, duration]) => {
-    const window: QuotaWindow | undefined = account?.quota?.windows.find(row => row.label === (label === '5h' ? '5h' : '7d'));
+    const window: QuotaWindow | undefined = findQuotaWindow(account?.quota?.windows, label);
     const result: QuotaEstimate = { label };
     if (!window || account?.status !== 'ready' || account.quota?.status !== 'available') return { ...result, reason: 'Quota unavailable' };
     if (account.quotaCached) return { ...result, reason: 'Refresh quota to estimate' };

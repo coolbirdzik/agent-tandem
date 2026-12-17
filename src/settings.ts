@@ -1,13 +1,13 @@
 import { CLIManagerView } from './cli-manager-view';
 import { hoverHints } from './ui/hover-hints';
 import { autoHideScrollbars } from './ui/scrollbars';
-import { dashboardAccountGroups, emptyTotals, localDay, modelColorSlots, periodKey, usageBreakdown, type TokenTotals, type UsageDay, type UsageDashboardState, type UsageFilters, type UsageGrouping } from './core/usage-dashboard';
+import { dashboardAccountGroups, emptyTotals, localDay, modelColorSlots, periodKey, usageBreakdown, type TokenTotals, type UsageDay, type UsageDashboardState, type UsageFilters, type UsageGrouping, type UsageProvider } from './core/usage-dashboard';
 import { emptyApiCost } from './core/api-pricing';
 import { quotaCycleRanges, type QuotaCycleRange, type QuotaCycleWindow } from './core/quota-cycle-ranges';
 import type { AccountIdentity, ProviderAccountStatus } from './providers/account-status';
 import type { ConversationProvider } from './providers/conversations';
 import { PRICING_CHECKED_AT, PRICING_SOURCES, type ApiCost } from './core/api-pricing';
-import { mergeQuotaObservations, observeQuotaMeters, quotaCycles, quotaEstimates, quotaMeters, sameQuotaCycle, quotaObservations, quotaTrends, type QuotaTrend } from './core/quota-estimate';
+import { findQuotaWindow, mergeQuotaObservations, observeQuotaMeters, quotaCycles, quotaEstimates, quotaMeters, sameQuotaCycle, quotaObservations, quotaTrends, type QuotaTrend } from './core/quota-estimate';
 import { UNKNOWN_ACCOUNT, usageAccount, usageAccountLabel, type UsageAccount } from './core/usage-account';
 import { apiActivityBreakdown } from './core/api-token-activity';
 import { quotaBurnDown, quotaPace, quotaTicks, quotaWindowDuration } from './core/quota-pace';
@@ -89,7 +89,7 @@ const costLabel = (cost: ApiCost) => !cost.pricedTokens && cost.unpricedTokens ?
 let state: UsageDashboardState | undefined, initialized = false, currentPage = 'dashboard';
 let currentStoragePage = 'conversations', nativeScanRequested = false;
 let periodLimit = 60, modelSignature = '', accountSignature = '';
-interface AccountChoice { provider?: ConversationProvider; title: string; info: string; sortLabel: string }
+interface AccountChoice { provider?: UsageProvider; title: string; info: string; sortLabel: string }
 const collapsedPeriods = new Set<string>(); let periodsCollapsed = false, modelSlots = new Map<string, number>();
 let conversationLimit = 20, selectedUsageConversation: string | undefined;
 let accountPlatform: AccountProvider | '' = '';
@@ -127,21 +127,28 @@ document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => {
     event.preventDefault(); showTab(DASHBOARD_TABS[(next + DASHBOARD_TABS.length) % DASHBOARD_TABS.length]!, true);
   };
 });
-const RANGE_CHIPS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All time'], ['custom', 'Custom'], ['cycle-5h', '5h'], ['cycle-weekly', '7d']] as const;
+const RANGE_CHIPS = [['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['all', 'All']] as const;
+const SECONDARY_RANGES = new Set(['yesterday', 'year', 'custom', 'cycle-5h', 'cycle-weekly']);
 function renderRangeChips() {
   const root = el('range-chips'), value = el<HTMLSelectElement>('filter-range').value;
   if (!root.children.length) for (const [key, label] of RANGE_CHIPS) {
-    if (key === 'cycle-5h') { const divider = node('span', undefined, 'range-divider'); divider.setAttribute('aria-hidden', 'true'); root.append(divider); }
     const chip = node('button', label, 'range-chip'); chip.type = 'button'; chip.dataset.range = key;
-    if (key.startsWith('cycle-')) {
-      chip.title = `${key === 'cycle-5h' ? '5-hour' : 'Weekly'} quota cycle: usage of one account between its quota resets`;
-      const icon = node('span', undefined, 'codicon codicon-history'); icon.setAttribute('aria-hidden', 'true'); chip.prepend(icon);
-    }
     chip.onclick = () => { const select = el<HTMLSelectElement>('filter-range'); if (select.value !== key) { select.value = key; select.dispatchEvent(new Event('change')); } };
     root.append(chip);
   }
   root.querySelectorAll<HTMLButtonElement>('[data-range]').forEach(chip => chip.setAttribute('aria-pressed', String(chip.dataset.range === value)));
+  const more = el<HTMLSelectElement>('range-more');
+  more.value = SECONDARY_RANGES.has(value) ? value : '';
+  more.closest('.tandem-dropdown')?.setAttribute('data-active', String(SECONDARY_RANGES.has(value)));
+  const isDefault = value === 'today' && !el<HTMLSelectElement>('filter-provider').value && !el<HTMLSelectElement>('filter-account').value && !el<HTMLSelectElement>('filter-model').value && !el<HTMLInputElement>('filter-from').value && !el<HTMLInputElement>('filter-to').value;
+  el('reset-filters').hidden = isDefault;
 }
+el<HTMLSelectElement>('range-more').onchange = () => {
+  const value = el<HTMLSelectElement>('range-more').value;
+  if (!value) return;
+  const select = el<HTMLSelectElement>('filter-range');
+  if (select.value !== value) { select.value = value; select.dispatchEvent(new Event('change')); }
+};
 let cycleIndex = 0, requestedWindow: { from: number; to: number } | undefined;
 /** Reset times jitter between polls; within this tolerance a cycle is the same window. */
 const sameWindow = (a: { from: number; to: number }, b: { from: number; to: number }) => Math.abs(a.from - b.from) <= 120000 && Math.abs(a.to - b.to) <= 120000;
@@ -209,7 +216,8 @@ function renderSummary(filters: UsageFilters, result: ReturnType<typeof usageBre
   card('API equivalent', costLabel(result.cost), 'Estimate · local tokens × API prices', `${result.cost.usd.toFixed(6)} USD`);
   const window = cycleWindow(), { cycle, account } = selectedCycle();
   const accountId = window ? account?.id : filters.accountId && filters.accountId !== UNKNOWN_ACCOUNT ? filters.accountId : undefined;
-  const provider: ConversationProvider = (window ? account?.provider : filters.provider) ?? (accountId ? accountProvider(accountId) : undefined) ?? state?.activeProvider ?? 'Codex';
+  const rawProvider = (window ? account?.provider : filters.provider) ?? (accountId ? accountProvider(accountId) : undefined) ?? state?.activeProvider ?? 'Codex';
+  const provider: ConversationProvider = rawProvider === 'Antigravity' ? 'Codex' : rawProvider;
   const windows = (accountId ? dashboardAccountStatus(provider) : state?.accounts?.[provider])?.quota?.windows ?? [];
   if (window && cycle) {
     const live = cycle.current ? windows.find(row => row.label === (window === '5h' ? '5h' : '7d'))?.usedPercent : undefined, used = live ?? cycle.usedPercent;
@@ -226,7 +234,7 @@ function renderSummary(filters: UsageFilters, result: ReturnType<typeof usageBre
   const item = card('Unknown account', compact(unknown), unknown ? `${Math.round(unknown / Math.max(1, base) * 100)}% of ${accountId ? `${providerName(provider)} tokens here` : 'these tokens'} · not attributed` : 'Every token here has an account', number(unknown));
   item.dataset.unknown = String(unknown > 0);
   // History assignments cover whole days, wider than a cycle, so they are offered outside cycles only.
-  if (unknown && !window) { const assign = node('button', 'Assign', 'quiet'); assign.onclick = () => openAttribution(accountId ? provider : filters.provider ?? provider); item.append(assign); }
+  if (unknown && !window && rawProvider !== 'Antigravity') { const assign = node('button', 'Assign', 'quiet'); assign.onclick = () => openAttribution(accountId ? provider : (filters.provider && filters.provider !== 'Antigravity' ? filters.provider : provider)); item.append(assign); }
 }
 function showSwitchDialog() {
   const dialog = el<HTMLDialogElement>('account-switch-dialog');
@@ -446,7 +454,7 @@ el('conversation-close').onclick = closeConversationDetails;
 el('conversation-detail').addEventListener('cancel', event => { event.preventDefault(); closeConversationDetails(); });
 el('conversation-search').oninput = () => { conversationLimit = 20; renderConversations(usageFilters()); };
 el('attribution-provider').onchange = renderAttribution;
-el('attribution-open').onclick = () => openAttribution(usageFilters().provider ?? 'Codex');
+el('attribution-open').onclick = () => { const p = usageFilters().provider; openAttribution(p && p !== 'Antigravity' ? p : 'Codex'); };
 el('attribution-close').onclick = closeAttribution; el('attribution-cancel').onclick = closeAttribution;
 el('attribution-dialog').addEventListener('cancel', event => { event.preventDefault(); closeAttribution(); });
 // Close on backdrop only when the press also started there, so a drag out of a field keeps the draft.
@@ -730,7 +738,7 @@ for (const id of ['filter-provider', 'filter-account', 'filter-model', 'filter-r
   filtersChanged();
 };
 /** The account picker and account cards share one path: an account, every account of one provider, or everything. */
-function selectScope(accountId: string, provider: ConversationProvider | '' = '') {
+function selectScope(accountId: string, provider: UsageProvider | '' = '') {
   const accountSelect = el<HTMLSelectElement>('filter-account'), providerSelect = el<HTMLSelectElement>('filter-provider');
   if (accountSelect.value === accountId && providerSelect.value === provider) return;
   accountSelect.value = accountId; providerSelect.value = provider; cycleIndex = 0;
@@ -741,25 +749,29 @@ function selectScope(accountId: string, provider: ConversationProvider | '' = ''
 /** One picker scopes the whole dashboard: everything, every account of one provider, or one account. */
 const PROVIDER_SCOPE = 'provider:';
 const UNKNOWN_SCOPE = 'unknown:';
-function renderScopeOptions(choices: Array<[string, AccountChoice]>, providers: ReadonlySet<ConversationProvider>, unknownProviders: ReadonlySet<ConversationProvider>) {
-  const options = [accountOption('')];
-  for (const provider of ['Codex', 'Claude'] as const) {
+function renderScopeOptions(choices: Array<[string, AccountChoice]>, providers: ReadonlySet<UsageProvider>, unknownProviders: ReadonlySet<UsageProvider>) {
+  const nodes: Array<HTMLOptionElement | HTMLOptGroupElement> = [accountOption('')];
+  for (const provider of ['Codex', 'Claude', 'Antigravity'] as const) {
     // A provider with only unattributed history still gets its option, which replaces the old Provider filter.
     const accounts = choices.filter(([, choice]) => choice.provider === provider);
     if (!accounts.length && !providers.has(provider)) continue;
+    const group = document.createElement('optgroup');
+    group.label = providerLabel(provider);
     const all = new Option(`All ${providerLabel(provider)}`, `${PROVIDER_SCOPE}${provider}`);
     all.title = `Every ${providerLabel(provider)} account`; all.dataset.icon = provider.toLowerCase();
-    all.dataset.iconSrc = document.body.dataset[`${all.dataset.icon}Icon`] ?? '';
-    options.push(all, ...accounts.map(([id, choice]) => accountOption(id, choice)));
+    if (provider === 'Antigravity') all.dataset.glyph = String.fromCodePoint(PROVIDER_GLYPHS.gemini);
+    else all.dataset.iconSrc = document.body.dataset[`${all.dataset.icon}Icon`] ?? '';
+    group.append(all, ...accounts.map(([id, choice]) => accountOption(id, choice)));
     // Account cards split unknown history by provider, so the picker can name the same slice.
     if (unknownProviders.has(provider)) {
       const unknown = accountOption(UNKNOWN_ACCOUNT, { title: `Unknown ${providerLabel(provider)} account`, info: 'Unattributed history', sortLabel: '' });
-      unknown.value = `${UNKNOWN_SCOPE}${provider}`; options.push(unknown);
+      unknown.value = `${UNKNOWN_SCOPE}${provider}`; group.append(unknown);
     }
+    nodes.push(group);
   }
   const unknown = choices.find(([id]) => id === UNKNOWN_ACCOUNT);
-  if (unknown) options.push(accountOption(UNKNOWN_ACCOUNT, unknown[1]));
-  el<HTMLSelectElement>('filter-scope').replaceChildren(...options);
+  if (unknown) nodes.push(accountOption(UNKNOWN_ACCOUNT, unknown[1]));
+  el<HTMLSelectElement>('filter-scope').replaceChildren(...nodes);
 }
 function syncScope() {
   const account = el<HTMLSelectElement>('filter-account').value, provider = el<HTMLSelectElement>('filter-provider').value;
@@ -767,8 +779,8 @@ function syncScope() {
 }
 el('filter-scope').onchange = () => {
   const value = el<HTMLSelectElement>('filter-scope').value;
-  if (value.startsWith(PROVIDER_SCOPE)) selectScope('', value.slice(PROVIDER_SCOPE.length) as ConversationProvider);
-  else if (value.startsWith(UNKNOWN_SCOPE)) selectScope(UNKNOWN_ACCOUNT, value.slice(UNKNOWN_SCOPE.length) as ConversationProvider);
+  if (value.startsWith(PROVIDER_SCOPE)) selectScope('', value.slice(PROVIDER_SCOPE.length) as UsageProvider);
+  else if (value.startsWith(UNKNOWN_SCOPE)) selectScope(UNKNOWN_ACCOUNT, value.slice(UNKNOWN_SCOPE.length) as UsageProvider);
   else selectScope(value);
 };
 el('reset-filters').onclick = () => {
@@ -878,15 +890,21 @@ if (typeof ResizeObserver !== 'undefined') {
   observer.observe(el('settings-sidebar')); observer.observe(el('account-picker'));
   for (const id of ['dashboard', 'managed-accounts', 'clis', 'preferences', 'storage']) observer.observe(el(id));
 }
-const providerLabel = (provider: ConversationProvider) => provider === 'Claude' ? 'Claude Code' : provider;
+const providerLabel = (provider: UsageProvider) => provider === 'Claude' ? 'Claude Code' : provider === 'Antigravity' ? 'Gemini' : provider;
 function accountOption(id: string, choice?: AccountChoice) {
   const option = new Option(choice?.title ?? 'All accounts', id);
   option.title = choice ? [choice.provider && providerLabel(choice.provider), choice.info].filter(Boolean).join(' · ') : 'Every provider and account';
   option.dataset.icon = choice?.provider?.toLowerCase() ?? (choice ? 'question' : 'account');
-  if (choice?.provider) option.dataset.iconSrc = document.body.dataset[`${option.dataset.icon}Icon`] ?? '';
+  if (choice?.provider === 'Antigravity') option.dataset.glyph = String.fromCodePoint(PROVIDER_GLYPHS.gemini);
+  else if (choice?.provider) option.dataset.iconSrc = document.body.dataset[`${option.dataset.icon}Icon`] ?? '';
   return option;
 }
-function providerIcon(provider: ConversationProvider) {
+function providerIcon(provider: UsageProvider) {
+  if (provider === 'Antigravity') {
+    const glyph = node('span', String.fromCodePoint(PROVIDER_GLYPHS.gemini), 'provider-icon status-bar-glyph');
+    glyph.dataset.provider = provider; glyph.setAttribute('aria-hidden', 'true');
+    return glyph;
+  }
   const image = node('img', undefined, 'provider-icon'); image.alt = ''; image.dataset.provider = provider;
   image.src = document.body.dataset[`${provider.toLowerCase()}Icon`] ?? ''; return image;
 }
@@ -931,13 +949,14 @@ function renderAccountHeading(provider: AccountProvider, identity?: AccountIdent
   if (status) { const chip = node('span', status.text, 'account-state'); chip.dataset.state = status.state; heading.append(chip); }
   return heading;
 }
-function currentAccountActive(provider: ConversationProvider, identity?: AccountIdentity) {
-  const current = state?.accounts?.[provider]?.account;
+function currentAccountActive(provider: UsageProvider, identity?: AccountIdentity) {
+  const current = provider === 'Antigravity' ? state?.desktopAccounts?.Antigravity?.account : state?.accounts?.[provider]?.account;
   return !!identity?.signedIn && (identity === current || sameAccountIdentity(identity, current));
 }
 function renderAccounts() {
   const root = el('accounts'); root.replaceChildren();
-  for (const provider of ['Codex', 'Claude'] as const) {
+  const hasAntigravity = !!state?.desktopAccounts?.Antigravity || !!(state?.managedAccounts ?? []).some(profile => profile.provider === 'Antigravity') || usageDays().some(row => row.provider === 'Antigravity');
+  for (const provider of (hasAntigravity ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude']) as UsageProvider[]) {
     if (!accountInScope(provider)) continue;
     const status = dashboardAccountStatus(provider), account = status?.account, item = node('article');
     const active = currentAccountActive(provider, account); item.classList.add('account-card'); item.dataset.active = String(active);
@@ -959,31 +978,35 @@ function renderAccounts() {
     item.append(windows); root.append(item);
   }
 }
-function dashboardStatuses() {
+function dashboardStatuses(): Array<{ provider: UsageProvider; status: ProviderAccountStatus; label?: string; active?: boolean }> {
   return [...(['Codex', 'Claude'] as const).flatMap(provider => state?.accounts?.[provider] ? [{ provider, status: state.accounts[provider]!, active: true }] : []),
-    ...(state?.managedAccounts ?? []).filter(profile => isChatAccount(profile.provider)).map(profile => ({ provider: profile.provider as ConversationProvider, label: profile.label, active: profile.active, status: profile.status ?? { status: 'loading' as const, account: profile.identity } }))];
+    ...(state?.desktopAccounts?.Antigravity ? [{ provider: 'Antigravity' as const, status: state.desktopAccounts.Antigravity, active: true }] : []),
+    ...(state?.managedAccounts ?? []).filter(profile => isChatAccount(profile.provider) || profile.provider === 'Antigravity').map(profile => ({ provider: profile.provider as UsageProvider, label: profile.label, active: profile.active, status: profile.status ?? { status: 'loading' as const, account: profile.identity } }))];
 }
 function dashboardGroups(filters: UsageFilters = { grouping: 'day' }) {
   return dashboardAccountGroups(usageDays(), filters, dashboardStatuses());
 }
-function accountInScope(provider: ConversationProvider) {
+function accountInScope(provider: UsageProvider) {
+  const selectedProvider = el<HTMLSelectElement>('filter-provider').value;
+  if (selectedProvider && selectedProvider !== provider) return false;
   const id = el<HTMLSelectElement>('filter-account').value;
   return !id || dashboardGroups().some(row => row.provider === provider && (row.account?.id ?? UNKNOWN_ACCOUNT) === id);
 }
-function dashboardAccountStatus(provider: ConversationProvider): ProviderAccountStatus | undefined {
+function dashboardAccountStatus(provider: UsageProvider): ProviderAccountStatus | undefined {
   const id = el<HTMLSelectElement>('filter-account').value;
-  if (!id) return state?.accounts?.[provider];
+  const fallback = provider === 'Antigravity' ? state?.desktopAccounts?.Antigravity : state?.accounts?.[provider];
+  if (!id) return fallback;
   const group = dashboardGroups().find(row => row.provider === provider && row.account?.id === id);
   if (!group) return undefined;
   if (group.status) return group.status;
   const account = group.account!, plan = [...(state?.quotaHistory ?? [])].reverse().find(row => row.provider === provider && row.accountId === id)?.plan;
   return { status: 'ready', account: { signedIn: true, method: account.method, email: account.email, id: account.nativeAccountId, organization: account.organization, plan } };
 }
-function scopedQuotaObservations(provider: ConversationProvider, account = dashboardAccountStatus(provider)) {
-  const active = usageAccount(provider, state?.accounts?.[provider]?.account)?.id;
+function scopedQuotaObservations(provider: UsageProvider, account = dashboardAccountStatus(provider)) {
+  const active = usageAccount(provider, provider === 'Antigravity' ? state?.desktopAccounts?.Antigravity?.account : state?.accounts?.[provider]?.account)?.id;
   return quotaObservations(provider, account, state?.data, Date.now(), currentQuotaCycleStarts(provider, account)).filter(row => row.source !== 'Device' || row.accountId === active);
 }
-function currentQuotaCycleStarts(provider: ConversationProvider, account = dashboardAccountStatus(provider)) {
+function currentQuotaCycleStarts(provider: UsageProvider, account = dashboardAccountStatus(provider)) {
   return state?.quotaCycleStarts === undefined ? undefined : observeQuotaCycleStarts(state.quotaCycleStarts, quotaTicks(provider, account));
 }
 function renderAccountGroups(filters: UsageFilters) {
@@ -1001,34 +1024,32 @@ function renderAccountGroups(filters: UsageFilters) {
     meta.append(node('span', 'Local tokens', 'muted'), node('span', `${number(group.totals.requests)} requests · ${costLabel(group.cost)}`, 'muted'));
     totals.append(amount, meta);
     item.append(heading, totals);
+    if (group.provider === 'Antigravity' && group.status?.quota?.windows?.length) {
+      const meters = node('div', undefined, 'managed-account-quota');
+      for (const window of group.status.quota.windows) {
+        const row = node('div'), label = node('span', `${quotaWindowText(window.label)} · ${Math.round((100 - window.usedPercent) * 10) / 10}% left`), meter = node('progress');
+        meter.max = 100; meter.value = Math.max(0, 100 - window.usedPercent); meter.setAttribute('aria-label', `${group.label || 'Gemini'} ${window.label} quota remaining`);
+        if (window.resetsAt) label.title = `Resets ${new Date(window.resetsAt).toLocaleString()}`;
+        row.append(label, meter); meters.append(row);
+      }
+      item.append(meters);
+    }
     const source = attributionCaption(usageDays(), { ...filters, provider: group.provider, accountId: id });
     if (source) item.append(node('p', source, 'muted'));
     const actions = node('div', undefined, 'actions');
-    if (!group.account || source) {
+    if ((!group.account || source) && group.provider !== 'Antigravity') {
       if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity remain unknown. Assign history to the account used for these conversations.', 'muted'));
-      const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider); actions.append(assign);
+      const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider as ConversationProvider); actions.append(assign);
     }
     const open = node('button', 'View usage');
     // Unknown history is grouped per provider here, so it keeps its provider; a known account implies one.
     open.onclick = () => { selectScope(id, group.account ? '' : group.provider); el('dashboard').scrollIntoView?.({ block: 'start' }); };
     open.classList.add('account-group-open'); actions.prepend(open); item.append(actions); root.append(item);
   }
-  if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) if (!isChatAccount(profile.provider)) {
+  if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) if (!isChatAccount(profile.provider) && profile.provider !== 'Antigravity') {
     const item = node('article', undefined, 'account-group'); item.dataset.kind = 'ide'; item.dataset.active = String(!!profile.active);
     item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined));
-    const quotaWindows = profile.status?.quota?.windows ?? [];
-    if (profile.provider === 'Antigravity' && quotaWindows.length) {
-      const meters = node('div', undefined, 'managed-account-quota');
-      for (const window of quotaWindows) {
-        const row = node('div'), label = node('span', `${quotaWindowText(window.label)} · ${Math.round((100 - window.usedPercent) * 10) / 10}% left`), meter = node('progress');
-        meter.max = 100; meter.value = Math.max(0, 100 - window.usedPercent); meter.setAttribute('aria-label', `${profile.label} ${window.label} quota remaining`);
-        if (window.resetsAt) label.title = `Resets ${new Date(window.resetsAt).toLocaleString()}`;
-        row.append(label, meter); meters.append(row);
-      }
-      item.append(meters);
-    } else {
-      item.append(node('p', profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to read Antigravity quota via agy CLI.' : 'Quota is cached when active. Switch to refresh.') : 'Usage and quota are available in the app.', 'muted'));
-    }
+    item.append(node('p', 'Usage and quota are available in the app.', 'muted'));
     const actions = node('div', undefined, 'actions'), open = node('button', 'Manage account'); open.classList.add('account-group-open'); open.onclick = () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; actions.append(open); item.append(actions); root.append(item);
   }
   if (!root.children.length) root.append(node('p', state?.status === 'loading' ? 'Loading accounts…' : 'No account usage in this selection.', 'empty'));
@@ -1085,7 +1106,7 @@ function renderManagedAccounts() {
       const row = node('div'), label = node('span', `${quotaWindowText(window.label)} · ${Math.round((100 - window.usedPercent) * 10) / 10}% left`), meter = node('progress'); meter.max = 100; meter.value = Math.max(0, 100 - window.usedPercent); meter.setAttribute('aria-label', `${profile.label} ${window.label} quota remaining`);
       if (window.resetsAt) label.title = `Resets ${new Date(window.resetsAt).toLocaleString()}`;
       row.append(label, meter);
-      const tick = isChatAccount(profile.provider) ? quotaTicks(profile.provider, profile.status).find(t => t.windowId === window.id) : undefined;
+      const tick = (isChatAccount(profile.provider) || profile.provider === 'Antigravity') ? quotaTicks(profile.provider as UsageProvider, profile.status).find(t => t.windowId === window.id) : undefined;
       if (isChatAccount(profile.provider)) {
         const rate = tick ? quotaPace(state?.quotaTicks ?? [], tick).percentPerHour : undefined;
         const percentPerHour = rate !== undefined && Number.isFinite(rate) ? rate : 0;
@@ -1153,14 +1174,14 @@ const percent = (value: number) => `${number(Math.round(value * 10) / 10)}%`;
 const burnTime = (at: number, long: boolean) => new Date(at).toLocaleString(undefined, long ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
 function renderQuotaPace() {
   const root = el('quota-pace'); root.replaceChildren();
-  for (const provider of ['Codex', 'Claude'] as const) if (accountInScope(provider)) for (const tick of quotaTicks(provider, dashboardAccountStatus(provider))) {
+  for (const provider of ['Codex', 'Claude', 'Antigravity'] as const) if (accountInScope(provider)) for (const tick of quotaTicks(provider, dashboardAccountStatus(provider))) {
     const burn = quotaBurnDown(state?.quotaTicks ?? [], tick), pace = quotaPace(state?.quotaTicks ?? [], tick), measured = quotaWindowDuration(tick.label) !== undefined;
     // The cycle average needs a known window start; the last observed hour is the fallback.
     const rate = burn.percentPerHour ?? pace.percentPerHour, exhaustsAt = rate && rate > 0 ? tick.at + burn.remaining / rate * 3600000 : undefined;
     // Extrapolating the first tenth of a cycle overreacts to a single burst, so it informs without warning.
     const early = measured && tick.at - burn.start < (burn.end - burn.start) / 10;
     const beforeReset = !early && exhaustsAt !== undefined && exhaustsAt < burn.end, atReset = rate === undefined ? undefined : Math.max(0, burn.remaining - Math.max(0, rate) * (burn.end - tick.at) / 3600000);
-    const long = burn.end - burn.start > 36 * 3600000, span = Math.max(1, burn.end - burn.start), name = provider === 'Claude' ? 'Claude Code' : provider;
+    const long = burn.end - burn.start > 36 * 3600000, span = Math.max(1, burn.end - burn.start), name = providerLabel(provider);
     const x = (at: number) => Math.min(1000, Math.max(0, (at - burn.start) / span * 1000)), y = (remaining: number) => 100 - remaining;
     const item = node('article', undefined, 'quota-pace-card'); item.dataset.provider = provider; item.dataset.low = String(beforeReset);
     const heading = node('div', undefined, 'quota-pace-heading'); heading.append(providerIcon(provider), quotaWindowLabel(`${name} · ${tick.label}`)); item.append(heading);
@@ -1218,7 +1239,7 @@ function usageFilters(): UsageFilters {
  * Quota windows whose tokens-per-1% can fairly turn these days' tokens into a quota percentage: the days belong to
  * one matched account, or the trend is a Device one and no other known account used them.
  */
-function usableQuotaTrends(provider: ConversationProvider, days: UsageDay[], filters: UsageFilters): QuotaTrend[] {
+function usableQuotaTrends(provider: UsageProvider, days: UsageDay[], filters: UsageFilters): QuotaTrend[] {
   const accountStatus = dashboardAccountStatus(provider), identity = usageAccount(provider, accountStatus?.account);
   const scoped = { ...filters, provider }, accounts = usageBreakdown(days, scoped).accounts;
   const matched = accounts.length === 1 && accounts[0]?.account?.id === identity?.id && !!identity;
@@ -1227,9 +1248,9 @@ function usableQuotaTrends(provider: ConversationProvider, days: UsageDay[], fil
   return quotaTrends(provider, accountStatus, mergeQuotaObservations(state?.quotaHistory ?? [], scopedQuotaObservations(provider, accountStatus)))
     .filter(trend => !!trend.tokensPerPercent && ((matched && !uncertain) || (trend.source === 'Device' && !otherKnownAccount)));
 }
-function conversationRowContent(provider: ConversationProvider, name: string, project?: string, badge?: HTMLElement) {
+function conversationRowContent(provider: UsageProvider, name: string, project?: string, badge?: HTMLElement) {
   const icon = providerIcon(provider);
-  icon.className = 'native-provider-icon';
+  icon.className = provider === 'Antigravity' ? 'native-provider-icon status-bar-glyph' : 'native-provider-icon';
   const copy = node('span', undefined, 'storage-history-copy');
   const heading = node('span', undefined, 'native-row-heading');
   const title = node('strong', name);
@@ -1274,7 +1295,8 @@ function renderConversations(filters: UsageFilters) {
   if (conversation.transcriptDeleted) el('conversation-meta').append(node('span', ' · Transcript deleted, tokens kept'));
   const assign = el<HTMLButtonElement>('conversation-assign');
   assign.disabled = conversation.id === 'unknown' || !!state?.attributionBusy;
-  assign.onclick = () => openAttribution(conversation.provider, conversation.id);
+  assign.hidden = conversation.provider === 'Antigravity';
+  assign.onclick = () => { if (conversation.provider !== 'Antigravity') openAttribution(conversation.provider, conversation.id); };
   el('conversation-totals').replaceChildren(metric('Tokens', t.total, `${number(t.requests)} requests`), metric('Input', t.input, `${compact(t.cacheRead)} cache read`), metric('Output', t.output, `${compact(t.reasoning)} reasoning`), metric('API cost', result.cost.usd, 'Estimate'));
   const costValue = el('conversation-totals').lastElementChild?.querySelector('strong'); if (costValue) { costValue.textContent = costLabel(result.cost); costValue.title = `${result.cost.usd.toFixed(6)} USD`; }
   const quotaRoot = el('conversation-quota'); quotaRoot.replaceChildren();
@@ -1293,7 +1315,8 @@ function renderConversations(filters: UsageFilters) {
 function renderQuotaEstimates() {
   const root = el('quota-estimates'); root.replaceChildren();
   if (state?.quotaHistoryError) root.append(node('p', state.quotaHistoryError, 'quota-history-error'));
-  for (const provider of ['Codex', 'Claude'] as const) {
+  const hasAntigravity = !!state?.desktopAccounts?.Antigravity || !!(state?.managedAccounts ?? []).some(profile => profile.provider === 'Antigravity') || usageDays().some(row => row.provider === 'Antigravity');
+  for (const provider of (hasAntigravity ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude']) as UsageProvider[]) {
     if (!accountInScope(provider)) continue;
     const item = node('article', undefined, 'quota-estimate-provider account-card');
     const status = dashboardAccountStatus(provider), active = currentAccountActive(provider, status?.account);
@@ -1301,7 +1324,8 @@ function renderQuotaEstimates() {
     item.append(renderAccountHeading(provider, status?.account, undefined, active ? { text: 'Active', state: 'active' } : undefined, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'));
     const identity = usageAccount(provider, status?.account);
     const windows = node('div', undefined, 'quota-estimate-windows'); item.append(windows);
-    if (!state || (state.status === 'loading' && !state.data && !state.quotaHistory?.length && !state.quotaBaselines?.length && !quotaMeters(provider, state.accounts?.[provider]).length)) { const loading = node('div'); loadingRows(loading, 2); item.append(loading); root.append(item); continue; }
+    const liveStatus = provider === 'Antigravity' ? state?.desktopAccounts?.Antigravity : state?.accounts?.[provider];
+    if (!state || (state.status === 'loading' && !state.data && !state.quotaHistory?.length && !state.quotaBaselines?.length && !quotaMeters(provider, liveStatus).length)) { const loading = node('div'); loadingRows(loading, 2); item.append(loading); root.append(item); continue; }
     const account = dashboardAccountStatus(provider), cycleStarts = currentQuotaCycleStarts(provider, account);
     const estimates = quotaEstimates(provider, account, state.data, Date.now(), 'Account', cycleStarts);
     const meters = quotaMeters(provider, account, Date.now(), cycleStarts);
@@ -1332,7 +1356,7 @@ function renderQuotaEstimates() {
         source.title = trend.source === 'API' ? 'API counters · token increase ÷ quota percentage-point increase' : trend.source === 'Device'
           ? 'Local history includes unknown, inferred and user-confirmed sessions. Other accounts with native turn evidence are excluded; usage on other devices is not recorded.' : 'Local · account-matched native turn history';
         rateStat.append(node('span', 'Per 1% of quota', 'quota-stat-label'), amount, source);
-        const currentReset = account?.quota?.windows.find(window => window.label === (trend.label === '5h' ? '5h' : '7d'))?.resetsAt;
+        const currentReset = findQuotaWindow(account?.quota?.windows, trend.label)?.resetsAt;
         const cycleStart = identity && cycleStarts?.find(start => quotaCycleScope(start) === quotaCycleScope({ provider, accountId: identity.id, plan: account?.account?.plan ?? '', label: trend.label }));
         const allCycles = quotaCycles(trend.observations, Date.now(), currentReset, cycleStart?.from);
         const latestApi = trend.source === 'API' && meter ? trend.observations.find(sample => sameQuotaCycle(sample, meter) && (!baseline || sample.from >= baseline.start.to)) : undefined;
@@ -1416,7 +1440,7 @@ const modelSlot = (key: string) => modelSlots.get(key) ?? -1;
 const modelColor = (key: string) => modelSlot(key) >= 0 ? `var(--model-${modelSlot(key) + 1})` : 'var(--model-other)';
 const slotOrder = (key: string) => modelSlot(key) < 0 ? Number.MAX_SAFE_INTEGER : modelSlot(key);
 const bySlot = (a: ModelRow, b: ModelRow) => slotOrder(a.key) - slotOrder(b.key) || b.totals.total - a.totals.total;
-const providerName = (provider: ConversationProvider) => provider === 'Claude' ? 'Claude Code' : provider;
+const providerName = (provider: UsageProvider) => provider === 'Claude' ? 'Claude Code' : provider === 'Antigravity' ? 'Gemini' : provider;
 const modelLines = (models: ModelRow[]) => models.map(row => `${row.model} (${providerName(row.provider)}): ${number(row.totals.total)}`).join('\n');
 function modelStack(models: ModelRow[]) {
   const stack = node('div', undefined, 'chart-stack'), total = models.reduce((sum, row) => sum + row.totals.total, 0), segments = new Map<string, number>();
@@ -1441,7 +1465,7 @@ function renderModelLegend(models: ModelRow[], total: number) {
 }
 const periodExpanded = (key: string) => periodsCollapsed ? collapsedPeriods.has(key) : !collapsedPeriods.has(key);
 /** Quota windows the breakdown can convert tokens to, per provider. A provider without an entry has no trustworthy rate. */
-type QuotaRates = Map<ConversationProvider, QuotaTrend[]>;
+type QuotaRates = Map<UsageProvider, QuotaTrend[]>;
 const quotaShare = (value: number) => value > 0 && value < 0.05 ? '<0.1%' : percent(value);
 /** One window per table keeps every row to a single value: the cycle's own, otherwise Weekly (5h when no Weekly rate exists). */
 const quotaColumn = (rates: QuotaRates, window: QuotaCycleWindow | undefined): QuotaCycleWindow => window ?? ([...rates.values()].some(trends => trends.some(trend => trend.label === 'Weekly')) ? 'Weekly' : '5h');
@@ -1510,7 +1534,7 @@ function cyclePeriods(periods: ReturnType<typeof usageBreakdown>['periods'], win
   for (let at = window.from; at < end; at += step) if (!keys.includes(key(at))) keys.push(key(at));
   if (end > window.from && !keys.includes(key(end - 1))) keys.push(key(end - 1));
   const byKey = new Map(periods.map(row => [row.key, row]));
-  return keys.map(at => byKey.get(at) ?? { key: at, totals: emptyTotals(), cost: emptyApiCost(), Codex: 0, Claude: 0, models: [] });
+  return keys.map(at => byKey.get(at) ?? { key: at, totals: emptyTotals(), cost: emptyApiCost(), Codex: 0, Claude: 0, Antigravity: 0, models: [] });
 }
 function renderUsage() {
   renderRangeChips();
@@ -1539,8 +1563,10 @@ function renderUsage() {
     const account = usageAccount(agent, state.accounts?.[agent]?.account);
     if (account) accounts.set(account.id, choice(account));
   }
-  for (const profile of state.managedAccounts ?? []) if (isChatAccount(profile.provider)) {
-    const account = usageAccount(profile.provider, profile.status?.account || profile.identity);
+  const agyCurrent = usageAccount('Antigravity', state.desktopAccounts?.Antigravity?.account);
+  if (agyCurrent) accounts.set(agyCurrent.id, choice(agyCurrent));
+  for (const profile of state.managedAccounts ?? []) if (isChatAccount(profile.provider) || profile.provider === 'Antigravity') {
+    const account = usageAccount(profile.provider as UsageProvider, profile.status?.account || profile.identity);
     if (account) accounts.set(account.id, choice(account, profile.label));
   }
   const accountOptions = [...accounts].sort((a, b) => a[1].sortLabel.localeCompare(b[1].sortLabel));
@@ -1555,12 +1581,38 @@ function renderUsage() {
   if (target && accounts.has(target.id)) accountSelect.value = target.id;
   const accountId = accountSelect.value;
   syncScope();
-  const models = [...new Set(state.data?.days.filter(row => (!provider || row.provider === provider) && (!accountId || (row.account?.id ?? UNKNOWN_ACCOUNT) === accountId)).map(row => row.model) ?? [])].sort();
-  const signature = JSON.stringify(models);
+  const scopedRows = state.data?.days.filter(row => (!provider || row.provider === provider) && (!accountId || (row.account?.id ?? UNKNOWN_ACCOUNT) === accountId)) ?? [];
+  const modelsByProvider = new Map<UsageProvider, Set<string>>();
+  for (const row of scopedRows) {
+    const set = modelsByProvider.get(row.provider) ?? new Set<string>();
+    set.add(row.model); modelsByProvider.set(row.provider, set);
+  }
+  const models = [...new Set(scopedRows.map(row => row.model))].sort();
+  const groupedModels = (['Codex', 'Claude', 'Antigravity'] as const)
+    .map(p => [p, [...(modelsByProvider.get(p) ?? [])].sort()] as const)
+    .filter(([, list]) => list.length > 0);
+  const signature = JSON.stringify(groupedModels);
   if (modelSignature !== signature) {
     modelSignature = signature; const previous = modelSelect.value;
     const all = node('option', 'All models'); all.value = '';
-    modelSelect.replaceChildren(all, ...models.map(model => { const option = node('option', model); option.value = model; return option; }));
+    const nodes: Array<HTMLOptionElement | HTMLOptGroupElement> = [all];
+    const makeModelOption = (model: string, p: UsageProvider) => {
+      const option = node('option', model); option.value = model; option.dataset.icon = p.toLowerCase();
+      if (p === 'Antigravity') option.dataset.glyph = String.fromCodePoint(PROVIDER_GLYPHS.gemini);
+      else option.dataset.iconSrc = document.body.dataset[`${p.toLowerCase()}Icon`] ?? '';
+      return option;
+    };
+    if (groupedModels.length > 1) {
+      for (const [p, list] of groupedModels) {
+        const group = document.createElement('optgroup'); group.label = providerLabel(p);
+        group.append(...list.map(model => makeModelOption(model, p)));
+        nodes.push(group);
+      }
+    } else if (groupedModels.length === 1) {
+      const [p, list] = groupedModels[0]!;
+      nodes.push(...list.map(model => makeModelOption(model, p)));
+    }
+    modelSelect.replaceChildren(...nodes);
     modelSelect.value = models.includes(previous) ? previous : '';
   }
   dropdowns.sync();
@@ -1586,15 +1638,17 @@ function renderUsage() {
   modelSlots = modelColorSlots(state.data?.days ?? []);
   const chart = el('usage-chart'); chart.replaceChildren();
   const periods = cycleData ? cyclePeriods(result.periods, cycleData) : result.periods.slice(-30), single = rangeSelect.value === 'today'; chart.dataset.single = String(single);
-  const max = Math.max(1, ...periods.map(row => single ? Math.max(row.Codex, row.Claude) : row.totals.total));
+  const hasAntigravityUsage = !!state.desktopAccounts?.Antigravity || filters.provider === 'Antigravity' || (state.data?.days ?? []).some(row => row.provider === 'Antigravity');
+  const activeProviders: UsageProvider[] = hasAntigravityUsage ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude'];
+  const max = Math.max(1, ...periods.map(row => single ? Math.max(row.Codex, row.Claude, row.Antigravity) : row.totals.total));
   el('chart-max').textContent = compact(max); el('chart-mid').textContent = compact(max / 2);
   el('activity-title').textContent = single ? "Today's usage" : cycleData ? 'Cycle activity' : 'Token activity';
   if (!periods.length) chart.append(node('p', state.status === 'loading' ? 'Reading local usage history…' : 'No recorded usage for this selection.', 'empty'));
   if (single && periods.length) {
     const row = periods[0]!;
-    for (const provider of ['Codex', 'Claude'] as const) {
+    for (const provider of activeProviders) {
       if (filters.provider && filters.provider !== provider) continue;
-      const label = provider === 'Claude' ? 'Claude Code' : provider, column = node('div', undefined, 'chart-column'), models = row.models.filter(model => model.provider === provider);
+      const label = providerLabel(provider), column = node('div', undefined, 'chart-column'), models = row.models.filter(model => model.provider === provider);
       column.title = `${row.key} · ${label}: ${number(row[provider])}\n${modelLines(models)}`; column.setAttribute('role', 'img'); column.setAttribute('aria-label', column.title);
       const bar = modelStack(models); bar.style.height = `${row[provider] / max * 100}%`;
       const value = node('span', compact(row[provider]), 'chart-value'); value.style.bottom = `${row[provider] / max * 100}%`;
@@ -1611,21 +1665,21 @@ function renderUsage() {
   el('chart-caption').textContent = 'Local · ' + (single ? 'Tokens by provider and model · your local day' : cycleData ? `${cycleData.bucket === 'hour' ? 'Hours' : 'Days'} of this ${window} cycle · stacked by model` : result.periods.length > 30 ? `Latest 30 of ${result.periods.length} ${filters.grouping}s · stacked by model · full breakdown below` : `${result.periods.length} ${filters.grouping}${result.periods.length === 1 ? '' : 's'} · stacked by model`);
   renderModelLegend(result.models, t.total);
   const providersRoot = el('provider-breakdown'); providersRoot.replaceChildren();
-  for (const provider of ['Codex', 'Claude'] as const) {
+  for (const provider of activeProviders) {
     if (filters.provider && filters.provider !== provider) continue;
     const usage = result.providers.find(row => row.key === provider)?.totals ?? emptyTotals(), percent = t.total ? usage.total / t.total * 100 : 0;
     const row = node('div', undefined, 'provider-row'); row.dataset.provider = provider;
-    const label = node('div', undefined, 'provider-row-heading'); label.append(providerIcon(provider), node('span', provider === 'Claude' ? 'Claude Code' : provider), node('strong', `${compact(usage.total)} · ${Math.round(percent)}%`));
+    const label = node('div', undefined, 'provider-row-heading'); label.append(providerIcon(provider), node('span', providerLabel(provider)), node('strong', `${compact(usage.total)} · ${Math.round(percent)}%`));
     const meter = node('div', undefined, 'provider-meter'), fill = node('span'); fill.style.width = `${percent}%`; meter.append(fill);
     const cost = result.providers.find(row => row.key === provider)?.cost;
     row.append(label, meter, node('span', `${number(usage.requests)} requests · ${cost ? costLabel(cost) : money(0)} API equivalent`, 'muted')); providersRoot.append(row);
   }
-  table(el('account-breakdown'), ['Account', 'Provider', 'Input', 'Output', 'Cache read', 'Cache write', 'Total', 'Requests', 'API USD', 'Attribution'], result.accounts.map(row => [usageAccountLabel(row.account), row.provider, row.totals.input, row.totals.output, row.totals.cacheRead, row.totals.cacheWrite, row.totals.total, row.totals.requests, costLabel(row.cost), attributionCaption(usageDays(), { ...filters, provider: row.provider, accountId: row.account?.id ?? UNKNOWN_ACCOUNT }) || (row.account ? 'Native turn evidence' : 'Unknown')]), 2);
+  table(el('account-breakdown'), ['Account', 'Provider', 'Input', 'Output', 'Cache read', 'Cache write', 'Total', 'Requests', 'API USD', 'Attribution'], result.accounts.map(row => [usageAccountLabel(row.account), providerName(row.provider), row.totals.input, row.totals.output, row.totals.cacheRead, row.totals.cacheWrite, row.totals.total, row.totals.requests, costLabel(row.cost), attributionCaption(usageDays(), { ...filters, provider: row.provider, accountId: row.account?.id ?? UNKNOWN_ACCOUNT }) || (row.account ? 'Native turn evidence' : 'Unknown')]), 2);
   const periodsDescending = result.periods.slice().reverse();
   el('period-title').textContent = `${cycleData?.bucket === 'hour' ? 'Hourly' : { day: 'Daily', week: 'Weekly', month: 'Monthly' }[filters.grouping]} breakdown by model`;
   el('period-caption').textContent = cycleData ? `${cycleData.bucket === 'hour' ? 'Hours' : 'Days'} of the selected ${window} cycle in your local timezone · select a period to show or hide its models` : `${filters.grouping === 'week' ? 'Weeks start Monday' : `Calendar ${filters.grouping === 'day' ? 'days' : 'months'} in your local timezone`} · select a period to show or hide its models`;
   const quotaRates: QuotaRates = new Map();
-  for (const provider of ['Codex', 'Claude'] as const) if (!filters.provider || filters.provider === provider) { const trends = usableQuotaTrends(provider, usageDays(), filters); if (trends.length) quotaRates.set(provider, trends); }
+  for (const provider of activeProviders) if (!filters.provider || filters.provider === provider) { const trends = usableQuotaTrends(provider, usageDays(), filters); if (trends.length) quotaRates.set(provider, trends); }
   renderPeriods(periodsDescending.slice(0, periodLimit), quotaRates, window);
   if (periodsDescending.length > periodLimit) {
     const more = node('button', `Show ${Math.min(60, periodsDescending.length - periodLimit)} more`, 'quiet'); more.onclick = () => { periodLimit += 60; renderUsage(); }; el('period-breakdown').append(more);
@@ -1883,7 +1937,7 @@ const yearStart = (year: number) => new Date(year, 0, 1).getTime();
 function nativeHistoryFilter(): ConversationFilter {
   const provider = el<HTMLSelectElement>('native-history-provider').value, archive = el<HTMLSelectElement>('native-history-archive').value, query = el<HTMLInputElement>('native-history-search').value;
   const year = Number(el<HTMLSelectElement>('native-history-year').value) || undefined, cutoff = nativeHistoryCutoff();
-  return { before: year ? Math.min(cutoff, yearStart(year + 1)) : cutoff, ...(year ? { after: yearStart(year) } : {}), ...(provider ? { provider: provider as ConversationProvider } : {}), ...(archive ? { archived: archive === 'archived' } : {}), ...(query.trim() ? { query } : {}) };
+  return { before: year ? Math.min(cutoff, yearStart(year + 1)) : cutoff, ...(year ? { after: yearStart(year) } : {}), ...(provider ? { provider: provider as UsageProvider } : {}), ...(archive ? { archived: archive === 'archived' } : {}), ...(query.trim() ? { query } : {}) };
 }
 function nativeFilterDescription() {
   const filter = nativeHistoryFilter(), age = el<HTMLSelectElement>('native-history-age').value, date = el<HTMLInputElement>('native-history-before').value;
@@ -2304,7 +2358,7 @@ function render(value: UsageDashboardState) {
   coverage.append(node('div', 'Local usage includes saved history across projects, archived sessions and subagents. Other devices and deleted history are excluded. Input includes cache; output includes reported reasoning.'));
   coverage.append(node('div', 'Native response and turn evidence takes priority, including account switches within one conversation. A Claude response account is never copied to other responses. Codex creator IDs do not identify the account for later turns. Claude bridge owners and a sole known Claude account can infer historical ownership. Other responses without account evidence stay under Unknown account. User-confirmed conversation or date assignments apply only where native evidence is missing and can be removed. Local quota estimates use native evidence only; Device estimates also include inferred, user-confirmed and unknown history.'));
   const pricing = node('div', `API equivalent uses published standard global token rates last updated ${PRICING_CHECKED_AT}, not historical invoices. Prompt-length premiums are estimated per response; older session-wide billing cannot be reconstructed. Fast modes, tool fees, taxes and regional premiums are excluded. Unspecified Claude cache writes use the 5-minute rate. Sources: `);
-  for (const provider of ['Codex', 'Claude'] as const) { const link = node('a', provider === 'Codex' ? 'OpenAI API pricing' : 'Claude API pricing'); link.href = PRICING_SOURCES[provider]; pricing.append(link, document.createTextNode(' ')); }
+  for (const provider of ['Codex', 'Claude', 'Antigravity'] as const) { const link = node('a', provider === 'Codex' ? 'OpenAI API pricing' : provider === 'Claude' ? 'Claude API pricing' : 'Gemini API pricing'); link.href = PRICING_SOURCES[provider]; pricing.append(link, document.createTextNode(' ')); }
   coverage.append(pricing);
   if (value.data) {
     const d = value.data, skipped = d.unreadableFiles + d.malformedLines + d.oversizedLines + d.undatedRecords;

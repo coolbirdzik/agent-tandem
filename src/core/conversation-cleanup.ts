@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { codexSessionMetadata, type ConversationProvider } from '../providers/conversations';
+import type { UsageProvider } from './usage-dashboard';
 import { transcriptPrefix } from '../providers/transcript-prefix';
 import { transcriptMessageTime } from '../providers/transcript-message-time';
 import { conversationFilter, conversationTime, matchesConversation, validCutoff } from './conversation-filter';
@@ -11,7 +12,7 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const grace = 10 * 60 * 1000;
 export interface TranscriptFile { path: string; bytes: number; modified: number; changed: number; inode: number }
 export interface CleanupConversation {
-  key: string; id: string; provider: ConversationProvider; title: string; project: string;
+  key: string; id: string; provider: UsageProvider; title: string; project: string;
   archived: boolean; updatedAt: number; lastMessageAt?: number; bytes: number; files: TranscriptFile[]; parent?: string; blocked?: string;
   /** Pre-session_meta Codex rollouts the CLI never indexed and cannot read, so thread/delete rejects them. */
   legacy?: true;
@@ -32,7 +33,7 @@ export interface DeletionProgress {
   signal?: AbortSignal;
 }
 export interface ConversationCleanupState {
-  status: 'idle' | 'loading' | 'ready' | 'cleaning' | 'error'; roots: Record<ConversationProvider, string>;
+  status: 'idle' | 'loading' | 'ready' | 'cleaning' | 'error'; roots: Record<ConversationProvider, string> & { Antigravity?: string };
   conversations?: CleanupConversation[]; errors?: string[]; error?: string;
   plan?: ConversationCleanupPlan; result?: ConversationCleanupResult; done?: number; total?: number; runId?: string;
   /** Compressed transcripts whose last message is still being read; their rows use the file time meanwhile. */
@@ -55,7 +56,7 @@ function childrenByParent(rows: CleanupConversation[]) {
 
 /** Local transcript inventory. Only the provider's own deletion API mutates its store, except unindexed legacy Codex rollouts. */
 export class ConversationCleanup {
-  readonly roots: Record<ConversationProvider, string>;
+  readonly roots: Record<ConversationProvider, string> & { Antigravity?: string };
   private plan?: ConversationCleanupPlan;
   private headers = new Map<string, { stamp: string; records: any[] }>();
   private messageTimes = new Map<string, { stamp: string; time?: number }>();
@@ -63,8 +64,9 @@ export class ConversationCleanup {
   private compressed = new Set<string>();
   private loaded?: Promise<void>;
   constructor(private remove: (conversation: CleanupConversation) => Promise<void>, private protectedKeys: () => Set<string> = () => new Set(),
-    homes: Partial<Record<ConversationProvider, string>> = {}, private cacheFile?: string) {
-    this.roots = { Codex: homes.Codex ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), Claude: homes.Claude ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude') };
+    homes: Partial<Record<UsageProvider, string>> = {}, private cacheFile?: string) {
+    const antigravity = homes.Antigravity ?? (Object.keys(homes).length === 0 ? process.env.ANTIGRAVITY_HOME ?? path.join(os.homedir(), '.gemini', 'antigravity') : undefined);
+    this.roots = { Codex: homes.Codex ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), Claude: homes.Claude ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), ...(antigravity ? { Antigravity: antigravity } : {}) };
   }
   cancel() { this.plan = undefined; }
   private async lastMessage(file: TranscriptFile, deferred?: Map<string, TranscriptFile>, signal?: AbortSignal) {
@@ -166,6 +168,7 @@ export class ConversationCleanup {
     }
     // Cache compact metadata only, never entire prompt/tool records.
     const compact = records.map(row => ({ type: row.type, cwd: row.cwd, customTitle: row.customTitle, summary: row.summary, ...(row.legacy ? { legacy: true } : {}),
+      ...(row.type === 'USER_INPUT' && typeof row.content === 'string' ? { content: row.content.slice(0, 320) } : {}),
       ...(row.type === 'session_meta' ? { payload: { id: row.payload?.id, cwd: row.payload?.cwd, parent_thread_id: row.payload?.parent_thread_id, source: row.payload?.source } } : {}),
       ...(row.type === 'event_msg' && row.payload?.type === 'user_message' ? { payload: { type: 'user_message', message: typeof row.payload.message === 'string' ? row.payload.message.slice(0, 140) : undefined } } : {}),
       ...(row.type === 'user' && typeof row.message?.content === 'string' ? { message: { content: row.message.content.slice(0, 140) } } : {}) }));
@@ -229,6 +232,40 @@ export class ConversationCleanup {
         }
         conversations.push(...discovered);
       } catch (error) { errors.push(`${provider}: ${message(error)}`); }
+    }
+    if (this.roots.Antigravity) {
+      const root = path.resolve(this.roots.Antigravity), brain = path.join(root, 'brain');
+      const directories: CheckedDirectories = new Map();
+      try {
+        const entries = await readdir(brain, { withFileTypes: true }).catch(error => absent(error) ? [] : Promise.reject(error));
+        const discovered: CleanupConversation[] = [];
+        for (const entry of entries) {
+          if (!entry.isDirectory() || !uuid.test(entry.name)) continue;
+          const folder = path.join(brain, entry.name);
+          const payloads = await this.walk(folder, root, directories, true);
+          if (!payloads.length) continue;
+          const transcript = payloads.find(file => path.basename(file.path) === 'transcript.jsonl' && path.basename(path.dirname(file.path)) === 'logs');
+          let title = `Gemini · ${entry.name.slice(0, 8)}`;
+          if (transcript?.bytes) {
+            const records = await this.header(transcript).catch(() => []);
+            const firstUser = records.find(row => row.type === 'USER_INPUT' && typeof row.content === 'string')?.content as string | undefined;
+            if (firstUser) {
+              const inner = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(firstUser)?.[1] ?? firstUser;
+              const cleaned = inner.replace(/\s+/g, ' ').trim().slice(0, 120);
+              if (cleaned) title = cleaned;
+            }
+            await this.lastMessage(transcript, deferred).catch(() => {});
+          }
+          const lastMessageAt = transcript ? this.messageTimes.get(transcript.path)?.time : undefined;
+          discovered.push({
+            key: `Antigravity:${entry.name}`, id: entry.name, provider: 'Antigravity', title, project: 'Antigravity',
+            archived: false, updatedAt: Math.max(...payloads.map(item => item.modified)),
+            ...(lastMessageAt ? { lastMessageAt } : {}),
+            bytes: payloads.reduce((sum, item) => sum + item.bytes, 0), files: payloads,
+          });
+        }
+        conversations.push(...discovered);
+      } catch (error) { errors.push(`Antigravity: ${message(error)}`); }
     }
     const protectedKeys = this.protectedKeys();
     for (const row of conversations) {
@@ -353,7 +390,9 @@ export class ConversationCleanup {
           report();
           continue;
         }
-        const root = path.resolve(this.roots[row.provider]);
+        const providerRoot = this.roots[row.provider];
+        if (!providerRoot) { result.skipped.push(row.key); report(); continue; }
+        const root = path.resolve(providerRoot);
         const check = async () => {
           const directories: CheckedDirectories = new Map();
           const files = await Promise.all(row.files.map(file => this.checked(file.path, root, directories)));

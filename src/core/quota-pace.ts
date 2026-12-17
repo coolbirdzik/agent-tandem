@@ -1,8 +1,8 @@
-import type { ConversationProvider } from '../providers/conversations';
+import type { UsageProvider } from './usage-dashboard';
 import type { ProviderAccountStatus } from '../providers/account-status';
 import { usageAccount } from './usage-account';
 
-export interface QuotaTick { provider: ConversationProvider; accountId: string; plan: string; windowId: string; label: string; resetsAt: number; at: number; usedPercent: number }
+export interface QuotaTick { provider: UsageProvider; accountId: string; plan: string; windowId: string; label: string; resetsAt: number; at: number; usedPercent: number }
 /** Providers re-derive reset times on every poll, so one cycle's resetsAt jitters by milliseconds to seconds. */
 export function sameQuotaWindow(a: QuotaTick, b: QuotaTick) {
   return a.provider === b.provider && a.accountId === b.accountId && a.plan === b.plan && a.windowId === b.windowId && Math.abs(a.resetsAt - b.resetsAt) <= 120000;
@@ -43,7 +43,7 @@ export function quotaWindowDuration(label: string): number | undefined {
   const match = /(\d+)\s*([mhd])\b/.exec(label);
   return match ? Number(match[1]) * { m: 60000, h: 3600000, d: 86400000 }[match[2] as 'm' | 'h' | 'd'] : undefined;
 }
-export function quotaTicks(provider: ConversationProvider, status?: ProviderAccountStatus, now = Date.now()): QuotaTick[] {
+export function quotaTicks(provider: UsageProvider, status?: ProviderAccountStatus, now = Date.now()): QuotaTick[] {
   const identity = usageAccount(provider, status?.account);
   if (!identity || status?.status !== 'ready' || status.quotaCached || status.quota?.status !== 'available' || !status.updatedAt || status.updatedAt > now || now - status.updatedAt > 300000) return [];
   return status.quota.windows.filter(row => row.resetsAt && row.resetsAt > status.updatedAt! && Number.isFinite(row.usedPercent) && row.usedPercent >= 0 && row.usedPercent <= 100).map(row => ({ provider, accountId: identity.id, plan: status.account?.plan || '', windowId: row.id, label: row.label, resetsAt: row.resetsAt!, at: status.updatedAt!, usedPercent: row.usedPercent }));

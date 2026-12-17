@@ -438,4 +438,32 @@ describe('Native usage accounting', () => {
       expect(value.oversizedLines).toBe(0); expect(usageBreakdown(value.days, { grouping: 'day' }).totals.total).toBe(330);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+  it('counts Antigravity Gemini tokens from brain transcript.jsonl without double-counting transcript_full.jsonl', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'agent-tandem-antigravity-usage-'));
+    try {
+      const logs = path.join(root, 'antigravity', 'brain', 'conv-123', '.system_generated', 'logs');
+      await mkdir(logs, { recursive: true });
+      const lines = jsonl([
+        { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-17T08:00:00Z', content: 'hello' },
+        { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-17T08:00:01Z', model: 'gemini-4-neon-medium', input_tokens: 1000, cache_read_tokens: 0, output_tokens: 200 },
+        { step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-17T08:00:02Z', content: 'tool result' },
+        { step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-17T08:00:03Z', model: 'gemini-4-neon-medium', input_tokens: 400, cache_read_tokens: 1000, output_tokens: 150 },
+      ]);
+      await writeFile(path.join(logs, 'transcript.jsonl'), lines);
+      await writeFile(path.join(logs, 'transcript_full.jsonl'), lines);
+      const cache = path.join(root, 'cache');
+      const homes = { codex: path.join(root, 'codex'), claude: path.join(root, 'claude'), antigravity: path.join(root, 'antigravity') };
+      const agyAccount = usageAccount('Antigravity', { signedIn: true, email: 'dev@google.test', method: 'Antigravity account' })!;
+      const attribution = { store: { read: async () => [] }, knownAccounts: async () => [{ account: agyAccount, nativeAccountIds: [] }] };
+      const first = await new UsageHistory(homes, undefined, cache, attribution).read();
+      const summary = usageBreakdown(first.days, { grouping: 'day', provider: 'Antigravity' });
+      expect(summary.totals).toEqual({ input: 2400, output: 350, cacheRead: 1000, cacheWrite: 0, reasoning: 0, total: 2750, requests: 2 });
+      expect(summary.accounts[0]?.account?.email).toBe('dev@google.test');
+      expect(summary.models[0]?.model).toBe('gemini-4-neon-medium');
+      expect(first.conversations?.find(item => item.provider === 'Antigravity')?.id).toBe('conv-123');
+      // Disk cache round-trips Antigravity records cleanly.
+      const second = await new UsageHistory(homes, undefined, cache, attribution).read();
+      expect(usageBreakdown(second.days, { grouping: 'day', provider: 'Antigravity' }).totals.total).toBe(2750);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
 });

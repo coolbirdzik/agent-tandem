@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const SOURCES = {
   Codex: 'https://developers.openai.com/api/docs/pricing',
   Claude: 'https://platform.claude.com/docs/en/about-claude/pricing',
+  Antigravity: 'https://ai.google.dev/gemini-api/docs/pricing',
 };
 /** A page must yield at least this many models, some already known; otherwise the parser no longer understands it. */
 const MIN_MODELS = 3;
@@ -142,11 +143,52 @@ export function parseClaudePricing(html) {
   fail('Claude: the model pricing table was not found.');
 }
 
+const GEMINI_SKIP = /(?:^gemini-(?:live|transcribe|decision|embedding|robotics|nano-banana|omni)|-(?:tts|image|live|transcribe|native-audio)(?:-|$))/i;
+export function parseGeminiPricing(source) {
+  const rates = {};
+  for (const section of source.split(/(?=^## )/m)) {
+    if (!/^## [^\n]*\{#([^}]+)\}/.test(section)) continue;
+    const modelMatch = /`(gemini-[a-z0-9.-]+)`/i.exec(section.slice(0, 500));
+    const model = modelMatch?.[1]?.toLowerCase();
+    if (!model || GEMINI_SKIP.test(model)) continue;
+    const stdIdx = section.indexOf('\nStandard\n');
+    const chunk = stdIdx >= 0 ? section.slice(stdIdx) : section;
+    const rows = tables(chunk)[0];
+    if (!rows) continue;
+    const findCell = pattern => rows.find(cells => pattern.test(cells[0] ?? ''))?.at(-1);
+    const inputCell = findCell(/^Input price\b/i), outputCell = findCell(/^Output price\b/i), cacheCell = findCell(/^Context caching price\b/i);
+    const input = dollars(inputCell), output = dollars(outputCell);
+    if (input === undefined || output === undefined) continue;
+    const read = dollars(cacheCell) ?? input;
+    const rate = { input, read, write: input, output };
+    const overInput = />\s*([\d,]+)\s*k\b[\s\S]*?\$\s*([\d,]*\.?\d+)/i.exec(inputCell ?? '') ?? /\$\s*([\d,]*\.?\d+)[^$]*\$\s*([\d,]*\.?\d+)[^$]*>\s*([\d,]+)\s*k/i.exec(inputCell ?? '');
+    const allInputPrices = [...(inputCell ?? '').matchAll(/\$\s*([\d,]*\.?\d+)/g)].map(m => Number(m[1].replace(/,/g, '')));
+    const allOutputPrices = [...(outputCell ?? '').matchAll(/\$\s*([\d,]*\.?\d+)/g)].map(m => Number(m[1].replace(/,/g, '')));
+    const promptLimit = /prompts\s*(?:<=|≤|&lt;=)?\s*(\d+)\s*k/i.exec(inputCell ?? '');
+    if (promptLimit && allInputPrices.length >= 2 && allOutputPrices.length >= 2 && allInputPrices[1] > input && allOutputPrices[1] > output) {
+      rate.longAfter = Number(promptLimit[1]) * 1000;
+      rate.longInput = round(allInputPrices[1] / input);
+      rate.longOutput = round(allOutputPrices[1] / output);
+    } else if (overInput && allInputPrices.length >= 2 && allOutputPrices.length >= 2 && allInputPrices[1] > input && allOutputPrices[1] > output) {
+      const limit = Number((overInput[3] ?? overInput[1]).replace(/,/g, '')) * 1000;
+      if (Number.isFinite(limit) && limit > 0) {
+        rate.longAfter = limit;
+        rate.longInput = round(allInputPrices[1] / input);
+        rate.longOutput = round(allOutputPrices[1] / output);
+      }
+    }
+    rates[model] = rate;
+  }
+  if (!Object.keys(rates).length) fail('Gemini: no model pricing tables were found.');
+  return rates;
+}
+
 const sameRate = (a, b) => FIELDS.every(key => a?.[key] === b?.[key]);
 /** Published rates replace or add entries; models a page no longer lists stay, so older usage keeps its price. */
 export function mergePricing(current, published) {
   const rates = {}, changes = [];
-  for (const provider of ['Codex', 'Claude']) {
+  const providers = published.Antigravity ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude'];
+  for (const provider of providers) {
     const before = current[provider] ?? {}, after = published[provider] ?? {};
     const known = Object.keys(after).filter(model => before[model]).length, count = Object.keys(after).length;
     if (count < MIN_MODELS || (Object.keys(before).length && !known)) fail(`${provider}: the page yielded ${count} models (${known} already known); its layout probably changed.`);
@@ -179,7 +221,7 @@ export function renderDataFile({ checkedAt, rates }) {
 export interface PricingRate { input: number; read: number; write: number; output: number; write1h?: number; longAfter?: number; longInput?: number; longOutput?: number }
 export const PRICING_CHECKED_AT = '${checkedAt}';
 /** USD per million tokens. Standard global API rates, not subscription prices. */
-export const PRICING_RATES: Record<'Codex' | 'Claude', Record<string, PricingRate>> = {
+export const PRICING_RATES: Record<'Codex' | 'Claude' | 'Antigravity', Record<string, PricingRate>> = {
 ${providers.join(',\n')}
 };
 `;
@@ -203,10 +245,10 @@ async function fetchText(url) {
   return response.text();
 }
 export async function fetchPublishedPricing() {
-  const [openAiHtml, claudeHtml] = await Promise.all([fetchText(SOURCES.Codex), fetchText(SOURCES.Claude)]);
+  const [openAiHtml, claudeHtml, geminiHtml] = await Promise.all([fetchText(SOURCES.Codex), fetchText(SOURCES.Claude), fetchText(SOURCES.Antigravity)]);
   const island = astroIslands(openAiHtml, 'TextTokenPricingTables').find(item => item.props?.tier === 'standard');
   const bundle = island?.componentUrl && !island.props.longContextRows ? await fetchText(new URL(island.componentUrl, SOURCES.Codex).href) : undefined;
-  return { Codex: parseOpenAiPricing(openAiHtml, bundle), Claude: parseClaudePricing(claudeHtml) };
+  return { Codex: parseOpenAiPricing(openAiHtml, bundle), Claude: parseClaudePricing(claudeHtml), Antigravity: parseGeminiPricing(geminiHtml) };
 }
 
 /** Codex lists the models available to the signed-in account; warn about any still unpriced. */

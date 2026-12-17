@@ -4,15 +4,16 @@ import * as zlib from 'node:zlib';
 
 function messageTime(line: string): number | undefined {
   // Cheap necessary condition: skips parsing most tool output and token records.
-  if (!line.includes('message"') && !line.includes('"user"') && !line.includes('"assistant"')) return;
+  if (!line.includes('message"') && !line.includes('"user"') && !line.includes('"assistant"') && !line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) return;
   let row;
   try { row = JSON.parse(line); } catch { return; }
   const payload = row?.payload;
   const message = row?.type === 'user' || row?.type === 'assistant'
+    || row?.type === 'USER_INPUT' || row?.type === 'PLANNER_RESPONSE'
     || (row?.type === 'event_msg' && ['user_message', 'agent_message'].includes(payload?.type))
     || (row?.type === 'response_item' && payload?.type === 'message' && ['user', 'assistant'].includes(payload?.role));
   if (!message) return;
-  const time = Date.parse(row.timestamp ?? payload?.timestamp);
+  const time = Date.parse(row.timestamp ?? row.created_at ?? payload?.timestamp);
   return Number.isFinite(time) ? time : undefined;
 }
 function latest(lines: string[]) {

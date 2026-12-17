@@ -52,4 +52,12 @@ describe('API equivalent pricing', () => {
     expect(usageBreakdown(days, { grouping: 'day', provider: 'Codex', from: '2026-10-02' }).cost.usd).toBe(.8);
     expect(usageBreakdown(days, { grouping: 'day', model: 'unknown' }).cost).toMatchObject({ usd: 0, unpricedTokens: 100000 });
   });
+  it('prices Antigravity Gemini models (including effort/tier suffixes) and Claude models run inside Antigravity', () => {
+    const neon = apiCost('Antigravity', 'gemini-4-neon-medium', usage(1e6, 1e5, 5e5));
+    expect(neon).toMatchObject({ inputUsd: 1.5, cacheReadUsd: 0.075, outputUsd: 1.5, pricedTokens: 1.1e6, unpricedTokens: 0 });
+    expect(neon.usd).toBeCloseTo(3.075);
+    expect(modelApiRate('Antigravity', 'gemini-4-carbon-high')).toEqual(modelApiRate('Antigravity', 'gemini-4-carbon'));
+    expect(modelApiRate('Antigravity', 'gemini-4-hydrogen-tiered-high')).toEqual(modelApiRate('Antigravity', 'gemini-4-hydrogen'));
+    expect(modelApiRate('Antigravity', 'claude-opus-5-5-high')).toEqual(modelApiRate('Claude', 'claude-opus-5-5'));
+  });
 });

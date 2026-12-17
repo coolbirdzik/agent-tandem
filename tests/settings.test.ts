@@ -1098,13 +1098,15 @@ describe('Settings usage dashboard', () => {
   it('mirrors the date range in chips and offers quota cycles', () => {
     render();
     const chips = [...document.querySelectorAll<HTMLButtonElement>('#range-chips [data-range]')];
-    expect(chips.map(chip => chip.dataset.range)).toEqual(['today', 'yesterday', 'week', 'month', 'year', 'all', 'custom', 'cycle-5h', 'cycle-weekly']);
-    expect(chips.find(chip => chip.dataset.range === 'cycle-5h')!.textContent).toBe('5h');
-    expect(chips.find(chip => chip.dataset.range === 'cycle-5h')!.querySelector('.quota-window-badge')).toBeNull();
+    expect(chips.map(chip => chip.dataset.range)).toEqual(['today', 'week', 'month', 'all']);
+    const more = document.querySelector<HTMLSelectElement>('#range-more')!;
+    expect([...more.options].map(option => option.value)).toEqual(['', 'yesterday', 'year', 'custom', 'cycle-5h', 'cycle-weekly']);
     expect(chips.find(chip => chip.getAttribute('aria-pressed') === 'true')!.dataset.range).toBe('today');
     chips.find(chip => chip.dataset.range === 'month')!.click();
     expect(document.querySelector<HTMLSelectElement>('#filter-range')!.value).toBe('month');
     expect(chips.find(chip => chip.dataset.range === 'month')!.getAttribute('aria-pressed')).toBe('true');
+    choose('range-more', 'cycle-5h');
+    expect(document.querySelector<HTMLSelectElement>('#filter-range')!.value).toBe('cycle-5h');
     choose('filter-range', 'week'); expect(chips.find(chip => chip.dataset.range === 'week')!.getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector<HTMLElement>('#cycle-bar')!.hidden).toBe(true);
   });

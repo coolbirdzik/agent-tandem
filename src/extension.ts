@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { HistoryStore } from './core/history';
@@ -286,7 +287,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     await vscode.commands.executeCommand('workbench.action.restartExtensionHost');
   }
   const quotaBar = new QuotaStatusBar(async () => { await accountManager.refresh(undefined, true); }), trackingBar = new TrackingStatusBar(), usageHistory = new UsageHistory(undefined, usageAccounts, path.join(context.globalStorageUri.fsPath, 'usage', 'history-cache'),
-    { store: attributionStore, knownAccounts: () => knownUsageAccounts(accountProfiles, state.accounts), quotaSamples: () => savedQuotaTicks, quotaResets: () => quotaResets(savedQuotaTicks, quotaHistory), quotaMatches: new UsageAccountStore(attributionStore.directory, 'quota-matches.jsonl'), activeSignIns });
+    { store: attributionStore, knownAccounts: () => knownUsageAccounts(accountProfiles, { ...accountManager.desktopStatuses(), ...state.accounts }), quotaSamples: () => savedQuotaTicks, quotaResets: () => quotaResets(savedQuotaTicks, quotaHistory), quotaMatches: new UsageAccountStore(attributionStore.directory, 'quota-matches.jsonl'), activeSignIns });
   const storage = new StorageManager(context.globalStorageUri.fsPath);
   let storageState: StorageState = { status: 'idle', root: storage.root }, cleanupPlan: CleanupPlan | undefined;
   let extensionStorage: ExtensionStorageUsage = { status: 'idle', warningBytes: storageWarningBytes(vscode.workspace.getConfiguration('agentTandem').get('storageWarningMB', 1024)) };
@@ -301,7 +302,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   let codexDeletion: Awaited<ReturnType<typeof openCodexThreadDeletion>> | undefined;
   const conversationCleanup = new ConversationCleanup(async row => {
     assertConversationCleanupIdle();
-    if (row.provider === 'Codex') {
+    if (row.provider === 'Antigravity') {
+      const root = conversationCleanup.roots.Antigravity;
+      if (!root || !/^[a-f0-9-]{36}$/i.test(row.id)) throw new Error('Invalid Antigravity conversation ID.');
+      const brain = path.resolve(root, 'brain'), target = path.resolve(brain, row.id);
+      if (path.dirname(target) !== brain) throw new Error('Antigravity conversation path escapes brain directory.');
+      await rm(target, { recursive: true, force: true });
+    } else if (row.provider === 'Codex') {
       if (codexDeletion?.failed) { await codexDeletion.close(); codexDeletion = undefined; }
       if (!codexDeletion) {
         const selection = await managedCLI('Codex', state.project);
@@ -450,11 +457,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     },
     observed: async statuses => {
       savedQuotaTicks = await quotaPaceStore.record(statuses.flatMap(status => {
-        const provider = status.account?.method === 'Claude account' ? 'Claude' : 'Codex';
+        const provider = status.account?.method === 'Claude account' ? 'Claude' : status.account?.method === 'Antigravity account' ? 'Antigravity' : 'Codex';
         return quotaTicks(provider, status);
       }));
-      const ticks = statuses.flatMap(status => quotaTicks(status.account?.method === 'Claude account' ? 'Claude' : 'Codex', status));
-      quotaHistory = await quotaHistoryStore.capture(savedQuotaTicks, cycleStarts => ({ meters: statuses.flatMap(status => quotaMeters(status.account?.method === 'Claude account' ? 'Claude' : 'Codex', status, Date.now(), cycleStarts)) }));
+      quotaHistory = await quotaHistoryStore.capture(savedQuotaTicks, cycleStarts => ({ meters: statuses.filter(status => status.account?.method !== 'Antigravity account').flatMap(status => quotaMeters(status.account?.method === 'Claude account' ? 'Claude' : 'Codex', status, Date.now(), cycleStarts)) }));
+      // If Antigravity sign-in arrived after the initial usage read, re-attribute unknown Antigravity usage immediately.
+      if (statuses.some(status => status.account?.method === 'Antigravity account' && status.account.signedIn)
+        && usageState.data?.days.some(row => row.provider === 'Antigravity' && !row.account)) {
+        void refreshUsageDashboard();
+      }
     },
   });
   const quickAccounts = new QuickAccounts({ state: dashboardState, publish: () => accountManager.publish(),
@@ -476,11 +487,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   }
   async function recordQuotaHistory(data = usageState.data) {
     try {
-      const ticks = (['Codex', 'Claude'] as const).flatMap(provider => quotaTicks(provider, state.accounts?.[provider]));
+      const agyStatus = accountManager.desktopStatuses().Antigravity;
+      const ticks = [
+        ...(['Codex', 'Claude'] as const).flatMap(provider => quotaTicks(provider, state.accounts?.[provider])),
+        ...quotaTicks('Antigravity', agyStatus),
+      ];
       savedQuotaTicks = await quotaPaceStore.record(ticks);
       quotaHistory = await quotaHistoryStore.capture(savedQuotaTicks, cycleStarts => ({
-        observations: (['Codex', 'Claude'] as const).flatMap(provider => quotaObservations(provider, state.accounts?.[provider], data, Date.now(), cycleStarts)),
-        meters: (['Codex', 'Claude'] as const).flatMap(provider => quotaMeters(provider, state.accounts?.[provider], Date.now(), cycleStarts)),
+        observations: [
+          ...(['Codex', 'Claude'] as const).flatMap(provider => quotaObservations(provider, state.accounts?.[provider], data, Date.now(), cycleStarts)),
+          ...quotaObservations('Antigravity', agyStatus, data, Date.now(), cycleStarts),
+        ],
+        meters: [
+          ...(['Codex', 'Claude'] as const).flatMap(provider => quotaMeters(provider, state.accounts?.[provider], Date.now(), cycleStarts)),
+          ...quotaMeters('Antigravity', agyStatus, Date.now(), cycleStarts),
+        ],
       })); quotaHistoryError = undefined;
     } catch { quotaHistoryError = 'Could not save quota history. Refresh to retry.'; }
   }
@@ -1376,7 +1397,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       else if (request.action === 'assign' && request.scope && validAssignmentScope(request.scope)) {
         const scope = request.scope;
         if (scope.conversationId && !usageState.data?.conversations?.some(row => row.provider === scope.provider && row.id === scope.conversationId)) throw new Error('This conversation no longer exists. Refresh the dashboard.');
-        const known = await knownUsageAccounts(accountProfiles, state.accounts);
+        const known = await knownUsageAccounts(accountProfiles, { ...accountManager.desktopStatuses(), ...state.accounts });
         const available = [...known.map(row => row.account), ...(usageState.data?.days.flatMap(row => row.account ? [row.account] : []) ?? [])];
         const account = request.accountId === null ? null : available.find(row => row.provider === scope.provider && row.id === request.accountId);
         if (account === undefined) throw new Error('Choose an available account for this provider.');

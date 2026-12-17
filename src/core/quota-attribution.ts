@@ -9,6 +9,7 @@ export interface QuotaRises { accounts: Map<string, { spans: Array<[number, numb
 export function quotaRises(ticks: QuotaTick[]) {
   const result = new Map<ConversationProvider, QuotaRises>(), previous = new Map<string, QuotaTick>();
   for (const tick of [...ticks].sort((a, b) => a.at - b.at)) {
+    if (tick.provider === 'Antigravity') continue;
     const rises = result.get(tick.provider) ?? { accounts: new Map(), from: tick.at + QUOTA_RISE_MAX_GAP + QUOTA_RISE_SLACK };
     result.set(tick.provider, rises);
     const key = JSON.stringify([tick.provider, tick.accountId, tick.windowId]), last = previous.get(key); previous.set(key, tick);

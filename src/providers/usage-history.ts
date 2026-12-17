@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 // Use the package's ESM build so esbuild can bundle its relative imports into VSIX.
 import { visit } from 'jsonc-parser/lib/esm/main.js';
 import type { ConversationProvider } from './conversations';
-import { addTotals, emptyTotals, localDay, type TokenHistoryStats, type TokenTotals, type UsageDay, type UsageHistoryData, type RecentUsage, type UsageConversation, type UsageWindowData } from '../core/usage-dashboard';
+import { addTotals, emptyTotals, localDay, type TokenHistoryStats, type TokenTotals, type UsageDay, type UsageHistoryData, type RecentUsage, type UsageConversation, type UsageWindowData, type UsageProvider } from '../core/usage-dashboard';
 import { addApiCost, apiCost, emptyApiCost } from '../core/api-pricing';
 import type { UsageAccountStore } from '../core/usage-account-store';
 import { claudeHistoryOwner, type UsageAccount } from '../core/usage-account';
@@ -24,13 +24,13 @@ import { quotaResetResolver, transcriptResets, type QuotaReset } from '../core/q
 const obj = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
 const count = (value: unknown): number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
-interface UsageRecord extends TokenTotals { id: string; provider: ConversationProvider; model: string; timestamp: number; conversationId?: string; project?: string; accountKey?: string; cacheWrite1h?: number; kind?: 'modern' | 'legacy'; equivalent?: string; account?: UsageAccount; accountConflict?: boolean; creatorAccountId?: string; creatorConflict?: boolean; accountSource?: UsageAccountSource; retained?: boolean; quotaResets?: string }
-function totals(value: unknown, provider: ConversationProvider): TokenTotals & { cacheWrite1h?: number } {
-  const u = obj(value), cacheRead = count(u.cache_read_input_tokens ?? u.cached_input_tokens ?? u.cachedInputTokens);
-  const cacheWrite = count(u.cache_creation_input_tokens ?? u.cache_write_input_tokens ?? u.cacheWriteInputTokens);
-  const input = count(u.input_tokens ?? u.inputTokens) + (provider === 'Claude' ? cacheRead + cacheWrite : 0);
+interface UsageRecord extends TokenTotals { id: string; provider: UsageProvider; model: string; timestamp: number; conversationId?: string; project?: string; accountKey?: string; cacheWrite1h?: number; kind?: 'modern' | 'legacy'; equivalent?: string; account?: UsageAccount; accountConflict?: boolean; creatorAccountId?: string; creatorConflict?: boolean; accountSource?: UsageAccountSource; retained?: boolean; quotaResets?: string }
+function totals(value: unknown, provider: UsageProvider): TokenTotals & { cacheWrite1h?: number } {
+  const u = obj(value), cacheRead = count(u.cache_read_input_tokens ?? u.cache_read_tokens ?? u.cached_input_tokens ?? u.cachedInputTokens);
+  const cacheWrite = count(u.cache_creation_input_tokens ?? u.cache_write_input_tokens ?? u.cache_creation_tokens ?? u.cacheWriteInputTokens);
+  const input = count(u.input_tokens ?? u.inputTokens) + (provider === 'Claude' || provider === 'Antigravity' ? cacheRead + cacheWrite : 0);
   const output = count(u.output_tokens ?? u.outputTokens);
-  return { input, output, cacheRead, cacheWrite, reasoning: count(u.reasoning_output_tokens ?? u.reasoningOutputTokens), total: input + output, requests: 1,
+  return { input, output, cacheRead, cacheWrite, reasoning: count(u.reasoning_output_tokens ?? u.reasoningOutputTokens ?? u.thinking_tokens ?? u.reasoning_tokens), total: input + output, requests: 1,
     ...(provider === 'Claude' ? { cacheWrite1h: count(obj(u.cache_creation).ephemeral_1h_input_tokens) } : {}) };
 }
 const fingerprint = (t: TokenTotals) => JSON.stringify([t.input, t.output, t.cacheRead, t.cacheWrite, t.reasoning]);
@@ -48,9 +48,18 @@ export class UsageParser {
   /** Responses whose rate limits arrive on the next token_count. */
   private awaitingLimits: UsageRecord[] = [];
   undated = 0;
-  constructor(private provider: ConversationProvider) {}
+  constructor(private provider: UsageProvider, defaultSession = '') { this.session = defaultSession; }
   consume(value: unknown) {
     const r = obj(value), p = obj(r.payload), m = obj(r.message);
+    if (this.provider === 'Antigravity') {
+      if (r.type !== 'PLANNER_RESPONSE' && r.source !== 'MODEL') return;
+      const usage = totals(r, 'Antigravity');
+      if (!usage.total) return;
+      const step = typeof r.step_index === 'number' && Number.isSafeInteger(r.step_index) ? String(r.step_index) : text(r.id) ?? `${r.created_at}:${fingerprint(usage)}`;
+      const id = `Antigravity:${this.session || 'session'}:${step}`;
+      this.record(this.modern, id, usage, r.created_at ?? r.timestamp, text(r.model) ?? 'Gemini');
+      return;
+    }
     if (this.provider === 'Claude') {
       this.session = text(r.sessionId) ?? this.session; this.project = text(r.cwd) ?? this.project;
       // Claude Code writes the signed-in account that owns the session (`session-owner`, in recent versions such as 2.1.319); a later
@@ -138,7 +147,7 @@ interface ParsedFile { signature: string; records: UsageRecord[]; malformed: num
 export interface UsageReadStats { discoveryMs: number; parseMs: number; aggregateMs: number; parsedFiles: number; memoryHits: number; diskHits: number }
 const cacheVersion = 6;
 /** Compact allowlist: cache contains usage counters and native IDs, never message text or account credentials. */
-function cachedRecords(value: unknown, provider: ConversationProvider): UsageRecord[] | undefined {
+function cachedRecords(value: unknown, provider: UsageProvider): UsageRecord[] | undefined {
   if (!Array.isArray(value)) return;
   const records: UsageRecord[] = [];
   for (const row of value) {
@@ -152,7 +161,7 @@ function cachedRecords(value: unknown, provider: ConversationProvider): UsageRec
   }
   return records;
 }
-function mayContainUsage(prefix: string, provider: ConversationProvider): boolean {
+function mayContainUsage(prefix: string, provider: UsageProvider): boolean {
   let type: string | undefined, eventType: string | undefined;
   const done = {};
   // The prefix can end inside an image/string. The JSON visitor still identifies
@@ -163,10 +172,11 @@ function mayContainUsage(prefix: string, provider: ConversationProvider): boolea
       if (key === 'type') type = text(value);
       if (key === 'payload.type') eventType = text(value);
       // Once the root record type is known, don't scan its message/tool content.
-      if (type && (provider === 'Claude' || type !== 'event_msg' || eventType)) throw done;
+      if (type && (provider !== 'Codex' || type !== 'event_msg' || eventType)) throw done;
     } });
   } catch (error) { if (error !== done) throw error; }
   if (!type) return true;
+  if (provider === 'Antigravity') return type === 'PLANNER_RESPONSE';
   if (provider === 'Claude') return type === 'assistant' || type === 'bridge-session' || type === 'session-owner';
   if (type === 'event_msg') return !eventType || eventType === 'token_count' || eventType === 'model_rerouted';
   return ['session_meta', 'turn_context', 'token_usage_record'].includes(type);
@@ -208,8 +218,13 @@ function historyText(file: string, signal?: AbortSignal): AsyncIterable<unknown>
   pipeline(createReadStream(file, { highWaterMark: 256 * 1024, signal }), decoder, () => undefined);
   return decoder;
 }
-async function parseFile(file: string, provider: ConversationProvider, signature: string, signal?: AbortSignal): Promise<ParsedFile> {
-  const parser = new UsageParser(provider);
+function antigravityConversationId(file: string): string {
+  // Expected path: <antigravity>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl
+  const logsDir = path.dirname(file), sysDir = path.dirname(logsDir), convDir = path.dirname(sysDir);
+  return path.basename(sysDir) === '.system_generated' ? path.basename(convDir) : path.basename(logsDir);
+}
+async function parseFile(file: string, provider: UsageProvider, signature: string, signal?: AbortSignal): Promise<ParsedFile> {
+  const parser = new UsageParser(provider, provider === 'Antigravity' ? antigravityConversationId(file) : '');
   let pending = '', discarding = false, largeUsageLine = false, malformed = 0, oversized = 0, lines = 0;
   // Bound huge image/tool lines without loading whole conversations into Extension Host memory.
   if (file.endsWith('.zst')) await assertCompleteZstd(file);
@@ -235,7 +250,7 @@ async function parseFile(file: string, provider: ConversationProvider, signature
   if (!discarding && pending.trim()) { try { parser.consume(JSON.parse(pending)); } catch { /* incomplete tail */ } }
   return { signature, records: parser.records(), malformed, oversized, undated: parser.undated };
 }
-async function historyFiles(directory: string, signal?: AbortSignal): Promise<{ files: string[]; unreadable: number }> {
+async function historyFiles(directory: string, signal?: AbortSignal, filter?: (name: string) => boolean): Promise<{ files: string[]; unreadable: number }> {
   const result: string[] = [], queue = [directory]; let unreadable = 0;
   while (queue.length) {
     signal?.throwIfAborted();
@@ -243,7 +258,7 @@ async function historyFiles(directory: string, signal?: AbortSignal): Promise<{ 
     try {
       for (const entry of await readdir(folder, { withFileTypes: true })) {
         if (entry.isDirectory()) queue.push(path.join(folder, entry.name));
-        else if (entry.isFile() && /\.jsonl(?:\.zst)?$/.test(entry.name)) result.push(path.join(folder, entry.name));
+        else if (entry.isFile() && (filter ? filter(entry.name) : /\.jsonl(?:\.zst)?$/.test(entry.name))) result.push(path.join(folder, entry.name));
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable++; }
   }
@@ -265,13 +280,13 @@ export class UsageHistory {
   private retainedCache = new Map<string, UsageRecord[]>();
   private counted: UsageRecord[] = [];
   readStats?: UsageReadStats;
-  constructor(private homes = { codex: process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), claude: process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') }, private accounts?: Pick<UsageAccountStore, 'read'>, private cacheDirectory?: string,
+  constructor(private homes: { codex: string; claude: string; antigravity?: string } = { codex: process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), claude: process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), antigravity: process.env.ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity') }, private accounts?: Pick<UsageAccountStore, 'read'>, private cacheDirectory?: string,
     private attribution?: { store: Pick<UsageAttributionStore, 'read'>; knownAccounts: () => Promise<KnownUsageAccount[]>; quotaSamples?: () => QuotaTick[]; quotaResets?: () => QuotaReset[]; quotaMatches?: Pick<UsageAccountStore, 'read' | 'recordMany'>; activeSignIns?: Pick<ActiveSignInStore, 'read'> }) {}
-  private cacheFile(file: string, provider: ConversationProvider) {
+  private cacheFile(file: string, provider: UsageProvider) {
     const source = process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
     return path.join(this.cacheDirectory!, `${createHash('sha256').update(`${provider}:${source}`).digest('hex')}.json`);
   }
-  private async diskCache(file: string, provider: ConversationProvider, signature: string): Promise<ParsedFile | undefined> {
+  private async diskCache(file: string, provider: UsageProvider, signature: string): Promise<ParsedFile | undefined> {
     if (!this.cacheDirectory) return;
     try {
       const data = await readCacheJson(this.cacheFile(file, provider));
@@ -281,7 +296,7 @@ export class UsageHistory {
       if (records) return { signature, records, malformed: data.malformed, oversized: data.oversized, undated: data.undated };
     } catch { /* Missing, corrupt or outdated cache falls back to native read-only history. */ }
   }
-  private async saveCache(file: string, provider: ConversationProvider, data: ParsedFile) {
+  private async saveCache(file: string, provider: UsageProvider, data: ParsedFile) {
     if (!this.cacheDirectory) return;
     const filename = this.cacheFile(file, provider), temporary = `${filename}.${randomUUID()}.tmp`;
     try {
@@ -295,10 +310,15 @@ export class UsageHistory {
     finally { await unlink(temporary).catch(() => undefined); }
   }
   private async historySources(signal?: AbortSignal) {
-    const roots: Array<[ConversationProvider, string]> = [['Codex', path.join(this.homes.codex, 'sessions')], ['Codex', path.join(this.homes.codex, 'archived_sessions')], ['Claude', path.join(this.homes.claude, 'projects')]];
-    return Promise.all(roots.map(async ([provider, root]) => ({ provider, ...await historyFiles(root, signal) })));
+    const roots: Array<[UsageProvider, string, ((name: string) => boolean)?]> = [
+      ['Codex', path.join(this.homes.codex, 'sessions')],
+      ['Codex', path.join(this.homes.codex, 'archived_sessions')],
+      ['Claude', path.join(this.homes.claude, 'projects')],
+      ...(this.homes.antigravity ? [['Antigravity', path.join(this.homes.antigravity, 'brain'), (name: string) => name === 'transcript.jsonl'] as [UsageProvider, string, (name: string) => boolean]] : []),
+    ];
+    return Promise.all(roots.map(async ([provider, root, filter]) => ({ provider, ...await historyFiles(root, signal, filter) })));
   }
-  private async readTranscript(file: string, provider: ConversationProvider, signal?: AbortSignal, stats?: UsageReadStats) {
+  private async readTranscript(file: string, provider: UsageProvider, signal?: AbortSignal, stats?: UsageReadStats) {
     signal?.throwIfAborted();
     const info = await stat(file), signature = `${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
     let data = this.cache.get(file);
@@ -318,22 +338,22 @@ export class UsageHistory {
     return data;
   }
   /** Cache the usage of checked transcripts that are about to be removed. */
-  async retainTranscripts(provider: ConversationProvider, files: readonly string[], signal?: AbortSignal): Promise<void> {
+  async retainTranscripts(provider: UsageProvider, files: readonly string[], signal?: AbortSignal): Promise<void> {
     if (!this.cacheDirectory) return;
-    const transcripts = files.filter(file => /\.jsonl(?:\.zst)?$/.test(file));
+    const transcripts = files.filter(file => provider === 'Antigravity' ? path.basename(file) === 'transcript.jsonl' : /\.jsonl(?:\.zst)?$/.test(file));
     for (let offset = 0; offset < transcripts.length; offset += 4) {
       await Promise.all(transcripts.slice(offset, offset + 4).map(file => this.readTranscript(file, provider, signal).catch(() => signal?.throwIfAborted())));
     }
   }
   /** Cache files whose transcript has left the disk: the user's cleanup, or a CLI's own retention. */
-  private async retainedFiles(sources: Array<{ provider: ConversationProvider; files: string[] }>) {
+  private async retainedFiles(sources: Array<{ provider: UsageProvider; files: string[] }>) {
     if (!this.cacheDirectory) return [];
     const live = new Set(sources.flatMap(source => source.files.map(file => path.basename(this.cacheFile(file, source.provider)))));
     // A compressed cache is the same record as its plain name, and counts once even if both forms exist.
     const names = (await readdir(this.cacheDirectory).catch(() => [] as string[])).filter(name => name.endsWith('.json') || name.endsWith('.json.gz')).map(cacheName);
     return [...new Set(names)].filter(name => !live.has(name));
   }
-  private async retainedRecords(sources: Array<{ provider: ConversationProvider; files: string[] }>) {
+  private async retainedRecords(sources: Array<{ provider: UsageProvider; files: string[] }>) {
     const names = await this.retainedFiles(sources), present = new Set(names), rows: UsageRecord[][] = [];
     for (const name of this.retainedCache.keys()) if (!present.has(name)) this.retainedCache.delete(name);
     for (const name of names) {
@@ -343,7 +363,7 @@ export class UsageHistory {
         // These counts have no transcript left to reparse, so they outlive cacheVersion: a row format change must migrate them.
         try {
           const data = await readCacheJson(path.join(this.cacheDirectory!, name));
-          if (data && (data.provider === 'Codex' || data.provider === 'Claude')) records = cachedRecords(data.records, data.provider) ?? [];
+          if (data && (data.provider === 'Codex' || data.provider === 'Claude' || data.provider === 'Antigravity')) records = cachedRecords(data.records, data.provider) ?? [];
         } catch { /* A corrupt cache file carries no counts. */ }
         this.retainedCache.set(name, records);
       }
@@ -460,7 +480,7 @@ export class UsageHistory {
     // Claude sessions outside the extension can use consistent owner/sole-account evidence.
     // Codex's creator_account_id identifies the thread's creator, not the account billed for
     // later turns after a resume or account switch; it only labels quota windows (below).
-    const soleAccounts = new Map<ConversationProvider, UsageAccount | null>();
+    const soleAccounts = new Map<UsageProvider, UsageAccount | null>();
     for (const { account } of known ?? []) {
       const previous = soleAccounts.get(account.provider);
       soleAccounts.set(account.provider, previous === null || (previous && previous.id !== account.id) ? null : account);
@@ -499,6 +519,7 @@ export class UsageHistory {
     const quotaMatches = await this.attribution?.quotaMatches?.read(), rises = quotaRises(this.attribution?.quotaSamples?.() ?? []);
     const knownById = new Map((known ?? []).map(entry => [entry.account.id, entry.account])), newMatches: Array<{ key: string; account: UsageAccount }> = [];
     const quotaMatch = (row: UsageRecord) => {
+      if (row.provider === 'Antigravity') return undefined;
       const saved = quotaMatches?.get(row.id);
       if (saved !== undefined) return saved ?? undefined;
       const id = quotaRiseAccount(rises.get(row.provider), row.timestamp), account = id ? knownById.get(id) : undefined;
@@ -513,7 +534,11 @@ export class UsageHistory {
       if (++attributed % 2000 === 0) { signal?.throwIfAborted(); await setImmediate(); }
       if (row.kind === 'legacy' && row.equivalent && nativeAliases.has(row.equivalent)) { duplicates++; continue; }
       const day = localDay(row.timestamp);
-      if (!row.account) {
+      if (!row.account && row.provider === 'Antigravity') {
+        const sole = soleAccounts.get('Antigravity') ?? (known ?? []).filter(entry => entry.account.provider === 'Antigravity').at(-1)?.account;
+        if (sole) { row.account = sole; row.accountSource = soleAccounts.get('Antigravity') ? 'inferred' : 'active'; }
+      }
+      if (!row.account && row.provider !== 'Antigravity') {
         const assignment = matchingAssignment(assignments ?? [], row.provider, row.conversationId, day, row.id);
         // Reset times are the server's own record of the serving account, so they outrank the quota-rise guess.
         const reset = assignment || row.accountConflict ? undefined : knownById.get(resetAccount(row.provider, row.quotaResets) ?? '');

@@ -5,7 +5,7 @@ import { withStorageLock } from './storage-lock';
 import { settleQuotaTicks, type QuotaTick } from './quota-pace';
 const tickKey = (row: QuotaTick) => JSON.stringify([row.provider, row.accountId, row.plan, row.windowId, row.resetsAt]);
 function valid(row: any): row is QuotaTick {
-  return row && ['Codex', 'Claude'].includes(row.provider) && ['accountId', 'plan', 'windowId', 'label'].every(key => typeof row[key] === 'string') &&
+  return row && ['Codex', 'Claude', 'Antigravity'].includes(row.provider) && ['accountId', 'plan', 'windowId', 'label'].every(key => typeof row[key] === 'string') &&
     [row.at, row.resetsAt, row.usedPercent].every(Number.isFinite) && row.at > 0 && row.at < row.resetsAt && row.usedPercent >= 0 && row.usedPercent <= 100;
 }
 export class QuotaPaceStore {

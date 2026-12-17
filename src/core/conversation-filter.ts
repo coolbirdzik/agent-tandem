@@ -1,11 +1,11 @@
-import type { ConversationProvider } from '../providers/conversations';
+import type { UsageProvider } from './usage-dashboard';
 import type { CleanupConversation } from './conversation-cleanup';
 
 /**
  * Shared by the Storage list and the host, so Delete all matching removes exactly what the filters describe.
  * `after` (inclusive) and `before` (exclusive) bound the last message time, e.g. one calendar year.
  */
-export interface ConversationFilter { before: number; after?: number; provider?: ConversationProvider; archived?: boolean; query?: string }
+export interface ConversationFilter { before: number; after?: number; provider?: UsageProvider; archived?: boolean; query?: string }
 type Row = Pick<CleanupConversation, 'provider' | 'archived' | 'title' | 'project' | 'id' | 'lastMessageAt' | 'updatedAt'>;
 
 export const conversationTime = (row: Pick<CleanupConversation, 'lastMessageAt' | 'updatedAt'>) => row.lastMessageAt ?? row.updatedAt;
@@ -23,7 +23,7 @@ export function validCutoff(value: unknown): number {
 export function conversationFilter(value: unknown): ConversationFilter {
   if (!value || typeof value !== 'object') throw new Error('Choose which conversations to delete.');
   const { before, after, provider, archived, query } = value as Record<string, unknown>;
-  if (provider !== undefined && provider !== 'Codex' && provider !== 'Claude') throw new Error('Unknown conversation provider.');
+  if (provider !== undefined && provider !== 'Codex' && provider !== 'Claude' && provider !== 'Antigravity') throw new Error('Unknown conversation provider.');
   if (archived !== undefined && typeof archived !== 'boolean') throw new Error('Invalid archive filter.');
   if (query !== undefined && typeof query !== 'string') throw new Error('Invalid search filter.');
   const cutoff = validCutoff(before);

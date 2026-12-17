@@ -49,7 +49,13 @@ export function positionPicker(trigger: HTMLElement, panel: HTMLElement, minWidt
 
 let nextId = 0;
 function optionIcon(option: HTMLOptionElement | undefined, className: string) {
-  const icon = option?.dataset.icon, src = option?.dataset.iconSrc;
+  const icon = option?.dataset.icon, src = option?.dataset.iconSrc, glyph = option?.dataset.glyph;
+  if (glyph) {
+    const span = document.createElement('span');
+    span.className = `${className} status-bar-glyph`; span.textContent = glyph; span.setAttribute('aria-hidden', 'true');
+    if (icon) span.dataset.icon = icon;
+    return span;
+  }
   if (src) {
     const image = document.createElement('img');
     image.className = `${className} dropdown-image`; image.alt = ''; image.src = src;
@@ -71,6 +77,10 @@ class Dropdown {
   private leadingIcon?: HTMLElement;
   private iconSignature = '';
   private signature = '';
+  private rows: HTMLElement[] = [];
+  private groups: Array<{ header: HTMLElement; indices: number[] }> = [];
+  private searchInput?: HTMLInputElement;
+  private emptyNotice?: HTMLElement;
   private index = -1;
   private search = '';
   private searchedAt = 0;
@@ -104,17 +114,19 @@ class Dropdown {
       }
     };
     this.menu.onkeydown = event => {
-      if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Escape'].includes(event.key)) {
+      const typing = event.target === this.searchInput;
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', 'Escape'].includes(event.key) || (!typing && event.key === ' ')) {
+        if (typing && (event.key === 'Home' || event.key === 'End')) return;
         event.preventDefault(); event.stopPropagation();
         if (event.key === 'Escape') this.dismiss();
         else if (event.key === 'Enter' || event.key === ' ') this.choose(this.index);
         else if (event.key === 'Home' || event.key === 'End') this.move(event.key === 'Home' ? 0 : this.select.options.length - 1, event.key === 'Home' ? 1 : -1);
         else this.move(this.index + (event.key === 'ArrowDown' ? 1 : -1), event.key === 'ArrowDown' ? 1 : -1);
       } else if (event.key === 'Tab') { this.trigger.focus(); this.dismiss(false); }
-      else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      else if (!typing && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault(); this.search = Date.now() - this.searchedAt > 600 ? event.key : this.search + event.key;
         this.searchedAt = Date.now();
-        const found = [...this.select.options].findIndex(option => !option.disabled && option.text.toLowerCase().startsWith(this.search.toLowerCase()));
+        const found = [...this.select.options].findIndex((option, i) => !option.disabled && !this.rows[i]?.hidden && option.text.toLowerCase().startsWith(this.search.toLowerCase()));
         if (found >= 0) this.move(found, 1);
       }
     };
@@ -134,18 +146,34 @@ class Dropdown {
     this.menu.setAttribute('aria-label', label);
     this.caption.textContent = selected?.text ?? 'Choose…';
     if (this.description) { this.description.textContent = selected?.title ?? ''; this.description.hidden = !selected?.title; }
-    const iconSignature = JSON.stringify([selected?.dataset.icon, selected?.dataset.iconSrc]);
+    const iconSignature = JSON.stringify([selected?.dataset.icon, selected?.dataset.iconSrc, selected?.dataset.glyph]);
     if (iconSignature !== this.iconSignature) {
       this.iconSignature = iconSignature; this.leadingIcon?.remove();
       this.leadingIcon = optionIcon(selected, 'dropdown-leading-icon');
       if (this.leadingIcon) this.trigger.prepend(this.leadingIcon);
     }
-    const signature = JSON.stringify([...this.select.options].map(o => [o.value, o.text, o.title, o.disabled, o.dataset.icon, o.dataset.iconSrc]));
+    const searchable = this.select.hasAttribute('data-searchable');
+    const signature = JSON.stringify([searchable, [...this.select.options].map(o => [o.value, o.text, o.title, o.disabled, o.dataset.icon, o.dataset.iconSrc, o.dataset.glyph, o.parentElement?.tagName === 'OPTGROUP' ? (o.parentElement as HTMLOptGroupElement).label : ''])]);
     if (signature !== this.signature) {
       this.signature = signature; this.menu.replaceChildren();
-      [...this.select.options].forEach((option, index) => {
+      this.rows = []; this.groups = []; this.searchInput = undefined; this.emptyNotice = undefined;
+      if (searchable) {
+        const box = document.createElement('div'); box.className = 'dropdown-search';
+        const icon = document.createElement('span'); icon.className = 'codicon codicon-search'; icon.setAttribute('aria-hidden', 'true');
+        const input = document.createElement('input'); input.type = 'search'; input.className = 'dropdown-search-input';
+        input.placeholder = this.select.dataset.searchPlaceholder || 'Filter…';
+        input.setAttribute('aria-label', input.placeholder);
+        input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list');
+        input.setAttribute('aria-controls', this.menu.id); input.setAttribute('aria-expanded', 'true');
+        input.oninput = () => this.applyFilter(input.value);
+        box.append(icon, input); this.menu.append(box); this.searchInput = input;
+      }
+      let optionIndex = 0;
+      const appendOption = (option: HTMLOptionElement, groupLabel?: string) => {
+        const index = optionIndex++;
         const row = document.createElement('div'); row.className = 'dropdown-option'; row.id = `${this.menu.id}-${index}`;
         row.setAttribute('role', 'option'); row.setAttribute('aria-disabled', String(option.disabled)); row.dataset.value = option.value;
+        row.dataset.search = `${option.text} ${option.title} ${groupLabel ?? ''}`.toLowerCase();
         const check = document.createElement('span'); check.className = 'dropdown-check codicon codicon-check'; check.setAttribute('aria-hidden', 'true');
         const copy = document.createElement('span'); copy.className = 'dropdown-copy';
         const name = document.createElement('span'); name.textContent = option.text; copy.append(name);
@@ -156,41 +184,80 @@ class Dropdown {
         row.onpointermove = () => { if (!option.disabled) this.highlight(index); };
         // Keep focus in the listbox while the pointer chooses a row.
         row.onmousedown = event => event.preventDefault(); this.menu.append(row);
-      });
+        this.rows[index] = row;
+        return index;
+      };
+      for (const child of [...this.select.children]) {
+        if (child.tagName === 'OPTGROUP') {
+          const group = child as HTMLOptGroupElement;
+          const header = document.createElement('div'); header.className = 'dropdown-group-label'; header.textContent = group.label; header.setAttribute('role', 'presentation');
+          this.menu.append(header);
+          const indices: number[] = [];
+          for (const option of [...group.children]) if (option.tagName === 'OPTION') indices.push(appendOption(option as HTMLOptionElement, group.label));
+          this.groups.push({ header, indices });
+        } else if (child.tagName === 'OPTION') {
+          appendOption(child as HTMLOptionElement);
+        }
+      }
+      if (searchable) {
+        const empty = document.createElement('div'); empty.className = 'dropdown-empty'; empty.textContent = this.select.dataset.emptyText || 'No matches'; empty.hidden = true;
+        this.menu.append(empty); this.emptyNotice = empty;
+      }
       if (!this.menu.hidden) this.move(Math.max(0, this.select.selectedIndex), 1);
     }
-    [...this.menu.children].forEach((row, index) => row.setAttribute('aria-selected', String(index === this.select.selectedIndex)));
+    this.rows.forEach((row, index) => row.setAttribute('aria-selected', String(index === this.select.selectedIndex)));
     if (this.select.disabled || this.select.closest('[hidden]:not(select)')) this.close();
+    if (!this.menu.hidden) this.position();
+  }
+  private applyFilter(raw: string) {
+    const query = raw.trim().toLowerCase();
+    let visible = 0;
+    this.rows.forEach(row => {
+      const match = !query || (row.dataset.search ?? '').includes(query);
+      row.hidden = !match;
+      if (match) visible++;
+    });
+    for (const group of this.groups) {
+      group.header.hidden = !group.indices.some(i => !this.rows[i]?.hidden);
+    }
+    if (this.emptyNotice) this.emptyNotice.hidden = visible > 0;
+    if (this.index < 0 || this.rows[this.index]?.hidden) this.move(0, 1);
     if (!this.menu.hidden) this.position();
   }
   open() {
     if (this.select.disabled) return;
     this.menu.hidden = false; this.trigger.setAttribute('aria-expanded', 'true'); this.search = '';
-    this.position(); this.move(Math.max(0, this.select.selectedIndex), 1); this.menu.focus({ preventScroll: true });
+    if (this.searchInput) { this.searchInput.value = ''; this.applyFilter(''); }
+    this.position(); this.move(Math.max(0, this.select.selectedIndex), 1);
+    (this.searchInput ?? this.menu).focus({ preventScroll: true });
   }
   close(restoreFocus = false) {
     const wasOpen = !this.menu.hidden; this.menu.hidden = true; this.trigger.setAttribute('aria-expanded', 'false');
     if (restoreFocus && wasOpen && this.trigger.isConnected && !this.trigger.disabled) this.trigger.focus({ preventScroll: true });
   }
   position() {
-    positionPicker(this.trigger, this.menu);
+    positionPicker(this.trigger, this.menu, this.searchInput ? 250 : 200, this.searchInput ? 340 : 260);
   }
   private highlight(index: number) {
     this.index = index;
-    [...this.menu.children].forEach((row, i) => (row as HTMLElement).dataset.active = String(i === index));
-    const row = this.menu.children[index] as HTMLElement | undefined;
-    if (row) { this.menu.setAttribute('aria-activedescendant', row.id); row.scrollIntoView?.({ block: 'nearest' }); }
+    this.rows.forEach((row, i) => row.dataset.active = String(i === index));
+    const row = this.rows[index];
+    if (row) {
+      this.menu.setAttribute('aria-activedescendant', row.id);
+      this.searchInput?.setAttribute('aria-activedescendant', row.id);
+      row.scrollIntoView?.({ block: 'nearest' });
+    }
   }
   private move(start: number, direction: number) {
     const options = [...this.select.options];
     for (let n = 0; n < options.length; n++) {
       const index = ((start + direction * n) % options.length + options.length) % options.length;
-      if (!options[index]!.disabled) { this.highlight(index); return; }
+      if (!options[index]!.disabled && !this.rows[index]?.hidden) { this.highlight(index); return; }
     }
-    this.index = -1; this.menu.removeAttribute('aria-activedescendant');
+    this.index = -1; this.menu.removeAttribute('aria-activedescendant'); this.searchInput?.removeAttribute('aria-activedescendant');
   }
   private choose(index: number) {
-    if (this.select.disabled || index < 0 || this.select.options[index]?.disabled) return;
+    if (this.select.disabled || index < 0 || this.select.options[index]?.disabled || this.rows[index]?.hidden) return;
     const changed = this.select.selectedIndex !== index;
     this.select.selectedIndex = index; this.dismiss(); this.sync();
     if (changed) this.select.dispatchEvent(new Event('change', { bubbles: true }));

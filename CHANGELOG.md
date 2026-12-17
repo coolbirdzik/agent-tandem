@@ -11,12 +11,16 @@ Historical release dates and boundaries are reconstructed from package version c
 ### Added
 
 - OpenCode-style one-click **Revert** and **Redo** on user messages with saved checkpoints: reverting a message restores only the files touched from that turn onward (leaving unrelated manual edits untouched), hides later messages in the chat, prefills the reverted prompt into the composer to branch on send, and provides one-click **Redo** until a new message is sent.
+- Local token usage counting, **API equivalent USD pricing** (synced from Google's official `ai.google.dev/gemini-api/docs/pricing` table with thinking-effort suffix normalization and Claude/Codex model fallback), **Quota burn-down**, **Tokens per 1% quota Estimate**, and **Storage → Conversation history** cleanup for **Gemini / Antigravity** (`~/.gemini/antigravity/brain/<conversation>`), integrated into all Dashboard tabs (**Overview**, **Quota**, **Conversations**, **Details**), automatic account attribution, and disk cache.
+- Upgraded the Dashboard account filter (`#filter-scope`) and model filter (`#filter-model`) pickers to searchable comboboxes grouped by platform (**Codex**, **Claude Code**, **Gemini**).
 
 ### Changed
 
 - Snapshot storage transparently compresses compressible blobs on disk with gzip (with SHA-256 verification and full backward compatibility) and reuses Git-index references during incremental captures to reduce disk usage.
 - Checkpoint restores and file reverts prune newly created empty parent directories and reconcile pending review cleanly without creating synthetic pending diffs during OpenCode-style message reverts.
 - Updated the **Claude** and **Gemini / Antigravity** status bar, hover, and conversation icons (`media/claude.svg`, `media/gemini.svg`, `agent-tandem-claude`, and `agent-tandem-gemini`) to use the official Claude starburst and 4-point Gemini star marks.
+- Replaced the Dashboard's 192px left navigation sidebar with a centered floating bottom pill dock (with frosted glass styling, compact icon-only toggle, and automatic compact mode on narrow viewports) to give full horizontal width to charts, tables, and account cards.
+- Simplified the Dashboard date filter bar into a flat, single-row hybrid toolbar with 4 primary range chips (**Today**, **Week**, **Month**, **All**), a compact grouped **More** picker for secondary/cycle ranges, and an auto-hiding Reset button, and styled the sticky sub-navigation bar (`.settings-subnav`) to morph into a frosted floating top pill when scrolled.
 
 ## [0.1.66] - 2026-12-17
 

@@ -4,16 +4,17 @@ import type { ProviderAccountStatus } from '../providers/account-status';
 import { addApiCost, emptyApiCost, type ApiCost } from './api-pricing';
 import { UNKNOWN_ACCOUNT, usageAccount, type UsageAccount } from './usage-account';
 
+export type UsageProvider = ConversationProvider | 'Antigravity';
 export type UsageGrouping = 'day' | 'week' | 'month';
 export interface TokenTotals {
   input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number; total: number; requests: number;
 }
 export interface DashboardAccountGroup {
-  provider: ConversationProvider; account?: UsageAccount; label?: string; active?: boolean;
+  provider: UsageProvider; account?: UsageAccount; label?: string; active?: boolean;
   totals: TokenTotals; cost: ApiCost; status?: ProviderAccountStatus;
 }
 /** Local counts remain separate per provider/identity, including Unknown; live profiles add no tokens. */
-export function dashboardAccountGroups(days: UsageDay[], filters: UsageFilters, statuses: Array<{ provider: ConversationProvider; status: ProviderAccountStatus; label?: string; active?: boolean }> = []): DashboardAccountGroup[] {
+export function dashboardAccountGroups(days: UsageDay[], filters: UsageFilters, statuses: Array<{ provider: UsageProvider; status: ProviderAccountStatus; label?: string; active?: boolean }> = []): DashboardAccountGroup[] {
   const groups = new Map<string, DashboardAccountGroup>(usageBreakdown(days, filters).accounts.map(row => [`${row.provider}\0${row.account?.id ?? UNKNOWN_ACCOUNT}`, row]));
   for (const entry of statuses) {
     const account = usageAccount(entry.provider, entry.status.account);
@@ -26,9 +27,9 @@ export function dashboardAccountGroups(days: UsageDay[], filters: UsageFilters, 
   return [...groups.values()].sort((a, b) => Number(!!b.active) - Number(!!a.active) || b.totals.total - a.totals.total);
 }
 export type UsageAccountSource = 'inferred' | 'manual' | 'matched' | 'active';
-export interface UsageDay extends TokenTotals { day: string; provider: ConversationProvider; model: string; cost?: ApiCost; account?: UsageAccount; accountSource?: UsageAccountSource }
-export interface RecentUsage { timestamp: number; provider: ConversationProvider; total: number; accountId?: string; accountSource?: UsageAccountSource }
-export interface UsageConversation { key: string; id: string; provider: ConversationProvider; project?: string; firstAt: number; lastAt: number; days: UsageDay[]; transcriptDeleted?: boolean }
+export interface UsageDay extends TokenTotals { day: string; provider: UsageProvider; model: string; cost?: ApiCost; account?: UsageAccount; accountSource?: UsageAccountSource }
+export interface RecentUsage { timestamp: number; provider: UsageProvider; total: number; accountId?: string; accountSource?: UsageAccountSource }
+export interface UsageConversation { key: string; id: string; provider: UsageProvider; project?: string; firstAt: number; lastAt: number; days: UsageDay[]; transcriptDeleted?: boolean }
 export interface UsageHistoryData {
   days: UsageDay[]; updatedAt: number; files: number; unreadableFiles: number; malformedLines: number;
   undatedRecords: number; duplicates: number; oversizedLines: number; timezone: string;
@@ -74,7 +75,7 @@ export interface UsageDashboardState {
   activeProvider?: ConversationProvider;
   preferences: { showQuotaInStatusBar: boolean; grouping: UsageGrouping; statusBar?: import('./status-bar-preferences').StatusBarPreferences; claudeConversationTarget?: import('./types').ClaudeConversationTarget };
 }
-export interface UsageFilters { provider?: ConversationProvider; accountId?: string; model?: string; from?: string; to?: string; grouping: UsageGrouping }
+export interface UsageFilters { provider?: UsageProvider; accountId?: string; model?: string; from?: string; to?: string; grouping: UsageGrouping }
 export const emptyTotals = (): TokenTotals => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0, requests: 0 });
 export function addTotals(target: TokenTotals, source: TokenTotals) {
   for (const key of Object.keys(target) as Array<keyof TokenTotals>) if (typeof target[key] === 'number') target[key] += source[key];
@@ -98,8 +99,8 @@ export function usageBreakdown(days: UsageDay[], filters: UsageFilters) {
     (!filters.from || row.day >= filters.from) && (!filters.to || row.day <= filters.to));
   const totals = emptyTotals(), cost = emptyApiCost();
   const providers = new Map<string, { totals: TokenTotals; cost: ApiCost }>(), models = new Map<string, { totals: TokenTotals; cost: ApiCost }>();
-  const accounts = new Map<string, { provider: ConversationProvider; account?: UsageAccount; totals: TokenTotals; cost: ApiCost }>();
-  const periods = new Map<string, { key: string; totals: TokenTotals; cost: ApiCost; Codex: number; Claude: number; models: Map<string, { totals: TokenTotals; cost: ApiCost }> }>();
+  const accounts = new Map<string, { provider: UsageProvider; account?: UsageAccount; totals: TokenTotals; cost: ApiCost }>();
+  const periods = new Map<string, { key: string; totals: TokenTotals; cost: ApiCost; Codex: number; Claude: number; Antigravity: number; models: Map<string, { totals: TokenTotals; cost: ApiCost }> }>();
   for (const row of selected) {
     const rowCost = row.cost ?? { ...emptyApiCost(), unpricedTokens: row.total };
     addTotals(totals, row); addApiCost(cost, rowCost);
@@ -109,7 +110,7 @@ export function usageBreakdown(days: UsageDay[], filters: UsageFilters) {
     for (const [map, key] of [[providers, row.provider], [models, `${row.provider}\0${row.model}`]] as const) {
       const value = map.get(key) ?? { totals: emptyTotals(), cost: emptyApiCost() }; addTotals(value.totals, row); addApiCost(value.cost, rowCost); map.set(key, value);
     }
-    const key = periodKey(row.day, filters.grouping), period = periods.get(key) ?? { key, totals: emptyTotals(), cost: emptyApiCost(), Codex: 0, Claude: 0, models: new Map() };
+    const key = periodKey(row.day, filters.grouping), period = periods.get(key) ?? { key, totals: emptyTotals(), cost: emptyApiCost(), Codex: 0, Claude: 0, Antigravity: 0, models: new Map() };
     addTotals(period.totals, row); addApiCost(period.cost, rowCost); period[row.provider] += row.total; periods.set(key, period);
     const modelKey = `${row.provider}\0${row.model}`, periodModel = period.models.get(modelKey) ?? { totals: emptyTotals(), cost: emptyApiCost() };
     addTotals(periodModel.totals, row); addApiCost(periodModel.cost, rowCost); period.models.set(modelKey, periodModel);
@@ -118,7 +119,7 @@ export function usageBreakdown(days: UsageDay[], filters: UsageFilters) {
     models: modelRows(models), periods: [...periods.values()].map(period => ({ ...period, models: modelRows(period.models) })).sort((a, b) => a.key.localeCompare(b.key)) };
 }
 function modelRows(models: Map<string, { totals: TokenTotals; cost: ApiCost }>) {
-  return [...models].map(([key, value]) => { const [provider, model] = key.split('\0'); return { key, provider: provider as ConversationProvider, model: model!, ...value }; }).sort((a, b) => b.totals.total - a.totals.total);
+  return [...models].map(([key, value]) => { const [provider, model] = key.split('\0'); return { key, provider: provider as UsageProvider, model: model!, ...value }; }).sort((a, b) => b.totals.total - a.totals.total);
 }
 export const MODEL_COLOR_SLOTS = 8;
 /** Colors follow the model, not the filtered rank: slots come from all recorded history; the rest share Other (-1). */

@@ -19,3 +19,11 @@
 .dropdown-option-icon{font-size:14px;flex:none;color:var(--vscode-textLink-foreground)}
 .dropdown-description[hidden]{display:none}
 .dropdown-image{width:17px;height:17px;object-fit:contain;flex:none}
+.dropdown-search{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;padding:4px 6px 6px;margin:-4px -4px 4px;border-bottom:1px solid var(--tandem-line);background:var(--vscode-menu-background,var(--tandem-surface))}
+.dropdown-search>.codicon{flex:none;font-size:13px;color:var(--tandem-muted)}
+.dropdown-search-input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--vscode-foreground);font-size:var(--tandem-font-small);font-family:inherit;padding:2px 0}
+.dropdown-search-input::placeholder{color:var(--tandem-muted)}
+.dropdown-group-label{padding:7px 8px 3px;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--tandem-muted);user-select:none}
+.dropdown-group-label:not(:first-child){margin-top:4px;border-top:1px solid color-mix(in srgb,var(--tandem-line) 65%,transparent)}
+.dropdown-empty{padding:10px 8px;text-align:center;color:var(--tandem-muted);font-size:var(--tandem-font-small)}
+.dropdown-leading-icon[data-icon=antigravity],.dropdown-option-icon[data-icon=antigravity]{color:var(--vscode-charts-blue,#4285f4);font-size:15px;line-height:1}
