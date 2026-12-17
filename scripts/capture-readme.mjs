@@ -61,7 +61,7 @@ async function captureSection(name, url, width, selectors, setup = '', view = 'a
     const targets = `${JSON.stringify(selectors)}.map(s=>{const e=document.querySelector(s);return ${exactTargets ? 'e' : "e?.closest('section:not(#dashboard-detail):not(#dashboard)')??e"}})`;
     await until(() => evaluate(view === 'storage' ? `!document.getElementById('storage').hidden && !!document.querySelector('[data-review-cleanup]')` : `!!document.querySelector('#account-groups .account-group')`), 'dashboard');
     await pause(800); if (setup) await evaluate(setup);
-    await until(() => evaluate(`${targets}.every(e=>e&&e.getBoundingClientRect().height>40)`), 'dashboard sections');
+    await until(() => evaluate(`${targets}.every(e=>e&&e.getBoundingClientRect().height>20)`), 'dashboard sections');
     await evaluate('scrollTo(0,0)'); await pause(800);
     const pad = 24, gap = 12, rect = await evaluate(`(()=>{const r=${targets}.map(e=>e.getBoundingClientRect());const top=Math.min(...r.map(b=>b.top))+scrollY,left=Math.min(...r.map(b=>b.left)),bottom=Math.max(...r.map(b=>b.bottom))+scrollY,right=Math.max(...r.map(b=>b.right));return{top,left,bottom,right}})()`);
     const clip = { x: Math.max(0, rect.left - pad), y: Math.max(0, rect.top - gap), width: Math.min(width, rect.right + pad) - Math.max(0, rect.left - pad), height: rect.bottom - rect.top + gap * 2, scale: 1 };

@@ -8,6 +8,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the extension display name to include **Codex, Claude Code & Antigravity** (`AgentTandem — AI Accounts, Live Quota, Chat & Code Review (Codex, Claude Code & Antigravity)`).
+
 ## [0.1.67] - 2026-12-17
 
 ### Added

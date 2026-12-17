@@ -12,7 +12,7 @@ Switch between multiple **Codex, Claude Code, Antigravity, Cursor, and Claude De
 | Token & cost dashboard | Explore per-account, per-model, and per-conversation token totals, quota cycles, cache usage, and API-equivalent cost estimates. |
 | Code and image review | Compare saved snapshots, accept or reject individual blocks, navigate files, and undo the latest revert. |
 | Chat and history | Run Codex or Claude Code, resume project conversations, attach files, and queue follow-ups. |
-| Checkpoints and storage | Preview code restores, see what agent history takes up, delete old Codex/Claude conversations, and track reclaimed space. |
+| Checkpoints and storage | Preview code restores, revert/redo turns, see what agent history takes up, delete old Codex, Claude, and Antigravity conversations, and track reclaimed space. |
 
 ## Get started
 
@@ -78,15 +78,15 @@ Saved credentials stay in local native-auth profile storage and are not sent to 
 
 Run **AgentTandem: Open Dashboard**, or use **Open Dashboard** in the sidebar toolbar. The dashboard opens on **Today** for all accounts.
 
-- **Filter bar** — date chips (**Today** to **All time**, **Custom**, **5h cycle**, **Weekly cycle**), then provider, account, model and grouping by day, week or month.
+- **Filter bar & navigation** — flat single-row toolbar with primary date chips (**Today**, **Week**, **Month**, **All**), a grouped **More** picker (**Custom**, **5h cycle**, **Weekly cycle**), searchable **Account** and **Model** comboboxes grouped by platform (**Codex**, **Claude Code**, **Gemini**), grouping by day, week or month, and an auto-hiding **Reset** button. A centered floating bottom pill dock (with a compact icon-only toggle) switches between Dashboard, Accounts, Preferences, Storage, and CLIs.
 - **Summary** — tokens, API-equivalent cost, quota and **Unknown account** tokens for the current selection, with **Assign** when some history has no account.
 - **Tabs** — **Overview** (activity chart and account cards), **Quota** (current quota, burn-down and tokens per 1% quota), **Conversations**, and **Details** (API activity, token totals and cost, period and account tables, history assignment and data notes).
 
 ![Dashboard with date chips, the summary strip, tabs, today's activity and account cards](media/screenshots/dashboard.png)
 
-**View usage** on an account card filters the whole dashboard to that account. Select **← All accounts** to return to the cards.
+**View usage** on an account card filters the whole dashboard to that account. Choose **All accounts** in the toolbar account picker to return to all accounts.
 
-![Account detail for a fictional Codex Personal profile with the All accounts back button and its activity](media/screenshots/account-detail.png)
+![Account detail for a fictional Codex Personal profile with the toolbar account picker and its activity](media/screenshots/account-detail.png)
 
 ### Quota cycles
 
@@ -99,7 +99,7 @@ Cycles are known only from quota AgentTandem has read, so cycles from before it 
 | Source | What it shows |
 | --- | --- |
 | **API** | Native account quota and, when supported, Codex account token activity: lifetime tokens, peak day, turn duration, streaks and returned daily totals. |
-| **Local** | Deduplicated token counts recorded in local Codex and Claude history across projects, including archived and subagent sessions. |
+| **Local** | Deduplicated token counts recorded in local **Codex, Claude Code, and Gemini / Antigravity** (`~/.gemini/antigravity/brain`) history across projects, including archived and subagent sessions. |
 | **Estimate** | API-equivalent USD cost, tokens per 1% quota and projected reset-cycle capacity. These are estimates, not subscription charges or invoices. |
 
 ### Token details
@@ -108,13 +108,13 @@ Cycles are known only from quota AgentTandem has read, so cycles from before it 
 
 ![Details tab with separate API activity, local input/output/cache totals, the cost split and the daily breakdown by model](media/screenshots/token-dashboard.png)
 
-**API activity and Local totals are displayed separately and never added together.** Codex API activity depends on CLI/account support; Claude token details come from local history. Model filters apply to Local usage. Missing API metrics remain unavailable, and unknown model prices remain **Unpriced**.
+**API activity and Local totals are displayed separately and never added together.** Codex API activity depends on CLI/account support; Claude and Gemini / Antigravity token details come from local history, with Gemini API-equivalent USD pricing synced from Google's official Gemini API pricing table. Model filters apply to Local usage. Missing API metrics remain unavailable, and unknown model prices remain **Unpriced**.
 
 Account attribution preserves native per-response and per-turn evidence across account switches within a conversation. Codex responses without that evidence are **Matched from quota changes** when the quota reset times Codex recorded with them match exactly one account's saved quota readings. Claude responses use the session owner that recent Claude Code versions (for example 2.1.319) record in the transcript, labelled **Inferred from session evidence**. Other responses are matched when exactly one account's quota rose around them; this is an inference from AgentTandem's quota samples, so history from before those samples is not matched. Responses still without an account use the **Active CLI sign-in** AgentTandem read around that time (about once a minute while a window is open); this assumes the same machine's CLI and editor extensions used that sign-in, so a different account used in another terminal or config directory is attributed wrongly. Time just after a switch is left unknown until the extension host restarts, and so is time no window was watching. Before that fallback, a Codex week AgentTandem never read quota for is **Inferred from session evidence** when every thread started in it was created by the same known account (a thread's first response is billed to its creator; later turns may not be). Other history stays **Unknown account**. **Assign history to an account** lets you confirm a conversation/date range or keep it unknown without rewriting native transcripts, and takes priority over a match.
 
 ### Quota burn-down
 
-On the **Quota** tab, each quota window (Codex/Claude Code × 5h/7d) gets a card plotting **remaining quota** in the current reset cycle against an **even pace** to reset, plus a **projection** from the recent burn rate. The card says whether the window is **On track** (and how much will be left at reset) or **Runs out ≈ time · before reset**, with even-pace, per-cycle and last-hour rates.
+On the **Quota** tab, each quota window (Codex, Claude Code, and Gemini / Antigravity) gets a card plotting **remaining quota** in the current reset cycle against an **even pace** to reset, plus a **projection** from the recent burn rate. The card says whether the window is **On track** (and how much will be left at reset) or **Runs out ≈ time · before reset**, with even-pace, per-cycle and last-hour rates.
 
 ![Quota burn-down cards for Codex and Claude Code 5h and 7d windows with remaining, even-pace and projection lines](media/screenshots/quota-burn-down.png)
 
@@ -164,7 +164,7 @@ Select **+**, choose **Codex** or **Claude Code**, then choose a model and acces
 - Queue follow-ups while the agent works. Edit, delete, pause or resume the queue; saved queues require Resume after reloading.
 - Open **History** to search and resume project conversations from either provider. **Edit and resend** branches an earlier message while preserving the original conversation and current files.
 - Claude Code history items and Review’s **Open conversation** button open the saved chat in the official Claude Code extension by default. Choose **Agent Tandem** in **Dashboard → Preferences → Extension tools → Claude conversation target**, or set `agentTandem.claudeConversationTarget` to `agentTandem` in VS Code settings, to use the built-in chat. If the official extension is unavailable or the link cannot open, you can choose **Open in Agent Tandem**. Codex conversation opening is unchanged.
-- **Restore code** previews a checkpoint saved before a turn started in AgentTandem. **Undo restore** recovers the code from before the latest restore. External CLI messages and older history may have no checkpoint.
+- **Revert / Redo** on a user message with a saved checkpoint restores only the files touched from that turn onward (leaving unrelated manual edits untouched), hides later messages, prefills the reverted prompt into the composer so you can edit and branch on send, and offers one-click **Redo** until a new message is sent. **Restore code** previews a checkpoint saved before a turn started in AgentTandem, and **Undo restore** recovers the code from before the latest restore. External CLI messages and older history may have no checkpoint.
 
 ![Built-in chat with model and access controls, context usage and pending file changes](media/screenshots/chat.png)
 
@@ -179,7 +179,7 @@ Select **+**, choose **Codex** or **Claude Code**, then choose a model and acces
 
 ## Status bar and preferences
 
-Open **Settings → Preferences** to choose which apps appear in the status bar — both Codex and Claude Code, the selected chat agent, a single agent, or a custom selection of **Codex, Claude Code, Antigravity, Cursor, and Claude Desktop** (`agentTandem.statusBarProviders` and `agentTandem.statusBarApps`). Choose compact icons with quota, progress bars, quota rings, minimal columns (one column per window plus the lowest percentage), icons only or full text; select quota windows, reset countdowns, banked resets, account/plan details and left/right placement. Codex and Claude Code each take their own text color: keep the quota status color, pick a theme color (follows your color theme) or a custom color; low quota still shows its warning colors. With remaining quota shown, each reset countdown sits right after its window behind a clock icon (`5h 75% 🕑2h14m · 7d 40% 🕑3d4h`; minimal shows only the tightest window's reset); the full-text style keeps `5h reset 2h 14m`. Hover retains full details in every style. `↻ 3` means three banked resets.
+Open **Settings → Preferences** to choose which apps appear in the status bar — both Codex and Claude Code, the selected chat agent, a single agent, or a custom selection of **Codex, Claude Code, Antigravity, Cursor, and Claude Desktop** (`agentTandem.statusBarProviders` and `agentTandem.statusBarApps`). Choose compact icons with quota, progress bars, quota rings, minimal columns (one column per window plus the lowest percentage), icons only or full text; select quota windows, reset countdowns, banked resets, account/plan details and left/right placement. Hovering the **Review / Tracking** item in the status bar also provides a one-click **Pause tracking** / **Resume tracking** action. Codex, Claude Code, and Gemini / Antigravity each use their official mark and take their own text color: keep the quota status color, pick a theme color (follows your color theme) or a custom color; low quota still shows its warning colors. With remaining quota shown, each reset countdown sits right after its window behind a clock icon (`5h 75% 🕑2h14m · 7d 40% 🕑3d4h`; minimal shows only the tightest window's reset); the full-text style keeps `5h reset 2h 14m`. Hover retains full details in every style. `↻ 3` means three banked resets.
 
 <details>
 <summary>Status bar preferences</summary>
@@ -192,7 +192,7 @@ Open **Settings → Preferences** to choose which apps appear in the status bar 
 
 Open **Settings → Storage** to see what agent history takes up and how much cleanup has reclaimed.
 
-The **Extension data** tab shows AgentTandem's measured storage size and data categories, how each kind of saved data is cleaned up, and previews of the files available for cleanup. AgentTandem checks its own data folder in the background every five minutes and refreshes after cleanup. Native Codex/Claude transcripts are managed in **Conversations**.
+The **Extension data** tab shows AgentTandem's measured storage size and data categories, how each kind of saved data is cleaned up, and previews of the files available for cleanup. AgentTandem checks its own data folder in the background every five minutes and refreshes after cleanup. Native Codex, Claude Code, and Gemini / Antigravity transcripts are managed in **Conversations**.
 
 At **1 GB** by default, the Storage page shows a warning and a notification offers **Manage storage**, which opens **Extension data**. Notifications appear at most once per day. Change **AgentTandem: Storage Warning MB** (`agentTandem.storageWarningMB`) in VS Code Settings. Set it to `0` to disable size warnings. Monitoring does not delete anything.
 
@@ -220,7 +220,7 @@ The **Restore history** tab filters saved restore history by project/type; selec
 
 Storage lists the projects whose saved Review comparisons and revert Undo still hold snapshot data, even when unused snapshots show 0 B. **Clear saved review data…** previews clearing those comparisons, Undo, checkpoints and tracking, including the affected projects and exact snapshot files. Confirming permanently removes those restore abilities while keeping workspace files and chat messages. Active captures block clearing; changed metadata requires a new preview, and newly referenced files stay protected.
 
-**Storage → Conversations** scans native chat transcripts across all projects in the displayed history folders (`CODEX_HOME` / `CLAUDE_CONFIG_DIR` when configured). **Last message** shows the latest user/assistant message time, including subagent files for Claude; click its heading to toggle oldest/newest first. Oldest first is the default. A `~` marks file update time used when a message timestamp is unavailable. Choose 7/30/90+ days or **Before date** (exclusive, at local midnight), and/or a **Year** (local calendar year of the last message, listed with counts), then optionally filter by provider, archive status or search. **Delete all matching (N)** applies the filters on the host and permanently deletes every match in one run, including rows beyond **Show more**; it first reads any message dates still loading (`N+` while they load). **Delete selected** immediately deletes only your selection. There is no extra confirmation step; a dialog follows the run and lists what was deleted and what was kept, with reasons. Deletion rechecks files and includes subagent payloads; a conversation with protected or newer-than-cutoff subagent history is kept instead of failing the whole run. Open conversations, queued messages and sessions updated within 10 minutes stay protected. Close other apps/terminals using these histories first. Codex archives are included; Claude Code has no native archive flag.
+**Storage → Conversations** scans native chat transcripts across all projects in the displayed history folders (`CODEX_HOME` / `CLAUDE_CONFIG_DIR` / `~/.gemini/antigravity/brain` when configured). **Last message** shows the latest user/assistant message time, including subagent files for Claude; click its heading to toggle oldest/newest first. Oldest first is the default. A `~` marks file update time used when a message timestamp is unavailable. Choose 7/30/90+ days or **Before date** (exclusive, at local midnight), and/or a **Year** (local calendar year of the last message, listed with counts), then optionally filter by provider, archive status or search. **Delete all matching (N)** applies the filters on the host and permanently deletes every match in one run, including rows beyond **Show more**; it first reads any message dates still loading (`N+` while they load). **Delete selected** immediately deletes only your selection. There is no extra confirmation step; a dialog follows the run and lists what was deleted and what was kept, with reasons. Deletion rechecks files and includes subagent payloads; a conversation with protected or newer-than-cutoff subagent history is kept instead of failing the whole run. Open conversations, queued messages and sessions updated within 10 minutes stay protected. Close other apps/terminals using these histories first. Codex archives are included; Claude Code has no native archive flag.
 
 Native deletion is permanent and prevents resuming those conversations. Their token counts stay in the usage dashboard, as do those of transcripts a CLI removed through its own retention; **Delete kept token history…** in the dashboard's data coverage notes removes them after a confirmation. Restore checkpoints are managed separately. Codex uses its native `thread/delete` API and requires a CLI that supports it. Early Codex rollouts (before `session_meta`, around September 2025) cannot be read by current Codex CLIs and are not in its thread index, so `thread/delete` rejects them as empty; AgentTandem deletes those files directly, only while Codex has no index entry for them, after the same file and protection checks; Claude uses the bundled SDK's `deleteSession`. Codex `.jsonl` and Zstandard `.jsonl.zst` transcripts are supported; compressed history is streamed in memory without unpacking it to disk. Reading Zstandard requires a VS Code extension host with Node 22.15 or newer. Errors and skipped entries remain visible. Linked, corrupt or unsupported transcript stores block deletion. No cleanup runs automatically. Developer validation: `npm run test:conversations:cleanup:live` uses an isolated native home without copying real history or credentials; append `-- --compressed` to test native deletion of compressed history.
 
