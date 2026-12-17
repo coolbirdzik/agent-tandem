@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.65] - 2026-12-17
+
 ### Added
 
 - **Antigravity** accounts display live quota windows and AI credits for the active sign-in using the official `agy usage --json` CLI, and retain cached quota for saved inactive accounts without polling inactive tokens.
@@ -678,7 +680,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.64...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.65...HEAD
+[0.1.65]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.64...v0.1.65
 [0.1.64]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.63...v0.1.64
 [0.1.63]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.62...v0.1.63
 [0.1.62]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.61...v0.1.62
