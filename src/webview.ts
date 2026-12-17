@@ -90,6 +90,7 @@ let revertPreviewRevision = '';
 const savedGroups = api.getState?.()?.collapsedReviewGroups;
 const collapsedReviewGroups = new Set<string>(Array.isArray(savedGroups) ? savedGroups.filter(item => typeof item === 'string').slice(-200) : []);
 let checkpointPreviewRevision = '';
+let appliedRevertKey = '';
 const chatInput = element<HTMLTextAreaElement>('chat-input');
 const chatProvider = element<HTMLSelectElement>('chat-provider');
 const chatAccess = element<HTMLSelectElement>('chat-access');
@@ -1055,7 +1056,7 @@ function render(state: ViewState) {
       title.id = 'checkpoint-preview-title'; title.tabIndex = -1; title.autofocus = true;
       heading.append(icon('history'), title);
       pane.append(heading, create('p', `${new Date(preview.createdAt).toLocaleString()} · ${preview.files.length} files will change`, 'meta'));
-      pane.append(create('p', preview.files.length ? 'Restore code to this saved point, including later edits to these files from any chat or editor. Your chat history stays available.' : 'Your code already matches this checkpoint.', 'checkpoint-description'));
+      pane.append(create('p', preview.files.length ? (preview.scoped ? 'Revert only the files touched from this turn onward. Unrelated manual edits stay untouched.' : 'Restore code to this saved point, including later edits to these files from any chat or editor. Your chat history stays available.') : 'Your code already matches this checkpoint.', 'checkpoint-description'));
       const files = create('div', undefined, 'checkpoint-files'); files.setAttribute('aria-label', 'Files affected by restore');
       let displayed = 0;
       const more = button('Show more files', () => appendFiles());
@@ -1269,7 +1270,24 @@ function render(state: ViewState) {
   }
   reconcileChildren(list, nextSections);
 
-  const revision = JSON.stringify([today, state.project, state.conversation?.conversation.key, state.conversation?.conversation.revision, state.conversation?.notice, state.conversation?.messages, state.conversation ? '' : !state.syncedAt && state.syncing, reviewDisabled, state.checkpoints, state.checkpointUndo]);
+  const activeRevert = state.sessionRevert && state.conversation && state.sessionRevert.conversationKey === state.conversation.conversation.key ? state.sessionRevert : undefined;
+  const nextRevertKey = activeRevert ? `${activeRevert.conversationKey}:${activeRevert.messageId}:${activeRevert.createdAt}` : '';
+  if (nextRevertKey !== appliedRevertKey) {
+    appliedRevertKey = nextRevertKey;
+    if (activeRevert && state.conversation?.conversation.id) {
+      const targetMessage = state.conversation.messages.find(message => message.id === activeRevert.messageId && message.role === 'user');
+      if (targetMessage) {
+        const previousDraft = edits.get(draftKey)?.previousDraft ?? chatInput.value;
+        const previousAttachments = edits.get(draftKey)?.previousAttachments ?? attachmentComposer.items;
+        edits.set(draftKey, { messageId: targetMessage.id, revision: state.conversation.conversation.revision, previousDraft, previousAttachments });
+        attachmentComposer.set(targetMessage.attachments ?? []);
+        chatInput.value = targetMessage.text; saveDraft(); composerControls(); chatInput.focus(); chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
+      }
+    } else if (!activeRevert && edits.has(draftKey)) {
+      cancelEdit();
+    }
+  }
+  const revision = JSON.stringify([today, state.project, state.conversation?.conversation.key, state.conversation?.conversation.revision, state.conversation?.notice, state.conversation?.messages, state.conversation ? '' : !state.syncedAt && state.syncing, reviewDisabled, state.checkpoints, state.checkpointUndo, activeRevert]);
   const chatChanged = revision !== conversationRevision;
   const sameConversation = !projectChanged && !!state.conversation && element('conversation').dataset.key === state.conversation.conversation.key;
   if (chatChanged) {
@@ -1286,13 +1304,16 @@ function render(state: ViewState) {
     } else {
       const provider = state.conversation.conversation.provider;
       const missingCheckpoint = !chatRunning && state.conversation.messages.some(message => message.role === 'user' && !state.checkpoints?.some(entry => entry.messageId === message.id));
-      const headingSignature = JSON.stringify([state.project, state.conversation.conversation.key, provider, state.conversation.conversation.title, state.conversation.messages.length, relativeTime(state.conversation.conversation.updatedAt), state.checkpointUndo, reviewDisabled, missingCheckpoint]);
+      const headingSignature = JSON.stringify([state.project, state.conversation.conversation.key, provider, state.conversation.conversation.title, state.conversation.messages.length, relativeTime(state.conversation.conversation.updatedAt), state.checkpointUndo, activeRevert, reviewDisabled, missingCheckpoint]);
       if (heading.dataset.signature !== headingSignature) {
         heading.dataset.signature = headingSignature; heading.replaceChildren();
         heading.append(providerBadge(provider));
         if (!sidebarNavigation) heading.append(create('h2', state.conversation.conversation.title));
         heading.append(create('div', `${state.conversation.messages.length} messages · ${relativeTime(state.conversation.conversation.updatedAt)}`, 'thread-meta'));
-        if (state.checkpointUndo) {
+        if (activeRevert) {
+          const redo = button('Redo', () => send('redoRevert'), reviewDisabled);
+          redo.classList.add('session-redo', 'checkpoint-undo'); redo.prepend(icon('redo')); redo.title = 'Restore the reverted messages and files'; redo.dataset.focusKey = 'redo-revert'; heading.append(redo);
+        } else if (state.checkpointUndo) {
           const undo = button('Undo restore', () => send('previewCheckpoint', { project: state.project!, id: state.checkpointUndo!.id }), reviewDisabled);
           undo.classList.add('checkpoint-undo'); undo.title = 'Preview code from before the last restore'; undo.dataset.focusKey = 'undo-checkpoint'; heading.append(undo);
         }
@@ -1303,7 +1324,9 @@ function render(state: ViewState) {
       }
       if (state.conversation.notice) nextMessages.push(create('p', state.conversation.notice, 'empty'));
       if (!state.conversation.messages.length) nextMessages.push(create('p', 'This session has no saved messages yet.', 'empty'));
-      for (const message of state.conversation.messages) {
+      const revertIndex = activeRevert ? state.conversation.messages.findIndex(message => message.id === activeRevert.messageId) : -1;
+      const visibleMessages = revertIndex >= 0 ? state.conversation.messages.slice(0, revertIndex) : state.conversation.messages;
+      for (const message of visibleMessages) {
         const checkpoint = state.checkpoints?.find(entry => entry.messageId === message.id);
         const signature = JSON.stringify([message, provider, state.project, state.conversation.conversation.id, reviewDisabled, checkpoint, state.chat?.requestId === message.id ? state.chat.phase : undefined]);
         const existing = existingMessages.get(message.id);
@@ -1361,15 +1384,32 @@ function render(state: ViewState) {
             restore.title = checkpoint ? `Restore code to before this message · ${new Date(checkpoint.createdAt).toLocaleString()}` : preparing ? 'Preparing checkpoint before the agent runs…' : 'No saved checkpoint for this message. Checkpoints exist for messages sent from AgentTandem and for messages sent from any chat while change tracking is on.';
             restore.setAttribute('aria-label', checkpoint ? 'Preview checkpoint before this message' : preparing ? 'Restore unavailable: preparing checkpoint' : 'Restore unavailable: no saved checkpoint for this message');
             restore.dataset.focusKey = `checkpoint:${message.id}`; restore.dataset.checkpointAvailable = String(!!checkpoint);
+            const revert = checkpoint && state.conversation.conversation.id
+              ? button('Revert', () => send('revertToMessage', { project: state.project!, id: checkpoint.id }), reviewDisabled)
+              : undefined;
+            if (revert) {
+              revert.className = 'message-revert'; revert.prepend(icon('discard'));
+              revert.title = 'Revert code & chat to before this message · puts prompt in composer';
+              revert.setAttribute('aria-label', 'Revert code and chat to before this message');
+              revert.dataset.focusKey = `revert:${message.id}`;
+            }
             const edit = button('', () => editMessage(message.id), reviewDisabled || !state.conversation.conversation.id);
             edit.className = 'icon-button message-edit'; edit.append(icon('edit')); edit.title = 'Edit and resend'; edit.setAttribute('aria-label', 'Edit and resend message'); edit.dataset.focusKey = `edit:${message.id}`;
             const actions = create('div', undefined, 'message-actions');
             if (time) actions.append(time);
-            actions.append(restore, edit);
+            actions.append(restore, ...(revert ? [revert] : []), edit);
             node.append(actions);
           }
         }
         nextMessages.push(node);
+      }
+      if (activeRevert) {
+        const banner = create('div', undefined, 'session-revert-banner');
+        const label = create('span', `Reverted ${activeRevert.revertedCount} ${activeRevert.revertedCount === 1 ? 'message' : 'messages'} (${activeRevert.scoped ? 'turn files only' : 'workspace'}) · Edit and send to branch, or Redo to restore.`);
+        const redo = button('Redo', () => send('redoRevert'), reviewDisabled);
+        redo.className = 'session-redo'; redo.prepend(icon('redo'));
+        banner.append(label, redo);
+        nextMessages.push(banner);
       }
       reconcileChildren(chat, transcriptRows(chat, nextMessages, today));
       for (const update of messageFolds.values()) update();

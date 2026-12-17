@@ -39,8 +39,8 @@ export async function reviewUncommittedPaths(project: string, head: string): Pro
   return new Set(stdout.split('\0').filter(Boolean));
 }
 
-/** Reviewable files (tracked or untracked, not ignored) at or below the given paths. Rejects outside a repository or on an old Git. */
-export async function reviewListedPaths(project: string, names: string[]): Promise<string[]> {
+/** Reviewable files (tracked or untracked, not ignored) at or below the given paths, with index OIDs for tracked regular files. */
+export async function reviewListedPaths(project: string, names: string[]): Promise<{ names: string[]; index: Map<string, string> }> {
   // `git ls-files` has no pathspec file option, so batches keep each command line well under the Windows limit.
   const batches: string[][] = [[]];
   let length = 0;
@@ -48,12 +48,18 @@ export async function reviewListedPaths(project: string, names: string[]): Promi
     if (length + name.length > 6000 && batches.at(-1)!.length) { batches.push([]); length = 0; }
     batches.at(-1)!.push(`:(literal)${name}`); length += name.length + 12;
   }
-  const listed = new Set<string>();
+  const listed = new Set<string>(), index = new Map<string, string>();
   for (const batch of batches) {
-    const { stdout } = await execute('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...batch], { ...options(project), env: { ...process.env, LC_ALL: 'C' } });
-    for (const name of stdout.split('\0')) if (name) listed.add(name);
+    const { stdout } = await execute('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--stage', '-z', '--', ...batch], { ...options(project), env: { ...process.env, LC_ALL: 'C' } });
+    for (const entry of stdout.split('\0')) {
+      if (!entry) continue;
+      const match = /^(\d{6}) ([a-f0-9]{40}|[a-f0-9]{64}) (\d)\t(.+)$/s.exec(entry);
+      const name = match ? match[4]! : entry;
+      listed.add(name);
+      if (match?.[3] === '0' && /^100(?:644|755)$/.test(match[1]!)) index.set(name, match[2]!);
+    }
   }
-  return [...listed];
+  return { names: [...listed], index };
 }
 
 /** Index blob IDs of regular files at or below `project`, by path relative to it. Undefined outside a repository. */

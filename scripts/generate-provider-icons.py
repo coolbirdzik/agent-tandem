@@ -4,8 +4,10 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.recordingPen import RecordingPen
+from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.svgLib.path import parse_path
@@ -37,22 +39,17 @@ def capsule(pen, start, end, radius):
 
 def glyph(provider, transform):
     svg = ET.parse(ROOT / 'media' / f'{provider}.svg').getroot()
-    target = TTGlyphPen(None)
-    pen = TransformPen(Cu2QuPen(target, max_err=0.25), transform)
+    recorded = RecordingPen()
+    pen = TransformPen(recorded, transform)
     for element in svg.iter('{http://www.w3.org/2000/svg}path'):
-        if provider != 'claude':
-            parse_path(element.attrib['d'], pen)
-        else:
-            lines = RecordingPen()
-            parse_path(element.attrib['d'], lines)
-            for operation, points in lines.value:
-                if operation == 'moveTo':
-                    current = points[0]
-                elif operation == 'lineTo':
-                    capsule(pen, current, points[0], 2.1 / 2)
-                    current = points[0]
-                elif operation != 'endPath':
-                    raise ValueError(f'Unsupported stroked SVG operation: {operation}')
+        parse_path(element.attrib['d'], pen)
+    area = AreaPen()
+    for op, args in recorded.value:
+        getattr(area, 'closePath' if op == 'endPath' else op)(*args)
+    target = TTGlyphPen(None)
+    qu = Cu2QuPen(target, max_err=0.25)
+    # TrueType outer contours must be clockwise (negative signed area in Y-up coordinates).
+    recorded.replay(ReverseContourPen(qu) if area.value > 0 else qu)
     return target.glyph()
 
 
@@ -121,12 +118,13 @@ QUOTA_GLYPHS.update({f'quota-window-{label}': (0xE030 + index, glyph(f'quota-{la
 
 
 font = FontBuilder(1024, isTTF=True)
-names = ['.notdef', 'codex', 'claude', *QUOTA_GLYPHS]
+names = ['.notdef', 'codex', 'claude', 'gemini', *QUOTA_GLYPHS]
 font.setupGlyphOrder(names)
-font.setupCharacterMap({0xE001: 'codex', 0xE002: 'claude', **{code: name for name, (code, _, _) in QUOTA_GLYPHS.items()}})
+font.setupCharacterMap({0xE001: 'codex', 0xE002: 'claude', 0xE003: 'gemini', **{code: name for name, (code, _, _) in QUOTA_GLYPHS.items()}})
 status_transform = (40, 0, 0, -40, 32, 992)
 font.setupGlyf({'.notdef': TTGlyphPen(None).glyph(), 'codex': glyph('codex', status_transform),
                 'claude': glyph('claude', status_transform),
+                'gemini': glyph('gemini', status_transform),
                 **{name: outline for name, (_, outline, _) in QUOTA_GLYPHS.items()}})
 # Quota meters keep their drawn side bearings; provider logos keep their original metrics.
 font.setupHorizontalMetrics({name: (QUOTA_GLYPHS[name][2], font.font['glyf'][name].xMin) if name in QUOTA_GLYPHS else (1024, 0) for name in names})
@@ -144,7 +142,7 @@ def save_font(font, family, identifier, filename):
     font.save(ROOT / 'media' / filename)
 
 
-save_font(font, 'AgentTandem Providers', 'AgentTandemProviders-Regular', 'status-bar-icons-filled.ttf')
+save_font(font, 'AgentTandem Providers v2', 'AgentTandemProvidersV2-Regular', 'status-bar-icons-v2.ttf')
 
 # Conversation rows use a 12px drawing area aligned toward the label to match file icon spacing.
 row_transform = (32, 0, 0, -32, 256, 896)

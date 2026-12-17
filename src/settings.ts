@@ -12,7 +12,7 @@ import { UNKNOWN_ACCOUNT, usageAccount, usageAccountLabel, type UsageAccount } f
 import { apiActivityBreakdown } from './core/api-token-activity';
 import { quotaBurnDown, quotaPace, quotaTicks, quotaWindowDuration } from './core/quota-pace';
 import { bankedResetDetails } from './core/banked-resets';
-import { compactCountdown, quotaGlyphCharacter, quotaStatuses, resetClock } from './core/quota-status';
+import { PROVIDER_GLYPHS, compactCountdown, quotaGlyphCharacter, quotaStatuses, resetClock } from './core/quota-status';
 import { accountDisplayProfile, accountHeading } from './core/account-display';
 import { sameAccountIdentity } from './core/account-identity';
 import { quotaAccountHoverHtml } from './core/quota-account-hover';
@@ -701,6 +701,7 @@ function renderStatusBarPreview() {
     const item = node('span', undefined, 'status-bar-preview-item');
     const icon = isChatAccount(value.provider) || value.provider === 'Claude Desktop'
       ? providerIcon(value.provider === 'Codex' ? 'Codex' : 'Claude')
+      : value.provider === 'Antigravity' ? node('span', String.fromCodePoint(PROVIDER_GLYPHS.gemini), 'status-bar-glyph')
       : node('span', undefined, `codicon codicon-${value.icon}`);
     icon.setAttribute('aria-hidden', 'true'); item.append(icon);
     item.dataset.hoverHint = value.provider; item.tabIndex = 0;

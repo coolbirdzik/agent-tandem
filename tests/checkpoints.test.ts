@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, readFile, writeFile, unlink, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, unlink, rm, symlink, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -125,5 +125,62 @@ describe('Per-message checkpoints', () => {
     const fresh = await f.reviews.prepareCheckpoint(f.project, target); await f.reviews.restoreCheckpoint(f.project, fresh);
     const matching = await f.reviews.prepareCheckpoint(f.project, target), backup = vi.fn();
     expect(matching.files).toEqual([]); await f.reviews.restoreCheckpoint(f.project, matching, backup); expect(backup).not.toHaveBeenCalled();
+  });
+  it('supports turn-scoped revert preserving unrelated manual edits, pruning empty dirs, and keeping Review clean', async () => {
+    const f = await fixture();
+    const before1 = await f.capture('r1');
+    const cp1 = await f.checkpoints.record(f.project, 'Codex:chat', ['turn 1'], before1);
+    await mkdir(path.join(f.project, 'nested/deep'), { recursive: true });
+    await f.set('nested/deep/added.ts', 'turn 1 added\n');
+    await f.set('source.ts', 'turn 1 edit\n');
+    await f.reviews.finish(f.project, 'r1');
+    const touched1 = f.reviews.consumeTurnTouched('r1')!;
+    expect(touched1).toEqual(['nested/deep/added.ts', 'source.ts']);
+    await f.checkpoints.recordTouched(f.project, cp1, touched1);
+
+    // Unrelated manual edit made outside the turn must stay untouched on scoped revert.
+    await f.set('manual.md', 'my manual notes\n');
+
+    const scope = await f.checkpoints.touchedFrom(f.project, cp1);
+    expect(scope).toEqual(['nested/deep/added.ts', 'source.ts']);
+    const plan = await f.reviews.prepareCheckpoint(f.project, before1, { paths: scope });
+    expect(plan.files.map(file => file.path)).toEqual(['nested/deep/added.ts', 'source.ts']);
+
+    // Even if an unrelated file changes after preview, scoped restore still succeeds.
+    await f.set('manual.md', 'my updated manual notes\n');
+    const restored = await f.reviews.restoreCheckpoint(f.project, plan, async snapshot => {
+      await f.checkpoints.saveUndo(f.project, snapshot, scope);
+    }, { skipReviewPending: true });
+
+    expect((await f.get('source.ts')).toString()).toBe('\ufeffuser work\r\n');
+    expect((await f.get('manual.md')).toString()).toBe('my updated manual notes\n');
+    await expect(f.get('nested/deep/added.ts')).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(path.join(f.project, 'nested'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // Reverted pending files matching baseline are cleared cleanly instead of adding synthetic review diffs.
+    expect(restored.files).toEqual([]);
+
+    // Redo restores the turn changes while keeping manual edits intact, then clearUndo frees backup.
+    const undo = await f.checkpoints.undo(f.project);
+    expect(undo?.touched).toEqual(['nested/deep/added.ts', 'source.ts']);
+    const undoSnap = (await f.checkpoints.get(f.project, undo!.id)).snapshot;
+    const redoPlan = await f.reviews.prepareCheckpoint(f.project, undoSnap, { paths: undo!.touched });
+    await f.reviews.restoreCheckpoint(f.project, redoPlan, undefined, { skipReviewPending: true });
+    expect((await f.get('source.ts')).toString()).toBe('turn 1 edit\n');
+    expect((await f.get('nested/deep/added.ts')).toString()).toBe('turn 1 added\n');
+    expect((await f.get('manual.md')).toString()).toBe('my updated manual notes\n');
+    await f.checkpoints.clearUndo(f.project);
+    expect(await f.checkpoints.undo(f.project)).toBeUndefined();
+  });
+  it('compresses compressible blobs transparently on disk and verifies integrity on read', async () => {
+    const f = await fixture();
+    const text = 'export function hello() {\n  return "world";\n}\n'.repeat(400);
+    const hash = await f.reviews.history.putBlob(Buffer.from(text, 'utf8'));
+    const storedSize = (await lstat(path.join(f.reviews.history.directory, 'blobs', hash))).size;
+    expect(storedSize).toBeLessThan(Buffer.byteLength(text) * 0.15);
+    expect((await f.reviews.history.readBlob(hash)).toString('utf8')).toBe(text);
+    expect((await f.reviews.history.inspectBlob(hash)).text).toBe(text);
+    const copied = path.join(f.root, 'copied.ts');
+    await f.reviews.history.copyBlob(hash, copied);
+    expect(await readFile(copied, 'utf8')).toBe(text);
   });
 });

@@ -8,6 +8,16 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- OpenCode-style one-click **Revert** and **Redo** on user messages with saved checkpoints: reverting a message restores only the files touched from that turn onward (leaving unrelated manual edits untouched), hides later messages in the chat, prefills the reverted prompt into the composer to branch on send, and provides one-click **Redo** until a new message is sent.
+
+### Changed
+
+- Snapshot storage transparently compresses compressible blobs on disk with gzip (with SHA-256 verification and full backward compatibility) and reuses Git-index references during incremental captures to reduce disk usage.
+- Checkpoint restores and file reverts prune newly created empty parent directories and reconcile pending review cleanly without creating synthetic pending diffs during OpenCode-style message reverts.
+- Updated the **Claude** and **Gemini / Antigravity** status bar, hover, and conversation icons (`media/claude.svg`, `media/gemini.svg`, `agent-tandem-claude`, and `agent-tandem-gemini`) to use the official Claude starburst and 4-point Gemini star marks.
+
 ## [0.1.66] - 2026-12-17
 
 ### Added

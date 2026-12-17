@@ -10,7 +10,7 @@ const report = path.join(runtime, 'report.json');
 const light = process.argv.includes('--light'), suffix = light ? '-light' : '';
 await mkdir(fixture, { recursive: true }); await mkdir(path.join(profile, 'User'), { recursive: true }); await mkdir(path.join(root, 'artifacts'), { recursive: true });
 const manifest = JSON.parse(await readFile('package.json', 'utf8'));
-await mkdir(path.join(fixture, 'media'), { recursive: true }); await copyFile('media/status-bar-icons-filled.ttf', path.join(fixture, 'media', 'status-bar-icons-filled.ttf'));
+await mkdir(path.join(fixture, 'media'), { recursive: true }); await copyFile('media/status-bar-icons-v2.ttf', path.join(fixture, 'media', 'status-bar-icons-v2.ttf'));
 await writeFile(path.join(fixture, 'package.json'), JSON.stringify({ name: 'quota-hover-fixture', publisher: 'agent-tandem-tests', version: '1.0.0', engines: { vscode: '^1.100.0' }, enabledApiProposals: ['statusBarItemTooltip'], main: './main.cjs', activationEvents: ['onStartupFinished'], contributes: { icons: manifest.contributes.icons } }));
 await writeFile(path.join(profile, 'User', 'settings.json'), JSON.stringify({ 'window.restoreWindows': 'none', 'workbench.startupEditor': 'none', 'window.zoomLevel': 0, 'workbench.colorTheme': light ? 'Default Light Modern' : 'Default Dark Modern', 'extensions.autoCheckUpdates': false, 'agentTandem.statusBarProviders': 'codex', 'agentTandem.statusBarFields': ['quota'] }));
 await build({ entryPoints: ['tests/extension/quota-hover.ts'], outfile: path.join(fixture, 'main.cjs'), bundle: true, platform: 'node', format: 'cjs', external: ['vscode'] });

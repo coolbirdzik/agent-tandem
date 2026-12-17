@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, writeFile, utimes, rm, lstat, symlink, readdir, link, unlink } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { StorageManager, storageView, VIEW_PLAN_FILES, type StorageProgress } from '../src/core/storage';
@@ -129,7 +129,7 @@ describe('Snapshot storage management', () => {
     await expect(f.reviews.history.readBlob(oldBlob)).rejects.toThrow();
   });
   it('cleans all review history and stops tracking without touching pending changes or demo leftovers', async () => {
-    const f = await fixture(); await writeFile(path.join(f.project, 'large.bin'), Buffer.alloc(5000, 42));
+    const f = await fixture(); await writeFile(path.join(f.project, 'large.bin'), randomBytes(5500));
     await f.reviews.initializeExternalTracking(f.project); await f.reviews.begin(f.project, 'pending');
     const before = await f.reviews.checkpointBefore(f.project, 'pending');
     const checkpoint = await f.checkpoints.record(f.project, 'Codex:pending', ['message'], before); await f.checkpoints.saveUndo(f.project, before);
@@ -282,7 +282,7 @@ describe('Snapshot storage management', () => {
     expect((await f.manager.previewKindCleanup(['tracking'])).kinds).toEqual(['tracking']);
   });
   it('shows a tracking baseline and its timeline restore points as one history that frees their shared space', async () => {
-    const f = await fixture(); await writeFile(path.join(f.project, 'large.bin'), Buffer.alloc(50_000, 7));
+    const f = await fixture(); await writeFile(path.join(f.project, 'large.bin'), randomBytes(52_000));
     await f.reviews.initializeExternalTracking(f.project);
     const reviewFile = (await readdir(path.join(f.root, 'reviews'))).find(name => name.endsWith('.json'))!;
     const external = async () => JSON.parse(await readFile(path.join(f.root, 'reviews', reviewFile), 'utf8')).external as string;
@@ -557,10 +557,10 @@ describe('Automatic review cleanup', () => {
   });
   it('keeps data under the size limit by removing the oldest restore points first', async () => {
     const f = await fixture(), history = f.reviews.history;
-    await writeFile(path.join(f.project, 'shared.ts'), 'shared '.repeat(4000));
+    await writeFile(path.join(f.project, 'shared.ts'), randomBytes(16_000));
     const points: { id: string; blob: string }[] = [];
     for (let index = 0; index < 4; index++) {
-      await writeFile(path.join(f.project, 'source.ts'), `version ${index} `.repeat(3000));
+      await writeFile(path.join(f.project, 'source.ts'), randomBytes(12_000));
       const snapshot = await history.capture(f.project);
       await f.checkpoints.record(f.project, 'Codex:chat', Array.from({ length: index + 1 }, (_, n) => `message ${n}`), snapshot.id);
       points.push({ id: snapshot.id, blob: snapshot.files['source.ts']! });

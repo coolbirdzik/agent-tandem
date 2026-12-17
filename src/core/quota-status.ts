@@ -18,9 +18,10 @@ function quotaProgress(remaining: number) {
   const full = Math.floor(steps / 8), partial = '▏▎▍▌▋▊▉'[steps % 8 - 1] ?? '';
   return `${('█'.repeat(full) + partial).padEnd(5, '░')} ${Math.round(remaining * 10) / 10}%`;
 }
-/** Ring and column product icons in media/status-bar-icons-filled.ttf, one glyph per eighth of remaining quota. */
+/** Ring and column product icons in media/status-bar-icons-v2.ttf, one glyph per eighth of remaining quota. */
 export const QUOTA_GLYPHS = { ring: 0xE010, level: 0xE020 } as const;
 export const QUOTA_WINDOW_GLYPHS = { '5h': 0xE030, '7d': 0xE031 } as const;
+export const PROVIDER_GLYPHS = { codex: 0xE001, claude: 0xE002, gemini: 0xE003 } as const;
 /** Only known quota-window names become icons; provider-specific names stay readable. */
 export function quotaWindowIcon(label: string) {
   return Object.hasOwn(QUOTA_WINDOW_GLYPHS, label) ? `$(agent-tandem-quota-window-${label})` : undefined;
@@ -111,7 +112,7 @@ export function quotaStatus(state: QuotaState, options: Partial<StatusBarPrefere
     if (field === 'account') parts.push(account?.email || account?.method || 'Account —');
     if (field === 'plan') parts.push(account?.plan || 'Plan —');
   }
-  const icon = provider === 'Codex' ? 'agent-tandem-codex' : provider === 'Claude' || provider === 'Claude Desktop' ? 'agent-tandem-claude' : provider === 'Antigravity' ? 'sparkle' : 'symbol-event';
+  const icon = provider === 'Codex' ? 'agent-tandem-codex' : provider === 'Claude' || provider === 'Claude Desktop' ? 'agent-tandem-claude' : provider === 'Antigravity' ? 'agent-tandem-gemini' : 'symbol-event';
   const label = preferences.style === 'icons' ? '' : parts.join(' · ');
   const text = `$(${icon})${label ? ` ${label}` : ''}`;
   const details = windows.map(window => `${window.label}: ${Math.round(Math.max(0, 100 - window.usedPercent) * 10) / 10}% remaining${window.resetsAt ? ` · ${resetSummary(window.resetsAt, now)}` : ''}`).join('\n');

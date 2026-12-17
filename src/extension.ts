@@ -223,7 +223,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     for (const job of accountJobs.values()) job.abort.abort(); accountJobs.clear(); state.accounts = {};
     state.conversations = []; state.conversation = undefined; state.changePreview = undefined;
     state.review = undefined; state.reviewPreview = undefined; state.revertPreview = undefined; state.reviewBusy = false;
-    state.checkpoints = []; state.checkpointPreview = undefined; state.checkpointUndo = undefined; checkpointPlan = undefined;
+    state.checkpoints = []; state.checkpointPreview = undefined; state.checkpointUndo = undefined; state.sessionRevert = undefined; checkpointPlan = undefined;
     state.syncErrors = []; state.syncedAt = undefined; state.error = undefined;
     generation++; selectionGeneration++; uiGeneration++;
     if (savedSelection.project !== state.project) selectedConversationKey = undefined;
@@ -1600,7 +1600,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }
     content.messages.push({ id: request.requestId, role: 'user', text: request.text, timestamp: new Date().toISOString(), ...(request.attachments?.length ? { attachments: request.attachments } : {}) });
     const draftCheckpointKey = content.conversation.key;
-    let checkpointRecorded = false, checkpointBinding: Promise<void> = Promise.resolve();
+    let checkpointRecorded = false, checkpointId: string | undefined, checkpointBinding: Promise<void> = Promise.resolve();
+    if (state.sessionRevert) {
+      state.sessionRevert = undefined;
+      state.checkpointUndo = undefined;
+      void checkpoints.clearUndo(request.project).catch(report);
+    }
     state.checkpoints = []; state.checkpointPreview = undefined; checkpointPlan = undefined;
     liveConversation = content; state.conversation = content; composingNew = false; selectionGeneration++;
     state.accessModes = { ...(state.accessModes ?? defaultAccessModes()), [request.provider]: mode };
@@ -1679,7 +1684,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       await Promise.all([accessStore.save(request.project, request.provider, mode), modelStore.save(request.project, request.provider, model), effortStore.save(request.project, request.provider, model, reasoningEffort), ...(speed.fastMode !== undefined ? [fastModeStore.save(request.project, speed.fastMode)] : [])]);
       activeReviewProjects.add(request.project);
       const review = await reviews.begin(request.project, request.requestId, abort.signal, { key: content.conversation.key, id: content.conversation.id, provider: request.provider, title: content.conversation.title });
-      await checkpoints.record(request.project, draftCheckpointKey, content.messages.filter(message => message.role === 'user').map(message => message.text), await reviews.checkpointBefore(request.project, request.requestId), originalContent?.conversation.key, content.conversation.title);
+      checkpointId = await checkpoints.record(request.project, draftCheckpointKey, content.messages.filter(message => message.role === 'user').map(message => message.text), await reviews.checkpointBefore(request.project, request.requestId), originalContent?.conversation.key, content.conversation.title);
       checkpointRecorded = true;
       const savedCheckpoints = await checkpoints.list(request.project, content);
       if (current() && state.conversation === content) state.checkpoints = savedCheckpoints;
@@ -1704,6 +1709,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         try {
           await checkpointBinding;
           const review = await reviews.finish(request.project, request.requestId);
+          const touched = reviews.consumeTurnTouched(request.requestId);
+          if (checkpointId && touched) await checkpoints.recordTouched(request.project, checkpointId, touched).catch(report);
           if (!disposed && state.project === request.project) { state.review = review; state.reviewPreview = undefined; update(); }
         } catch (error) {
           if (current()) state.chat!.status = 'failed';
@@ -1951,10 +1958,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       const undo = await checkpoints.undo(request.project);
       if (!available.some(entry => entry.id === request.id) && undo?.id !== request.id) throw new Error('This checkpoint does not belong to the selected conversation.');
       const saved = await checkpoints.get(request.project, request.id);
-      const plan = await reviews.prepareCheckpoint(request.project, saved.snapshot);
+      const touched = saved.undo ? saved.touched : await checkpoints.touchedFrom(request.project, request.id);
+      const plan = await reviews.prepareCheckpoint(request.project, saved.snapshot, touched ? { paths: touched } : undefined);
+      const match = available.find(entry => entry.id === request.id);
       if (!disposed && state.project === request.project && key === state.conversation?.conversation.key && version === uiGeneration) {
         const token = randomUUID(); checkpointPlan = { project: request.project, key, id: request.id, token, plan };
-        state.checkpointPreview = { id: request.id, token, files: plan.files, createdAt: saved.createdAt, undo: !!saved.undo }; state.screen = 'conversations';
+        state.checkpointPreview = { id: request.id, token, files: plan.files, createdAt: saved.createdAt, undo: !!saved.undo, ...(touched ? { scoped: true } : {}), ...(match ? { messageId: match.messageId } : {}) }; state.screen = 'conversations';
       }
     } finally { reviewing = false; state.reviewBusy = false; update(); }
   });
@@ -1962,17 +1971,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   register('agentTandem.restoreCheckpoint', async value => {
     const request = checkpointRequest(value), selected = checkpointPlan;
     if (!selected || selected.project !== request.project || selected.id !== request.id || selected.token !== request.token || selected.key !== state.conversation?.conversation.key) throw new Error('Preview this checkpoint again before restoring.');
-    const dirty = vscode.workspace.textDocuments.find(document => document.isDirty && document.uri.scheme === 'file' && belongsToProject(path.dirname(document.uri.fsPath), request.project));
+    const dirty = vscode.workspace.textDocuments.find(document => document.isDirty && document.uri.scheme === 'file' && (selected.plan.paths
+      ? selected.plan.paths.some(file => vscode.Uri.joinPath(vscode.Uri.file(request.project), file).toString().toLowerCase() === document.uri.toString().toLowerCase())
+      : belongsToProject(path.dirname(document.uri.fsPath), request.project)));
     if (dirty) throw new Error(`Save ${path.basename(dirty.uri.fsPath)} before restoring. Your unsaved edits were kept.`);
     reviewing = true; state.reviewBusy = true; state.error = undefined; update();
     try {
       const review = await reviews.restoreCheckpoint(request.project, selected.plan, async snapshot => {
-        const undo = await checkpoints.saveUndo(request.project, snapshot);
+        const undo = await checkpoints.saveUndo(request.project, snapshot, selected.plan.paths);
         if (!disposed && state.project === request.project) state.checkpointUndo = undo;
       });
       if (!disposed && state.project === request.project) {
         state.review = review; state.reviewPreview = undefined; state.checkpointPreview = undefined; checkpointPlan = undefined;
-        if (state.conversation) state.conversation.notice = 'Code restored to the checkpoint. Chat history was kept; edit and resend a message to start a new branch.';
+        if (state.conversation) state.conversation.notice = selected.plan.paths
+          ? 'Reverted files from this turn onward. Chat history was kept; edit and resend a message to start a new branch.'
+          : 'Code restored to the checkpoint. Chat history was kept; edit and resend a message to start a new branch.';
       }
     } catch (error) {
       // Any partial writes are journalled and remain reviewable; the pre-restore backup is retained.
@@ -1980,6 +1993,83 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     } finally {
       reviewing = false;
       if (!disposed && state.project === request.project) { state.reviewBusy = false; await refreshReview(request.project); update(); }
+    }
+  });
+  register('agentTandem.revertToMessage', async value => {
+    const request = checkpointRequest(value);
+    const conversation = state.conversation;
+    if (!conversation) throw new Error('Open a conversation before reverting.');
+    const available = await checkpoints.list(request.project, conversation);
+    const match = available.find(entry => entry.id === request.id);
+    if (!match) throw new Error('This checkpoint does not belong to the selected conversation.');
+    const saved = await checkpoints.get(request.project, request.id);
+    const touched = await checkpoints.touchedFrom(request.project, request.id);
+    const dirty = vscode.workspace.textDocuments.find(document => document.isDirty && document.uri.scheme === 'file' && (touched
+      ? touched.some(file => vscode.Uri.joinPath(vscode.Uri.file(request.project), file).toString().toLowerCase() === document.uri.toString().toLowerCase())
+      : belongsToProject(path.dirname(document.uri.fsPath), request.project)));
+    if (dirty) throw new Error(`Save ${path.basename(dirty.uri.fsPath)} before reverting. Your unsaved edits were kept.`);
+    const msgIndex = conversation.messages.findIndex(message => message.id === match.messageId);
+    const revertedCount = msgIndex >= 0 ? conversation.messages.length - msgIndex : 1;
+    reviewing = true; state.reviewBusy = true; state.error = undefined; update();
+    try {
+      const plan = await reviews.prepareCheckpoint(request.project, saved.snapshot, touched ? { paths: touched } : undefined);
+      const existingUndo = state.sessionRevert?.conversationKey === conversation.conversation.key ? state.sessionRevert.undoId : undefined;
+      let undoId = existingUndo;
+      let review = state.review;
+      if (plan.files.length) {
+        review = await reviews.restoreCheckpoint(request.project, plan, async snapshot => {
+          if (!undoId) {
+            const undo = await checkpoints.saveUndo(request.project, snapshot, touched);
+            undoId = undo.id;
+            if (!disposed && state.project === request.project) state.checkpointUndo = undo;
+          }
+        }, { skipReviewPending: true });
+      } else if (!undoId) {
+        const undo = await checkpoints.saveUndo(request.project, plan.current, touched);
+        undoId = undo.id;
+        if (!disposed && state.project === request.project) state.checkpointUndo = undo;
+      }
+      if (!disposed && state.project === request.project && state.conversation?.conversation.key === conversation.conversation.key) {
+        if (review) state.review = review;
+        state.reviewPreview = undefined; state.checkpointPreview = undefined; checkpointPlan = undefined;
+        state.sessionRevert = {
+          conversationKey: conversation.conversation.key,
+          messageId: match.messageId,
+          checkpointId: request.id,
+          undoId: undoId!,
+          revertedCount,
+          scoped: !!touched,
+          createdAt: Date.now(),
+        };
+      }
+    } finally {
+      reviewing = false;
+      if (!disposed && state.project === request.project) { state.reviewBusy = false; await refreshReview(request.project); update(); }
+    }
+  });
+  register('agentTandem.redoRevert', async () => {
+    const project = state.project, active = state.sessionRevert;
+    if (!project || !active || active.conversationKey !== state.conversation?.conversation.key) throw new Error('There is no reverted state to redo.');
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before redoing a revert.');
+    if (chatAbort || reviewing || cliManaging || state.running) throw new Error('Wait for the active operation to finish before redoing.');
+    const saved = await checkpoints.get(project, active.undoId);
+    const touched = saved.touched;
+    const dirty = vscode.workspace.textDocuments.find(document => document.isDirty && document.uri.scheme === 'file' && (touched
+      ? touched.some(file => vscode.Uri.joinPath(vscode.Uri.file(project), file).toString().toLowerCase() === document.uri.toString().toLowerCase())
+      : belongsToProject(path.dirname(document.uri.fsPath), project)));
+    if (dirty) throw new Error(`Save ${path.basename(dirty.uri.fsPath)} before redoing. Your unsaved edits were kept.`);
+    reviewing = true; state.reviewBusy = true; state.error = undefined; update();
+    try {
+      const plan = await reviews.prepareCheckpoint(project, saved.snapshot, touched ? { paths: touched } : undefined);
+      const review = plan.files.length ? await reviews.restoreCheckpoint(project, plan, undefined, { skipReviewPending: true }) : state.review;
+      await checkpoints.clearUndo(project);
+      if (!disposed && state.project === project) {
+        if (review) state.review = review;
+        state.sessionRevert = undefined; state.checkpointUndo = undefined; state.checkpointPreview = undefined; checkpointPlan = undefined;
+      }
+    } finally {
+      reviewing = false;
+      if (!disposed && state.project === project) { state.reviewBusy = false; await refreshReview(project); update(); }
     }
   });
   register('agentTandem.showSection', async screen => {

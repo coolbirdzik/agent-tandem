@@ -83,4 +83,13 @@ export interface ViewState {
   checkpoints?: import('./checkpoints').MessageCheckpoint[];
   checkpointPreview?: import('./checkpoints').CheckpointPreview;
   checkpointUndo?: { id: string; createdAt: number };
+  sessionRevert?: {
+    conversationKey: string;
+    messageId: string;
+    checkpointId: string;
+    undoId: string;
+    revertedCount: number;
+    scoped: boolean;
+    createdAt: number;
+  };
 }

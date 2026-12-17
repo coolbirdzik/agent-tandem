@@ -3,9 +3,9 @@ import { mkdir, readFile, writeFile, rename, readdir, lstat, realpath, unlink, l
 import path from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { FileChange, Manifest, Session, Snapshot } from './types';
-import { streamFile } from './blob';
+import { decodeBlobBytes, encodeBlobBytes, streamBlob, streamFile, streamWriteBlob } from './blob';
 import { withStorageLock } from './storage-lock';
-import { gitRefOfFile, gitRefPattern, readGitRefs } from './git-refs';
+import { gitRefOf, gitRefOfFile, gitRefPattern, readGitRefs } from './git-refs';
 
 /** A manifest as stored: complete, or the difference from a complete `base`. */
 interface StoredManifest { id: string; files: Manifest; base?: string; removed?: string[]; refs: Record<string, string>; repo?: string }
@@ -79,7 +79,7 @@ export class HistoryStore {
     // Publish only complete bytes; a crash cannot leave a partially written hash path.
     const temporary = path.join(directory, `${randomUUID()}.tmp`);
     try {
-      await writeFile(temporary, bytes, { flag: 'wx' });
+      await writeFile(temporary, encodeBlobBytes(bytes), { flag: 'wx' });
       await link(temporary, path.join(directory, hash)).catch(async error => {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         await this.readBlob(hash); // Never silently reuse a corrupt existing blob.
@@ -119,7 +119,7 @@ export class HistoryStore {
         };
         // Verified bytes publish atomically under their hash; a crash leaves only a temporary file.
         const publish = async (hash: string, file: string, bytes?: Buffer) => {
-          try { if (bytes) await writeFile(file, bytes, { flag: 'wx' }); await rename(file, path.join(directory, hash)); }
+          try { if (bytes) await writeFile(file, encodeBlobBytes(bytes), { flag: 'wx' }); await rename(file, path.join(directory, hash)); }
           catch (error) { if (!await this.hasBlob(hash)) failure ??= error; }
         };
         try {
@@ -167,17 +167,25 @@ export class HistoryStore {
   /** The ref spec under which `oid` rebuilds the stored blob exactly, if any. */
   async gitRefForBlob(hash: string, oid: string): Promise<string | undefined> {
     assertHash(hash);
-    const result = await gitRefOfFile(path.join(this.directory, 'blobs', hash), oid);
-    if (result.hash !== hash) throw new Error('Snapshot blob is corrupt.');
-    return result.ref;
+    const file = path.join(this.directory, 'blobs', hash);
+    const info = await lstat(file);
+    if (info.size <= 16 * 1024 * 1024) {
+      const bytes = decodeBlobBytes(await readFile(file), hash);
+      return gitRefOf(bytes, oid);
+    }
+    const temporary = path.join(this.directory, 'blobs', `${randomUUID()}.ref-tmp`);
+    try {
+      await streamBlob(file, hash, { target: temporary });
+      const result = await gitRefOfFile(temporary, oid);
+      if (result.hash !== hash) throw new Error('Snapshot blob is corrupt.');
+      return result.ref;
+    } finally { await unlink(temporary).catch(() => undefined); }
   }
 
   async readBlob(hash: string): Promise<Buffer> {
     assertHash(hash);
     await this.ensureBlob(hash);
-    const bytes = await readFile(path.join(this.directory, 'blobs', hash));
-    if (hashBytes(bytes) !== hash) throw new Error('Snapshot blob is corrupt.');
-    return bytes;
+    return decodeBlobBytes(await readFile(path.join(this.directory, 'blobs', hash)), hash);
   }
 
   /** Review snapshots can exceed the demo quota; stream large files to disk. */
@@ -196,7 +204,7 @@ export class HistoryStore {
     if (await this.hasBlob(probe.hash)) { await this.inspectBlob(probe.hash); return probe.hash; }
     const temporary = path.join(directory, `${randomUUID()}.tmp`);
     try {
-      const { hash } = await streamFile(file, { target: temporary, signal });
+      const { hash } = await streamWriteBlob(file, temporary, signal);
       if (hash !== probe.hash) throw new Error(`File changed while preparing review: ${file}`);
       await link(temporary, path.join(directory, hash)).catch(async error => {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
@@ -211,7 +219,7 @@ export class HistoryStore {
     await this.ensureBlob(hash);
     const chunks: Buffer[] = []; let length = 0, binary = false, utf16 = false;
     let decoder: TextDecoder | undefined;
-    const result = await streamFile(path.join(this.directory, 'blobs', hash), { expectedHash: hash, chunk(bytes) {
+    const result = await streamBlob(path.join(this.directory, 'blobs', hash), hash, { chunk(bytes) {
       if (!decoder) {
         utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
         decoder = new TextDecoder(utf16 ? (bytes[0] === 0xff ? 'utf-16le' : 'utf-16be') : 'utf-8', { fatal: true, ignoreBOM: !utf16 });
@@ -234,7 +242,7 @@ export class HistoryStore {
   async copyBlob(hash: string, target: string): Promise<void> {
     assertHash(hash);
     await this.ensureBlob(hash);
-    await streamFile(path.join(this.directory, 'blobs', hash), { target, expectedHash: hash });
+    await streamBlob(path.join(this.directory, 'blobs', hash), hash, { target });
   }
 
   async capture(root: string): Promise<Snapshot> {

@@ -5,9 +5,9 @@ import type { ConversationContent } from '../providers/conversations';
 import type { ReviewFile } from './review';
 import { withStorageLock } from './storage-lock';
 
-export interface MessageCheckpoint { id: string; messageId: string; createdAt: number }
-export interface CheckpointPreview { id: string; token: string; files: ReviewFile[]; createdAt: number; undo: boolean }
-interface SavedCheckpoint { id: string; key: string; prefix: string[]; snapshot: string; createdAt: number; undo?: boolean; title?: string; end?: number }
+export interface MessageCheckpoint { id: string; messageId: string; createdAt: number; scoped?: boolean }
+export interface CheckpointPreview { id: string; token: string; files: ReviewFile[]; createdAt: number; undo: boolean; scoped?: boolean; messageId?: string }
+interface SavedCheckpoint { id: string; key: string; prefix: string[]; snapshot: string; createdAt: number; undo?: boolean; title?: string; end?: number; touched?: string[] }
 /**
  * Change tracking timeline: workspace states saved by tracking, each recorded once its capture finished. A message sent
  * outside AgentTandem restores to the latest state saved at or before it. `end` closes a point when tracking stopped.
@@ -47,7 +47,7 @@ export class CheckpointStore {
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
     if (!Array.isArray(value)) throw new Error('Invalid checkpoint history.');
     for (const entry of value) {
-      if (!entry || !uuid.test(entry.id) || !uuid.test(entry.snapshot) || typeof entry.key !== 'string' || !Array.isArray(entry.prefix) || !entry.prefix.every((hash: unknown) => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)) || !Number.isFinite(entry.createdAt) || (entry.undo !== undefined && typeof entry.undo !== 'boolean') || (entry.end !== undefined && !Number.isFinite(entry.end))) throw new Error('Invalid checkpoint record.');
+      if (!entry || !uuid.test(entry.id) || !uuid.test(entry.snapshot) || typeof entry.key !== 'string' || !Array.isArray(entry.prefix) || !entry.prefix.every((hash: unknown) => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)) || !Number.isFinite(entry.createdAt) || (entry.undo !== undefined && typeof entry.undo !== 'boolean') || (entry.end !== undefined && !Number.isFinite(entry.end)) || (entry.touched !== undefined && (!Array.isArray(entry.touched) || !entry.touched.every((name: unknown) => typeof name === 'string')))) throw new Error('Invalid checkpoint record.');
     }
     return value;
   }
@@ -78,7 +78,7 @@ export class CheckpointStore {
     const users = content.messages.filter(message => message.role === 'user'), hashes = users.map(message => digest(message.text));
     const records = await this.load(project);
     const result = records.filter(entry => !entry.undo && entry.key === content.conversation.key && entry.prefix.length > 0 && entry.prefix.length <= hashes.length && entry.prefix.every((hash, i) => hash === hashes[i]))
-      .map(entry => ({ id: entry.id, messageId: users[entry.prefix.length - 1]!.id, createdAt: entry.createdAt }));
+      .map(entry => ({ id: entry.id, messageId: users[entry.prefix.length - 1]!.id, createdAt: entry.createdAt, ...(entry.touched !== undefined ? { scoped: true } : {}) }));
     const own = new Set(result.map(entry => entry.messageId)), points = timeline(records);
     for (const message of users) {
       const at = Date.parse(message.timestamp ?? '');
@@ -119,20 +119,48 @@ export class CheckpointStore {
     if (drop.size) await this.save(project, records.filter(entry => !drop.has(entry.id)));
     return drop.size;
   }); }
+  /** Record the workspace paths modified during the turn that started at checkpoint `id`. */
+  recordTouched(project: string, id: string, paths: string[]) { return this.serial(async () => {
+    const records = await this.load(project);
+    const entry = records.find(record => record.id === id && !record.undo);
+    if (!entry) return;
+    entry.touched = [...new Set(paths)].sort();
+    await this.save(project, records);
+  }); }
+  /**
+   * Union of file paths touched by checkpoint `id` and all subsequent checkpoints in the same conversation.
+   * Returns `undefined` for undo/timeline records or when any covered checkpoint lacks `touched` metadata,
+   * signaling callers to fall back to a whole-workspace restore.
+   */
+  touchedFrom(project: string, id: string) { return this.serial(async (): Promise<string[] | undefined> => {
+    const records = await this.load(project);
+    const target = records.find(entry => entry.id === id);
+    if (!target || target.undo || target.key === TIMELINE_KEY || target.touched === undefined) return undefined;
+    const covered = records.filter(entry => !entry.undo && entry.key === target.key && entry.prefix.length >= target.prefix.length && target.prefix.every((hash, i) => entry.prefix[i] === hash));
+    if (covered.some(entry => entry.touched === undefined)) return undefined;
+    const paths = new Set<string>();
+    for (const entry of covered) for (const name of entry.touched!) paths.add(name);
+    return [...paths].sort();
+  }); }
   get(project: string, id: string) { return this.serial(async () => {
     const entry = (await this.load(project)).find(entry => entry.id === id);
     if (!entry) throw new Error('This checkpoint is no longer available.');
     return entry;
   }); }
-  saveUndo(project: string, snapshot: string) { return this.serial(async () => {
+  saveUndo(project: string, snapshot: string, touched?: string[]) { return this.serial(async () => {
     if (!uuid.test(snapshot)) throw new Error('Invalid restore backup.');
     const records = await this.load(project);
-    const entry: SavedCheckpoint = { id: randomUUID(), snapshot, key: '', prefix: [], createdAt: Date.now(), undo: true };
+    const entry: SavedCheckpoint = { id: randomUUID(), snapshot, key: '', prefix: [], createdAt: Date.now(), undo: true, ...(touched ? { touched: [...new Set(touched)].sort() } : {}) };
     // Keep the last restore backup. Message checkpoints stay until the user deletes them or the storage limit removes the oldest.
     await this.save(project, [...records.filter(record => !record.undo), entry]); return { id: entry.id, createdAt: entry.createdAt };
   }); }
+  clearUndo(project: string) { return this.serial(async () => {
+    const records = await this.load(project);
+    const next = records.filter(record => !record.undo);
+    if (next.length !== records.length) await this.save(project, next);
+  }); }
   undo(project: string) { return this.serial(async () => {
     const entry = (await this.load(project)).find(entry => entry.undo);
-    return entry ? { id: entry.id, createdAt: entry.createdAt } : undefined;
+    return entry ? { id: entry.id, createdAt: entry.createdAt, ...(entry.touched ? { touched: entry.touched } : {}) } : undefined;
   }); }
 }

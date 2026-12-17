@@ -90,13 +90,13 @@ it('contributes every quota glyph as a product icon at the character the setting
   const icons = JSON.parse(readFileSync('package.json', 'utf8')).contributes.icons as Record<string, { default: { fontPath: string; fontCharacter: string } }>;
   for (const kind of Object.keys(QUOTA_GLYPHS)) for (let eighths = 0; eighths <= 8; eighths++) {
     const reference = `$(agent-tandem-quota-${kind}-${eighths})`, icon = icons[reference.slice(2, -1)]!;
-    expect(icon.default.fontPath).toBe('./media/status-bar-icons-filled.ttf');
+    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v2.ttf');
     expect(String.fromCodePoint(parseInt(icon.default.fontCharacter.slice(1), 16))).toBe(quotaGlyphCharacter(reference));
   }
   expect(quotaGlyphCharacter('$(agent-tandem-codex)')).toBeUndefined();
   for (const [label, code] of Object.entries(QUOTA_WINDOW_GLYPHS)) {
     const reference = `$(agent-tandem-quota-window-${label})`, icon = icons[reference.slice(2, -1)]!;
-    expect(icon.default.fontPath).toBe('./media/status-bar-icons-filled.ttf');
+    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v2.ttf');
     expect(parseInt(icon.default.fontCharacter.slice(1), 16)).toBe(code);
     expect(quotaGlyphCharacter(reference)).toBe(String.fromCodePoint(code));
   }
@@ -120,7 +120,7 @@ it('supports custom status bar apps including Antigravity, Cursor and Claude Des
     },
   }, statusBarPreferences({ providers: 'custom', apps: ['Antigravity', 'Cursor', 'Claude Desktop'] }));
   expect(statuses.map(s => s.provider)).toEqual(['Antigravity', 'Cursor', 'Claude Desktop']);
-  expect(statuses[0]!.text).toBe('$(sparkle) Gemini · $(agent-tandem-quota-window-5h) 90% · $(agent-tandem-quota-window-7d) 95%');
+  expect(statuses[0]!.text).toBe('$(agent-tandem-gemini) Gemini · $(agent-tandem-quota-window-5h) 90% · $(agent-tandem-quota-window-7d) 95%');
   expect(statuses[1]!.text).toBe('$(symbol-event) Cursor · dev@cursor.test');
   expect(statuses[2]!.text).toBe('$(agent-tandem-claude) Claude Desktop · dev@claude.test');
 });

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import type { Stats } from 'node:fs';
 import { promisify } from 'node:util';
-import { chmod, mkdir, readFile, writeFile, rename, unlink, readdir, lstat, realpath } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile, rename, unlink, rmdir, readdir, lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import ignore from 'ignore';
 import { diffLineParts, diffPatch } from './diff-async';
@@ -54,7 +54,7 @@ export interface ReviewWebviewFile extends ReviewFile {
 const reviewTextLimit = 4 * 1024 * 1024;
 // Monaco normalizes line endings in a text model.
 const editableText = (text: string) => !/\r(?!\n)/.test(text) && (!text.includes('\r\n') || !/(?<!\r)\n/.test(text));
-export interface CheckpointPlan { target: string; current: string; revision: string; files: ReviewFile[] }
+export interface CheckpointPlan { target: string; current: string; revision: string; files: ReviewFile[]; paths?: string[] }
 
 /** Workspace changes are already applied. Review owns snapshots and decisions only. */
 export class ReviewStore {
@@ -67,6 +67,8 @@ export class ReviewStore {
   private gitBacked = new Set<string>();
   /** The tracking state last reported to `onTrackingState`, per project. */
   private reportedStates = new Map<string, string | undefined>();
+  /** Paths changed during recently finished agent turns, keyed by `requestId` for checkpoint scoping. */
+  private turnTouched = new Map<string, string[]>();
   /**
    * `onTrackingState` hears each new workspace state tracking saves (the baseline after a capture, accept or revert),
    * and `undefined` when tracking stops. The change tracking timeline uses it for per-message restore.
@@ -239,6 +241,15 @@ export class ReviewStore {
     }
     return target;
   }
+  private async pruneEmptyParents(root: string, file: string) {
+    let dir = path.dirname(file);
+    while (dir !== root) {
+      const relative = path.relative(root, dir);
+      if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) break;
+      try { await rmdir(dir); } catch { break; }
+      dir = path.dirname(dir);
+    }
+  }
   private async fingerprint(project: string, name: string): Promise<string | undefined> {
     const full = await this.safePath(project, name);
     try { return (await streamFile(full)).hash; } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
@@ -292,13 +303,13 @@ export class ReviewStore {
         const listed = await reviewListedPaths(project, dirty);
         const rechecked = Object.keys(previous.files).filter(covered);
         if (dropIgnored) {
-          const present = new Set(listed.map(caseKey)), unlisted = rechecked.filter(name => !present.has(caseKey(name)));
+          const present = new Set(listed.names.map(caseKey)), unlisted = rechecked.filter(name => !present.has(caseKey(name)));
           const matches = await reviewIgnoredPaths(project, unlisted);
           ignored = unlisted.filter(name => matches.has(name));
         }
         for (const name of rechecked) touched.add(name);
-        names = listed; seeds = rechecked; incremental = true;
-      } catch { touched.clear(); ignored = []; names = []; seeds = known; incremental = false; }
+        names = listed.names; listedIndex = listed.index; seeds = rechecked; incremental = true;
+      } catch { touched.clear(); ignored = []; names = []; listedIndex = undefined; seeds = known; incremental = false; }
     }
     if (!incremental) try {
       // Untranslated messages keep the "not a git repository" check working under a localized Git.
@@ -382,6 +393,7 @@ export class ReviewStore {
             if (previous?.files[name]) {
               const current = await streamFile(full, { signal });
               if (current.hash === previous.files[name]) { remember(current.hash); continue; }
+              if (previous.refs && Object.hasOwn(previous.refs, current.hash)) { remember(current.hash); continue; }
             }
             const oid = await indexed(name);
             if (oid) {
@@ -394,7 +406,7 @@ export class ReviewStore {
           const content = await readFile(full);
           if (content.length !== info.size) throw new Error(`File changed while preparing review: ${name}`);
           const id = hash(content);
-          if (previous?.files[name] === id) remember(id);
+          if (previous?.files[name] === id || (previous?.refs && Object.hasOwn(previous.refs, id))) remember(id);
           else {
             const oid = await indexed(name), ref = oid ? gitRefOf(content, oid) : undefined;
             if (ref) { found[id] = ref; remember(id); continue; }
@@ -452,19 +464,65 @@ export class ReviewStore {
     if (value.active?.requestId !== requestId) throw new Error('The message checkpoint is no longer available.');
     return value.active.before;
   }); }
+  consumeTurnTouched(requestId: string): string[] | undefined {
+    const paths = this.turnTouched.get(requestId);
+    if (paths) this.turnTouched.delete(requestId);
+    return paths;
+  }
   finish(project: string, requestId?: string, recovered = false) { return this.serial(() => this.finishTurn(project, requestId, recovered)); }
   private async finishTurn(project: string, requestId?: string, recovered = false) {
     const value = await this.load(project);
     if (!value.active || (requestId && value.active.requestId !== requestId)) return this.view(value);
+    const activeRequestId = value.active.requestId;
     const saved = await this.history.snapshot(value.active.before), started = Date.now();
     const after = await this.capture(project, [...Object.keys(saved.files), ...value.files.map(file => file.path)], saved, undefined, !!value.external, true);
     const to = Date.now(), [before, ignored] = this.dropIgnored(value, saved, after.ignored);
+    const touchedNames = [...new Set([...Object.keys(before.files), ...Object.keys(after.files)])].filter(name => before.files[name] !== after.files[name]).sort();
+    this.turnTouched.set(activeRequestId, touchedNames);
+    while (this.turnTouched.size > 32) this.turnTouched.delete(this.turnTouched.keys().next().value!);
     const lost: string[] = [];
     await this.mergeChanges(value, before, after, { from: value.active.from ?? to, to, conversations: value.active.conversation ? [value.active.conversation] : undefined }, lost);
     // Writes after this capture read a file belong to the next capture interval.
     if (value.external) { value.external = after.id; value.externalCapturedAt = started; }
     value.files.sort((a, b) => a.path.localeCompare(b.path)); value.active = undefined; value.revision = randomUUID();
     value.notice = [recovered ? 'Recovered changes from an interrupted agent turn.' : undefined, ignored, after.notice, lostNotice(lost)].filter(Boolean).join(' ') || undefined;
+    await this.acceptCommitted(value);
+    await this.save(value); return this.view(value);
+  }
+  /** Reconcile a completed checkpoint revert/redo without adding the restore diff as new pending review changes. */
+  private async reconcileRestoredTurn(project: string, requestId: string, scopePaths?: string[]) {
+    const value = await this.load(project);
+    if (!value.active || value.active.requestId !== requestId) return this.view(value);
+    const saved = await this.history.snapshot(value.active.before), started = Date.now();
+    const after = await this.capture(project, [...Object.keys(saved.files), ...value.files.map(file => file.path)], saved, undefined, !!value.external, true);
+    const [, ignored] = this.dropIgnored(value, saved, after.ignored);
+    const scope = scopePaths ? new Set(scopePaths) : undefined;
+    const nextFiles: ReviewFile[] = [];
+    for (const file of value.files) {
+      if (scope && !scope.has(file.path)) { nextFiles.push(file); continue; }
+      const current = after.files[file.path];
+      if (current === file.before) continue;
+      if (current === file.after) { nextFiles.push(file); continue; }
+      // File changed to a different state than its original pending baseline; keep it reconciled.
+      const [left, right] = await Promise.all([
+        file.before ? this.history.inspectBlob(file.before) : { size: 0, binary: false, text: '' },
+        current ? this.history.inspectBlob(current) : { size: 0, binary: false, text: '' },
+      ]);
+      const binary = left.binary || right.binary;
+      let additions: number | undefined, deletions: number | undefined;
+      if (!binary && left.size + right.size <= 512 * 1024) {
+        const parts = await diffLineParts(left.text!, right.text!, 2000);
+        if (parts) {
+          additions = parts.filter(part => part.added).reduce((n, part) => n + part.count, 0);
+          deletions = parts.filter(part => part.removed).reduce((n, part) => n + part.count, 0);
+        }
+      }
+      nextFiles.push({ ...file, after: current, kind: !file.before ? 'added' : !current ? 'deleted' : 'modified', binary, additions, deletions });
+    }
+    value.files = nextFiles.sort((a, b) => a.path.localeCompare(b.path));
+    if (value.external) { value.external = after.id; value.externalCapturedAt = started; }
+    value.active = undefined; value.revision = randomUUID();
+    value.notice = [ignored, after.notice].filter(Boolean).join(' ') || undefined;
     await this.acceptCommitted(value);
     await this.save(value); return this.view(value);
   }
@@ -619,15 +677,17 @@ export class ReviewStore {
     if (changed) { value.revision = randomUUID(); await this.save(value); }
     return this.view(value);
   }); }
-  /** Preview the complete saved workspace, including files now ignored or deleted. */
-  prepareCheckpoint(project: string, target: string) { return this.serial(async (): Promise<CheckpointPlan> => {
+  /** Preview the saved workspace or a scoped subset of paths (`options.paths`), including files now ignored or deleted. */
+  prepareCheckpoint(project: string, target: string, options?: { paths?: string[] }) { return this.serial(async (): Promise<CheckpointPlan> => {
     const value = await this.load(project, true);
     if (value.active) throw new Error('Wait for the agent and change capture to finish.');
     // With tracking on, fold saved edits into review first so the preview compares with the real current state.
     if (value.external && !await this.scanExternalValue(value)) await this.save(value);
     const saved = await this.history.snapshot(target);
-    const current = await this.capture(project, [...Object.keys(saved.files), ...value.files.map(file => file.path)], saved);
-    const files: ReviewFile[] = [], names = [...new Set([...Object.keys(current.files), ...Object.keys(saved.files)])].sort();
+    const scoped = options?.paths ? [...new Set(options.paths)].sort() : undefined;
+    for (const name of scoped ?? []) assertPath(name);
+    const current = await this.capture(project, [...Object.keys(saved.files), ...value.files.map(file => file.path), ...(scoped ?? [])], saved);
+    const files: ReviewFile[] = [], names = scoped ?? [...new Set([...Object.keys(current.files), ...Object.keys(saved.files)])].sort();
     await this.history.materialize(names.flatMap(name => current.files[name] === saved.files[name] ? [] : [current.files[name], saved.files[name]]));
     for (const name of names) {
       const before = current.files[name], after = saved.files[name];
@@ -635,9 +695,9 @@ export class ReviewStore {
       const blobs = await Promise.all([before, after].filter((id): id is string => !!id).map(id => this.history.inspectBlob(id)));
       files.push({ path: name, before, after, kind: !before ? 'added' : !after ? 'deleted' : 'modified', binary: blobs.some(blob => blob.binary) });
     }
-    return { target, current: current.id, revision: value.revision, files };
+    return { target, current: current.id, revision: value.revision, files, ...(scoped ? { paths: scoped } : {}) };
   }); }
-  restoreCheckpoint(project: string, plan: CheckpointPlan, backup?: (snapshot: string) => Promise<void>) { return this.serial(async () => {
+  restoreCheckpoint(project: string, plan: CheckpointPlan, backup?: (snapshot: string) => Promise<void>, options?: { skipReviewPending?: boolean }) { return this.serial(async () => {
     const value = await this.load(project, true);
     if (value.active) throw new Error('Wait for the agent and change capture to finish.');
     if (value.external && !await this.scanExternalValue(value)) await this.save(value);
@@ -645,11 +705,20 @@ export class ReviewStore {
     // The preview's own snapshot is unreferenced until restore starts, so automatic cleanup may have removed an old one.
     const [before, target] = await Promise.all([this.history.snapshot(plan.current), this.history.snapshot(plan.target)])
       .catch(error => { throw (error as NodeJS.ErrnoException).code === 'ENOENT' ? new Error('This checkpoint preview expired. Preview the checkpoint again.') : error; });
-    const fresh = await this.capture(project, [...Object.keys(before.files), ...Object.keys(target.files)], before);
-    const names = new Set([...Object.keys(before.files), ...Object.keys(fresh.files)]);
-    for (const name of names) if (before.files[name] !== fresh.files[name]) throw new Error(`Cannot restore ${name}: it changed after the preview. Preview the checkpoint again; your edits were kept.`);
+    const scoped = plan.paths ? [...new Set(plan.paths)].sort() : undefined;
+    for (const name of scoped ?? []) assertPath(name);
+    if (scoped) {
+      for (const name of scoped) {
+        if (await this.fingerprint(project, name) !== before.files[name]) throw new Error(`Cannot restore ${name}: it changed after the preview. Preview the checkpoint again; your edits were kept.`);
+      }
+    } else {
+      const fresh = await this.capture(project, [...Object.keys(before.files), ...Object.keys(target.files)], before);
+      const names = new Set([...Object.keys(before.files), ...Object.keys(fresh.files)]);
+      for (const name of names) if (before.files[name] !== fresh.files[name]) throw new Error(`Cannot restore ${name}: it changed after the preview. Preview the checkpoint again; your edits were kept.`);
+    }
     // Derive write targets from immutable manifests, never from caller-supplied paths.
-    const changes = [...new Set([...Object.keys(before.files), ...Object.keys(target.files)])].sort().filter(name => before.files[name] !== target.files[name]);
+    const candidateNames = scoped ?? [...new Set([...Object.keys(before.files), ...Object.keys(target.files)])].sort();
+    const changes = candidateNames.filter(name => before.files[name] !== target.files[name]);
     await this.history.materialize(changes.map(name => target.files[name]));
     for (const name of changes) {
       await this.safePath(project, name);
@@ -658,26 +727,29 @@ export class ReviewStore {
     if (!changes.length) return this.view(value);
     await backup?.(before.id);
     const requestId = `restore:${randomUUID()}`;
+    const resolvedRoot = await realpath(project);
     // Journal before writing. Reload can recover an interrupted restore just like an agent turn.
     value.active = { requestId, before: before.id }; await this.save(value);
     let failure: unknown;
     try {
       for (const name of changes) {
         if (await this.fingerprint(project, name) !== before.files[name]) throw new Error(`Cannot restore ${name}: it changed during restore. Your edits were kept.`);
-        const full = await this.safePath(project, name), saved = target.files[name];
-        if (!saved) await unlink(full);
+        const full = await this.safePath(project, name, resolvedRoot), saved = target.files[name];
+        if (!saved) { await unlink(full); await this.pruneEmptyParents(resolvedRoot, full); }
         else {
           await mkdir(path.dirname(full), { recursive: true });
           const temporary = `${full}.${randomUUID()}.agent-tandem-restore`;
           try {
             await this.history.copyBlob(saved, temporary);
             if (await this.fingerprint(project, name) !== before.files[name]) throw new Error(`Cannot restore ${name}: it changed during restore. Your edits were kept.`);
-            await this.safePath(project, name); await rename(temporary, full);
+            await this.safePath(project, name, resolvedRoot); await rename(temporary, full);
           } finally { await unlink(temporary).catch(() => undefined); }
         }
       }
     } catch (error) { failure = error; }
-    const result = await this.finishTurn(project, requestId);
+    const result = !failure && options?.skipReviewPending
+      ? await this.reconcileRestoredTurn(project, requestId, scoped)
+      : await this.finishTurn(project, requestId);
     if (failure) throw failure;
     return result;
   }); }
@@ -744,8 +816,9 @@ export class ReviewStore {
     const current = await this.fingerprint(project, name);
     if (current !== expected) throw new Error(`Cannot update ${name}: it changed during review. Your edits were kept.`);
     if (current === target) return;
-    const full = await this.safePath(project, name);
-    if (target === undefined) { await unlink(full); return; }
+    const resolvedRoot = await realpath(project);
+    const full = await this.safePath(project, name, resolvedRoot);
+    if (target === undefined) { await unlink(full); await this.pruneEmptyParents(resolvedRoot, full); return; }
     await mkdir(path.dirname(full), { recursive: true });
     const temporary = `${full}.${randomUUID()}.agent-tandem-revert`;
     try {

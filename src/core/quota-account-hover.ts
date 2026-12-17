@@ -8,6 +8,7 @@ import { uniqueQuotaWindows } from './quota-windows';
 import { accountDisplayProfile, accountHeading, uniqueAccountProfiles, accountProfileStatus } from './account-display';
 import codexIcon from '../../media/codex.svg?raw';
 import claudeIcon from '../../media/claude.svg?raw';
+import geminiIcon from '../../media/gemini.svg?raw';
 
 /** The hover is raw HTML blocks, so user text is entity-encoded: no tags, no markdown links, no `$(icon)` syntax, no blank lines. */
 const escape = (value: string) => value.replace(/[&<>"'$\\`*_{}\[\]()#!|]/g, char => `&#${char.charCodeAt(0)};`).replace(/[\r\n]+/g, ' ');
@@ -70,7 +71,7 @@ export function quotaAccountHoverHtml(provider: AccountProvider, state: QuotaAcc
   const busy = quotaAccountActionsBlocked(state);
   const blocks: string[] = [];
   // Markdown hovers strip font sizing. A sized image keeps the real provider mark legible.
-  const geminiStar = (accent: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M12 2C12.9 7.2 16.8 11.1 22 12C16.8 12.9 12.9 16.8 12 22C11.1 16.8 7.2 12.9 2 12C7.2 11.1 11.1 7.2 12 2Z" fill="${accent}"/></svg>`;
+  const geminiStar = (accent: string) => geminiIcon.replace('fill="#4285F4"', `fill="${accent}"`);
   const desktopBadge = (glyph: string, accent: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${accent}" fill-opacity="0.18"/><text x="12" y="16" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="${accent}">${glyph}</text></svg>`;
   const svg = provider === 'Codex' ? codexIcon.replace('fill="black"', `fill="${theme === 'dark' ? 'white' : 'black'}"`)
     : provider === 'Claude' || provider === 'Claude Desktop' ? claudeIcon
