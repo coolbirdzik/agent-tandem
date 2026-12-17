@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.68] - 2026-12-17
+
 ### Changed
 
 - Updated the extension display name to include **Codex, Claude Code & Antigravity** (`AgentTandem — AI Accounts, Live Quota, Chat & Code Review (Codex, Claude Code & Antigravity)`).
@@ -711,7 +713,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.67...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.68...HEAD
+[0.1.68]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.67...v0.1.68
 [0.1.67]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.66...v0.1.67
 [0.1.66]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.65...v0.1.66
 [0.1.65]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.64...v0.1.65
