@@ -68,13 +68,28 @@ export async function pushRelease({ cwd, remote = 'origin' }) {
   return tag;
 }
 
+export async function retagRelease({ cwd, remote = 'origin' }) {
+  const git = await checkWorkspace(cwd);
+  if (!(await git('remote')).split(/\r?\n/).includes(remote)) throw new Error(`Unknown git remote "${remote}". Run git remote -v to list remotes.`);
+  const manifest = JSON.parse(await readFile(path.join(cwd, 'package.json'), 'utf8'));
+  const lock = JSON.parse(await readFile(path.join(cwd, 'package-lock.json'), 'utf8'));
+  const tag = `v${manifest.version}`;
+  if (!releaseTagPattern.test(tag)) throw new Error('The package version must use X.Y.Z.');
+  if (lock.version !== manifest.version || lock.packages?.['']?.version !== manifest.version) throw new Error('package.json and package-lock.json versions must match.');
+  if (await git('tag', '--list', tag)) await git('tag', '-d', tag);
+  if (await git('ls-remote', '--tags', remote, `refs/tags/${tag}`)) await git('push', remote, `:refs/tags/${tag}`);
+  await git('tag', '-a', tag, '-m', `Release ${tag}`);
+  return pushRelease({ cwd, remote });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
     const [command, remote = 'origin'] = process.argv.slice(2), options = { cwd: process.cwd(), version: process.env.npm_new_version };
     if (command === 'check') await checkBump(options);
     else if (command === 'changelog') await writeChangelog(options);
     else if (command === 'push') console.log(`Pushed main and ${await pushRelease({ cwd: process.cwd(), remote })} to ${remote}. GitHub Actions will test, build the VSIX, create the release and publish to VS Code Marketplace.`);
-    else throw new Error('Use npm run bump:patch, bump:minor, bump:major or release.');
+    else if (command === 'retag') console.log(`Moved ${await retagRelease({ cwd: process.cwd(), remote })} to HEAD and pushed to ${remote}.`);
+    else throw new Error('Use npm run bump:patch, bump:minor, bump:major, release or release:retag.');
   } catch (error) {
     console.error(error.stderr?.trim() || error.message);
     process.exitCode = 1;
