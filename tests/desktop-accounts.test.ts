@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, mkdir, rm, readFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { DesktopAccounts, desktopDatabase, validateDesktopSignIn, type DesktopSignIn } from '../src/core/desktop-accounts';
+import { DesktopAccounts, decodeAntigravityCredential, desktopDatabase, encodeMacosAntigravityCredential, validateDesktopSignIn, type DesktopSignIn } from '../src/core/desktop-accounts';
 import { AccountProfiles } from '../src/core/account-profiles';
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -101,5 +101,20 @@ describe('Native desktop sign-ins', () => {
     expect(vault).toBe(auth('two'));
     await rollback();
     expect(vault).toBe(auth('one'));
+  });
+  it('decodes go-keyring-base64 Antigravity credentials (raw or hex) and reads id_token_email offline', async () => {
+    const rawJson = JSON.stringify({ token: { access_token: 'acc-1', refresh_token: 'ref-1' }, auth_method: 'consumer', id_token_email: 'user@example.test' });
+    const wrapped = encodeMacosAntigravityCredential(rawJson);
+    expect(wrapped.startsWith('go-keyring-base64:')).toBe(true);
+    expect(decodeAntigravityCredential(wrapped)).toBe(rawJson);
+    expect(decodeAntigravityCredential(Buffer.from(wrapped, 'utf8').toString('hex'))).toBe(rawJson);
+    const validated = validateDesktopSignIn({ version: 1, provider: 'Antigravity', entries: {}, credential: wrapped }, 'Antigravity');
+    expect(validated.credential).toBe(rawJson);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      const identity = await new DesktopAccounts().identity(validated);
+      expect(identity.email).toBe('user@example.test');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally { fetchSpy.mockRestore(); }
   });
 });

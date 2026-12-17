@@ -440,6 +440,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       const notice = { reset: 'Codex usage reset. One earned reset was used.', alreadyRedeemed: 'This reset was already applied. Quota refreshed.', nothingToReset: 'No eligible quota window needs a reset. No reset was used.', noCredit: 'No earned Codex resets are available.' }[result.outcome];
       return result.quota.status === 'error' ? `${notice} ${result.quota.detail}` : notice;
     },
+    autoScan: true,
     watchedDesktopProviders: () => statusBarProvidersFor(readStatusBarPreferences(vscode.workspace.getConfiguration('agentTandem'))),
     update: () => { settings.update(); quickAccounts.update(); quotaBar.update(state, dashboardState(), accountManager.desktopStatuses()); },
     switched: (provider, account) => {
@@ -687,7 +688,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     await recordQuotaHistory();
     await refreshUsageDashboard();
     await accountManager.publish();
-    if (!accountManager.state.accountsBusy && accountManager.state.managedAccounts?.length) await accountManager.refresh(undefined, true);
+    if (!accountManager.state.accountsBusy) await accountManager.refresh(undefined, true);
   }
   function resetAccounts() {
     for (const job of accountJobs.values()) job.abort.abort(); accountJobs.clear(); state.accounts = {}; refreshAccounts();

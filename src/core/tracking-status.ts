@@ -10,5 +10,6 @@ export function trackingStatus(project: string | undefined, trusted: boolean, re
     text: !project || !trusted ? '$(eye-closed) Tracking unavailable' : !review || busy || review.busy ? '$(sync~spin) Review…' : count ? `$(diff) Review · ${files}` : review.undo ? '$(history) Review · Undo' : review.externalTracking ? '$(eye) Tracking on' : '$(eye-closed) Tracking off',
     hover: { title, action, workspace: project, scope, notice: review?.notice, controls: count ? 'Tracking controls are in the Review view.' : undefined },
     active: !!project && trusted && !!review?.externalTracking,
+    canToggle: !!project && trusted && !!review && !busy && !review.busy,
   };
 }

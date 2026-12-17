@@ -16,6 +16,13 @@ export class TrackingStatusBar implements vscode.Disposable {
     hover.appendMarkdown(`**Change tracking**  \n${scope}`);
     if (notice) hover.appendMarkdown(`\n\n${hoverText(notice)}`);
     if (controls) hover.appendMarkdown(`\n\n${controls}`);
+    if (value.canToggle) {
+      hover.isTrusted = { enabledCommands: ['agentTandem.toggleExternalReview'] };
+      const toggle = value.active
+        ? '[$(debug-pause) Pause tracking](command:agentTandem.toggleExternalReview "Pause change tracking for this workspace")'
+        : '[$(eye) Resume tracking](command:agentTandem.toggleExternalReview "Resume change tracking for this workspace")';
+      hover.appendMarkdown(`\n\n---\n\n${toggle}`);
+    }
     this.item.text = value.text; this.item.tooltip = hover;
     this.item.command = state.review?.files.length ? 'agentTandem.reviewLatest' : state.review?.undo ? 'agentTandem.open' : 'agentTandem.trackingControls';
     this.item.color = new vscode.ThemeColor(value.active ? 'charts.blue' : 'statusBar.foreground');

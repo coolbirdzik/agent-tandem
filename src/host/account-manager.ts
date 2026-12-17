@@ -18,6 +18,8 @@ interface Dependencies {
   read(profile: AccountProfile | AccountProvider, signal?: AbortSignal, options?: AccountReadOptions): Promise<ProviderAccountStatus>;
   executable(provider: AccountProvider): Promise<string>; changed(provider: AccountProvider): Promise<void>; update(): void;
   openDesktop?(provider: AppAccountProvider): Promise<void>;
+  /** Automatically save currently signed-in native accounts during refresh, skipping duplicates. */
+  autoScan?: boolean;
   watchedDesktopProviders?(): AccountProvider[];
   observed?(statuses: ProviderAccountStatus[]): Promise<void>;
   resetUsage?(account: AccountIdentity): Promise<string>;
@@ -40,6 +42,8 @@ export class AccountManager {
   private quotaCache: AccountQuotaCache;
   private quotaRefresh = new QuotaRefreshPolicy();
   private authRevisions = new Map<string, string | undefined>();
+  /** Accounts explicitly removed in this session stay skipped by background auto-scan until forced refresh. */
+  private dismissedAutoScan: Array<{ provider: AccountProvider; identity: AccountIdentity }> = [];
   private logins = new Map<string, { revision?: string; timer?: NodeJS.Timeout; closed: vscode.Disposable; checking: boolean; ended: boolean }>();
   private disposed = false;
   constructor(readonly store: AccountProfiles, private deps: Dependencies) { this.quotaCache = new AccountQuotaCache(store.root); }
@@ -130,13 +134,36 @@ export class AccountManager {
       const allProfiles = (await this.store.read()).profiles;
       const profiles = allProfiles.filter(row => (!signedInProfile || row.id === signedInProfile) && (!force || forced(row)));
       const watched = new Set(this.deps.watchedDesktopProviders?.() ?? []);
-      for (const provider of ACCOUNT_PROVIDERS) if (!isChatAccount(provider) && (profiles.some(row => row.provider === provider) || watched.has(provider))) {
+      const shouldScan = !!this.deps.autoScan && !signedInProfile && (!force || force === 'all');
+      if (force === 'all') this.dismissedAutoScan = [];
+      for (const provider of ACCOUNT_PROVIDERS) if (!isChatAccount(provider) && (shouldScan || profiles.some(row => row.provider === provider) || watched.has(provider))) {
         if (abort.signal.aborted) return;
         if (!force && !this.quotaRefresh.due(provider, background, this.desktopCurrent.get(provider)?.updatedAt)) continue;
         markRefreshing();
         this.quotaRefresh.start(provider);
         try { const status = await this.deps.read(provider, abort.signal); if (!abort.signal.aborted) { this.desktopCurrent.set(provider, status); this.quotaRefresh.complete(provider, status.status === 'error', status.quota?.retryAfterAt); } }
         catch (error) { if (!abort.signal.aborted) { this.desktopCurrent.delete(provider); this.quotaRefresh.complete(provider, true, quotaRetryAfter(error)); } }
+      }
+      if (shouldScan) {
+        for (const provider of ACCOUNT_PROVIDERS) {
+          if (abort.signal.aborted) return;
+          const status = this.current(provider);
+          if (status?.status !== 'ready' || !status.account?.signedIn) continue;
+          const key = profileIdentityKey(provider, status.account);
+          if (!key || this.dismissedAutoScan.some(item => item.provider === provider && sameAccountIdentity(item.identity, status.account))) continue;
+          if (allProfiles.some(row => row.provider === provider && sameAccountIdentity(row.identity, status.account))) continue;
+          try {
+            const row = await this.store.importCurrent(provider, status.account);
+            if (abort.signal.aborted) return;
+            this.statuses.set(row.id, await this.rememberQuota(provider, status));
+            this.authRevisions.set(row.id, await this.store.authRevision(row).catch(() => undefined));
+            await this.rememberDeadline(row);
+            if (!allProfiles.some(existing => existing.id === row.id)) allProfiles.push(row);
+          } catch {
+            // Best-effort auto-scan: skip providers that cannot be captured right now
+            // (e.g. Claude Desktop while running, or missing local auth files).
+          }
+        }
       }
       // One disk (or macOS Keychain) read per refresh, not per saved account.
       let nativeIdentity: Promise<AccountIdentity | undefined> | undefined;
@@ -276,6 +303,7 @@ export class AccountManager {
       } else if (request.action === 'importCurrent') {
         const current = await this.deps.read(provider);
         const row = await this.store.importCurrent(provider, current.account); this.statuses.set(row.id, await this.rememberQuota(provider, current));
+        this.dismissedAutoScan = this.dismissedAutoScan.filter(item => !(item.provider === provider && sameAccountIdentity(item.identity, row.identity ?? current.account)));
         if (!isChatAccount(provider)) this.desktopCurrent.set(provider, current);
         this.state.accountsNotice = `Current ${provider} sign-in saved.`;
       } else if (request.action === 'importFile') {
@@ -345,6 +373,8 @@ export class AccountManager {
         const label = request.label ?? await vscode.window.showInputBox({ prompt: 'Account name', value: row.label });
         if (label !== undefined) await this.store.rename(row.id, label);
       } else if (request.action === 'remove') {
+        const removed = await this.store.get(request.id!).catch(() => undefined);
+        if (removed?.identity?.signedIn) this.dismissedAutoScan.push({ provider: removed.provider, identity: removed.identity });
         this.stopLogin(request.id!); this.authRevisions.delete(request.id!);
         await this.store.remove(request.id!); this.statuses.delete(request.id!);
         this.state.accountsNotice = 'Saved profile removed. Native sign-in stays active.';

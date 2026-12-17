@@ -1,7 +1,7 @@
 {
   "name": "agent-tandem",
-  "displayName": "AgentTandem — Claude Code & Codex Chat, Code Review & Usage",
-  "description": "Chat with Claude Code and Codex, review code changes, restore checkpoints, resume conversations and track usage in VS Code.",
+  "displayName": "AgentTandem — AI Accounts, Live Quota, Chat & Code Review",
+  "description": "Manage and switch Codex, Claude Code, Antigravity, Cursor & Claude Desktop accounts, track live quota and token usage, chat with agents, and review code changes in VS Code.",
   "version": "0.1.65",
   "publisher": "agent-tandem-local",
   "private": true,
@@ -22,8 +22,13 @@
   "keywords": [
     "claude",
     "claude code",
+    "claude desktop",
     "codex",
     "codex cli",
+    "antigravity",
+    "cursor",
+    "account switcher",
+    "quota",
     "ai agents",
     "ai",
     "code review",

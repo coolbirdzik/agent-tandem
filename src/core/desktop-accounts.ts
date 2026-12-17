@@ -23,16 +23,36 @@ export async function desktopHome(provider: DesktopAccountProvider): Promise<str
   for (const name of names) if (await exists(desktopDatabase(path.join(base, name)))) return path.join(base, name);
   return path.join(base, names[0]!);
 }
+const GO_KEYRING_BASE64_PREFIX = 'go-keyring-base64:';
+/** Decode Antigravity OS-vault payloads, including macOS hex output and `go-keyring-base64:` wrappers. */
+export function decodeAntigravityCredential(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  let text = trimmed;
+  try { JSON.parse(text); return text; } catch {
+    if (/^(?:[0-9a-f]{2})+$/i.test(text)) text = Buffer.from(text, 'hex').toString('utf8').trim();
+  }
+  if (text.startsWith(GO_KEYRING_BASE64_PREFIX)) {
+    const encoded = text.slice(GO_KEYRING_BASE64_PREFIX.length).trim();
+    if (encoded && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return Buffer.from(encoded, 'base64').toString('utf8');
+  }
+  return text;
+}
+/** Encode an Antigravity credential JSON in the `go-keyring-base64:` format used by Antigravity on macOS. */
+export function encodeMacosAntigravityCredential(value: string): string {
+  return value.startsWith(GO_KEYRING_BASE64_PREFIX) ? value : `${GO_KEYRING_BASE64_PREFIX}${Buffer.from(value, 'utf8').toString('base64')}`;
+}
 export function validateDesktopSignIn(value: unknown, provider: DesktopAccountProvider): DesktopSignIn {
   const data = value as DesktopSignIn;
   if (!data || data.version !== 1 || data.provider !== provider || !data.entries || typeof data.entries !== 'object' || Array.isArray(data.entries)) throw new Error(`Import a saved ${provider} sign-in JSON.`);
   if (Object.entries(data.entries).some(([key, value]) => !keysFor(provider).includes(key) || typeof value !== 'string' || value.length > 1024 * 1024)) throw new Error('Invalid desktop sign-in fields.');
   if (data.credential !== undefined && (provider !== 'Antigravity' || typeof data.credential !== 'string')) throw new Error('Invalid desktop credential.');
-  if (data.credential) {
-    try { const token = JSON.parse(data.credential).token; if (typeof token?.refresh_token !== 'string' || !token.refresh_token || (token.access_token !== undefined && typeof token.access_token !== 'string')) throw new Error(); } catch { throw new Error('Invalid Antigravity system credential.'); }
+  const credential = data.credential ? decodeAntigravityCredential(data.credential) : undefined;
+  if (credential) {
+    try { const token = JSON.parse(credential).token; if (typeof token?.refresh_token !== 'string' || !token.refresh_token || (token.access_token !== undefined && typeof token.access_token !== 'string')) throw new Error(); } catch { throw new Error('Invalid Antigravity system credential.'); }
   }
-  if (provider === 'Cursor' ? !data.entries['cursorAuth/accessToken'] || !data.entries['cursorAuth/cachedEmail'] : !data.entries['antigravityUnifiedStateSync.oauthToken'] && !data.credential) throw new Error(`No ${provider} sign-in found. Sign in in the app first.`);
-  return { version: 1, provider, entries: { ...data.entries }, ...(data.credential ? { credential: data.credential } : {}) };
+  if (provider === 'Cursor' ? !data.entries['cursorAuth/accessToken'] || !data.entries['cursorAuth/cachedEmail'] : !data.entries['antigravityUnifiedStateSync.oauthToken'] && !credential) throw new Error(`No ${provider} sign-in found. Sign in in the app first.`);
+  return { version: 1, provider, entries: { ...data.entries }, ...(credential ? { credential } : {}) };
 }
 /** Read length-delimited protobuf fields without depending on editor-specific schemas. */
 function protobufFields(data: Buffer) {
@@ -62,7 +82,7 @@ function credentialEmail(credential?: string): string | undefined {
   if (!credential) return undefined;
   try {
     const parsed = JSON.parse(credential) as Record<string, any>;
-    for (const candidate of [parsed.email, parsed.user?.email, parsed.account?.email]) {
+    for (const candidate of [parsed.email, parsed.id_token_email, parsed.user?.email, parsed.account?.email]) {
       if (typeof candidate === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate.trim())) return candidate.trim();
     }
     const idToken = parsed.token?.id_token;
@@ -98,7 +118,7 @@ export async function windowsAntigravityCredential(script: string, action: 'read
     child.stdout.on('data', chunk => { output += chunk; if (output.length > 2 * 1024 * 1024) { failed = true; child.kill(); } });
     child.stderr.on('data', () => {});
     child.once('error', () => { clearTimeout(timer); reject(new Error('Could not access Antigravity system sign-in.')); });
-    child.once('close', code => { clearTimeout(timer); if (code || failed) { reject(new Error('Could not access Antigravity system sign-in.')); return; } try { resolve(JSON.parse(output).value ?? undefined); } catch { reject(new Error('Invalid system credential response.')); } });
+    child.once('close', code => { clearTimeout(timer); if (code || failed) { reject(new Error('Could not access Antigravity system sign-in.')); return; } try { const value = JSON.parse(output).value; resolve(typeof value === 'string' && value ? decodeAntigravityCredential(value) || undefined : undefined); } catch { reject(new Error('Invalid system credential response.')); } });
     child.stdin.on('error', () => {}); child.stdin.end(JSON.stringify({ action, value }));
   });
 }
@@ -115,13 +135,11 @@ export async function macosAntigravityCredential(action: 'read' | 'write' | 'rem
     const result = await run(['find-generic-password', '-a', 'antigravity', '-s', 'gemini', '-w']);
     if (result.code === 44) return undefined;
     if (result.code !== 0) throw new Error('Could not access Antigravity system sign-in.');
-    const raw = result.stdout.trim();
-    if (!raw) return undefined;
-    try { JSON.parse(raw); return raw; } catch { return /^(?:[0-9a-f]{2})+$/i.test(raw) ? Buffer.from(raw, 'hex').toString('utf8') : raw; }
+    return decodeAntigravityCredential(result.stdout) || undefined;
   }
   if (action === 'write') {
     if (!value) throw new Error('Invalid Antigravity system credential.');
-    const hex = Buffer.from(value, 'utf8').toString('hex');
+    const hex = Buffer.from(encodeMacosAntigravityCredential(value), 'utf8').toString('hex');
     const line = `add-generic-password -U -a "antigravity" -s "gemini" -X "${hex}"\n`;
     const result = line.length <= 4000 ? await run(['-i'], line) : await run(['add-generic-password', '-U', '-a', 'antigravity', '-s', 'gemini', '-X', hex]);
     if (result.code !== 0) throw new Error('Could not update Antigravity system sign-in.');
@@ -145,7 +163,7 @@ export async function linuxAntigravityCredential(action: 'read' | 'write' | 'rem
     const result = await run(['lookup', 'service', 'gemini', 'username', 'antigravity']);
     if (result.missing || result.code === 1) return undefined;
     if (result.code !== 0) throw new Error('Could not access Antigravity system sign-in.');
-    return result.stdout.trim() || undefined;
+    return decodeAntigravityCredential(result.stdout) || undefined;
   }
   if (action === 'write') {
     if (!value) throw new Error('Invalid Antigravity system credential.');

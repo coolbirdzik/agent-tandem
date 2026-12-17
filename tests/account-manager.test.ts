@@ -9,6 +9,7 @@ vi.mock('vscode', () => ({ window: {
 } }));
 import { AccountManager } from '../src/host/account-manager';
 import { AccountProfiles, type AccountProfile } from '../src/core/account-profiles';
+import { DesktopAccounts } from '../src/core/desktop-accounts';
 import { SharedAccountReads } from '../src/core/shared-account-reads';
 import type { ConversationProvider } from '../src/providers/conversations';
 import type { AccountReadOptions, ProviderAccountStatus } from '../src/providers/account-status';
@@ -516,6 +517,43 @@ describe('Account switching controller', () => {
       expect(renewing!.aborted).toBe(false);
       finish(); await refresh; await switching;
       expect(renewing!.aborted).toBe(false); expect(manager.state.accountSwitch?.status).toBe('success');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('auto-scans currently signed-in accounts, skips duplicates, and respects removals until forced refresh', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-autoscan-')), home = path.join(root, 'native'); await mkdir(home);
+    try {
+      const codexIdentity = { signedIn: true, method: 'ChatGPT', email: 'codex@example.test' };
+      const agyIdentity = { signedIn: true, method: 'Antigravity account', email: 'agy@example.test' };
+      const agyAuth = JSON.stringify({ token: { access_token: 'agy-a', refresh_token: 'agy-r' }, id_token_email: 'agy@example.test' });
+      await writeFile(path.join(home, 'auth.json'), JSON.stringify({ tokens: { access_token: 'codex-a' } }));
+      const desktop = new DesktopAccounts(async action => action === 'read' ? agyAuth : undefined, async () => false);
+      const store = new AccountProfiles(path.join(root, 'accounts'), () => home, desktop);
+      const createSpy = vi.spyOn(store, 'create');
+      const read = vi.fn(async (target: AccountProfile | import('../src/core/account-providers').AccountProvider): Promise<ProviderAccountStatus> => {
+        if (target === 'Antigravity') return { status: 'ready', account: agyIdentity, updatedAt: Date.now() };
+        return { status: 'ready', account: { signedIn: false, method: 'Not signed in' }, updatedAt: Date.now() };
+      });
+      const manager = new AccountManager(store, {
+        busy: () => false, project: () => root, autoScan: true,
+        current: provider => provider === 'Codex' ? { status: 'ready', account: codexIdentity, updatedAt: Date.now() } : undefined,
+        read, executable: vi.fn(), changed: vi.fn(), update: vi.fn(),
+      });
+      await manager.refresh();
+      expect((await store.read()).profiles.map(p => [p.provider, p.identity?.email])).toEqual([['Codex', 'codex@example.test'], ['Antigravity', 'agy@example.test']]);
+      expect(createSpy).toHaveBeenCalledTimes(2);
+      // Subsequent refresh skips already-saved accounts (no duplicates).
+      createSpy.mockClear();
+      await manager.refresh();
+      expect((await store.read()).profiles).toHaveLength(2);
+      expect(createSpy).not.toHaveBeenCalled();
+      // Removing a saved account prevents background auto-scan from re-adding it immediately.
+      const agyProfile = (await store.read()).profiles.find(p => p.provider === 'Antigravity')!;
+      await manager.action({ action: 'remove', id: agyProfile.id });
+      await manager.refresh(undefined, true);
+      expect((await store.read()).profiles.map(p => p.provider)).toEqual(['Codex']);
+      // Forced refresh clears dismissals and re-scans the currently signed-in account.
+      await manager.action({ action: 'refresh', force: true });
+      expect((await store.read()).profiles.map(p => p.provider)).toEqual(['Codex', 'Antigravity']);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 });

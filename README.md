@@ -1,18 +1,18 @@
 <p align="center"><img src="media/icon.png" width="96" height="96" alt="AgentTandem icon"></p>
 
 <h1 align="center">AgentTandem</h1>
-<p align="center">Chat with Claude Code and Codex, review saved changes, manage accounts and track tokens — inside VS Code.</p>
+<p align="center">Manage AI accounts, track live quota and token usage, chat with Codex and Claude Code, and review saved code changes — all inside VS Code.</p>
 
-Keep working in your native agent or use the built-in chat. AgentTandem brings saved file changes, conversation history, account switching and usage into one workspace companion.
+Switch between multiple **Codex, Claude Code, Antigravity, Cursor, and Claude Desktop** sign-ins, monitor live quota and reset countdowns right from the status bar, inspect token burn and costs, or chat and review file snapshots without leaving your editor.
 
 | Feature | What you can do |
 | --- | --- |
-| Code and image review | Compare saved snapshots, accept or reject individual blocks, navigate files and undo the latest revert. |
-| Chat and history | Run Codex or Claude Code, resume project conversations, attach files and queue follow-ups. |
-| Account management | Save and switch Codex, Claude Code, Claude Desktop, Cursor and Antigravity sign-ins. |
-| Token dashboard | Explore account, model and conversation totals, cache usage and estimated API costs. |
-| Live quota | See remaining allowance, reset times, observed burn rate and quota estimates. |
-| Checkpoints and storage | Preview code restores, see what agent history takes up, delete old Codex/Claude conversations and track how much space you have freed. |
+| Account management | Auto-scan and switch **Codex, Claude Code, Antigravity, Cursor, and Claude Desktop** sign-ins with transactional rollback. |
+| Live quota & status bar | Watch remaining quota, reset countdowns, burn rate, and AI credits for **Codex, Claude Code, and Antigravity** right in the status bar. |
+| Token & cost dashboard | Explore per-account, per-model, and per-conversation token totals, quota cycles, cache usage, and API-equivalent cost estimates. |
+| Code and image review | Compare saved snapshots, accept or reject individual blocks, navigate files, and undo the latest revert. |
+| Chat and history | Run Codex or Claude Code, resume project conversations, attach files, and queue follow-ups. |
+| Checkpoints and storage | Preview code restores, see what agent history takes up, delete old Codex/Claude conversations, and track reclaimed space. |
 
 ## Get started
 
@@ -43,8 +43,8 @@ Review opens with changed files grouped by conversation. Shared and unassigned c
 
 Run **AgentTandem: Manage Accounts**, or open **Settings → Accounts**. Filter by app and search saved profiles for **Codex, Claude Code, Claude Desktop, Cursor and Antigravity**.
 
-1. Select **Add account** and choose an app. For Codex or Claude Code, sign in through the native CLI, **Save current sign-in**, or **Import JSON**. For Claude Desktop, Cursor or Antigravity, open the installed app, sign in there and save its current sign-in. Quit Claude Desktop completely (including its tray icon) before saving.
-2. Select **Switch account** to update the default CLI or IDE sign-in. Finish active agent turns first; quit Claude Desktop, Cursor or Antigravity before switching and reopen the app afterward.
+1. AgentTandem automatically scans your currently signed-in accounts on startup and refresh (skipping duplicates), so your active sign-ins appear without needing manual setup. Select **Add account** whenever you want to sign into another CLI profile, **Save current sign-in**, or **Import JSON**. For Claude Desktop, Cursor, or Antigravity, open the installed app and sign in there; quit Claude Desktop completely (including its tray icon) before saving.
+2. Select **Switch account** to update the default CLI or IDE sign-in. Finish active agent turns first; close all windows (and `agy` CLI sessions for Antigravity) before switching desktop apps, then reopen the app afterward.
 3. Follow the progress dialog and timestamped log. **Hide** keeps the operation running; **View switch log** reopens the latest result. The switch saves the outgoing sign-in, verifies the selected identity and attempts rollback if verification fails.
 
 After a Codex or Claude Code switch, select **Restart Extension Host** to let the native VS Code extension pick up the new sign-in, or **Later** to defer it.
@@ -65,7 +65,7 @@ Saved profile identity is checked against credential metadata before native sign
 
 For the active Codex ChatGPT account, **Reset usage** uses **one earned reset** to restore eligible quota. The available count is shown beside the action. After redemption, AgentTandem reads quota from Codex again and reports the result. The action is disabled when no earned resets are available or an agent turn is active; token history stays intact. The same action is available in the account picker and dashboard account cards. Requires a selected Codex CLI that supports earned resets. See [OpenAI Docs: earned rate-limit resets](https://learn.chatgpt.com/docs/app-server#8-earned-rate-limit-resets-chatgpt).
 
-Saved credentials stay in local native-auth profile storage and are not sent to the webview or included in switch logs. Removing a saved profile keeps the default native sign-in and conversation history. Claude Desktop, Cursor and Antigravity quota stays in the native app; Antigravity 2 OS-vault switching currently supports Windows.
+Saved credentials stay in local native-auth profile storage and are not sent to the webview or included in switch logs. Removing a saved profile keeps the default native sign-in and conversation history. **Antigravity** displays live quota windows and AI credits for the active account via the official `agy usage --json` CLI (and retains cached quota for inactive saved profiles without polling inactive tokens), with cross-platform OS keyring switching on Windows, macOS, and Linux. Claude Desktop and Cursor quota stays in the native app.
 
 <details>
 <summary>Account switch progress</summary>
@@ -179,7 +179,7 @@ Select **+**, choose **Codex** or **Claude Code**, then choose a model and acces
 
 ## Status bar and preferences
 
-Open **Settings → Preferences** to show both agents, the selected chat agent, Codex only or Claude Code only. Choose compact icons with quota, progress bars, quota rings, minimal columns (one column per window plus the lowest percentage), icons only or full text; select quota windows, reset countdowns, banked resets, account/plan details and left/right placement. Codex and Claude Code each take their own text color: keep the quota status color, pick a theme color (follows your color theme) or a custom color; low quota still shows its warning colors. With remaining quota shown, each reset countdown sits right after its window behind a clock icon (`5h 75% 🕑2h14m · 7d 40% 🕑3d4h`; minimal shows only the tightest window's reset); the full-text style keeps `5h reset 2h 14m`. Hover retains full details in every style. `↻ 3` means three banked resets.
+Open **Settings → Preferences** to choose which apps appear in the status bar — both Codex and Claude Code, the selected chat agent, a single agent, or a custom selection of **Codex, Claude Code, Antigravity, Cursor, and Claude Desktop** (`agentTandem.statusBarProviders` and `agentTandem.statusBarApps`). Choose compact icons with quota, progress bars, quota rings, minimal columns (one column per window plus the lowest percentage), icons only or full text; select quota windows, reset countdowns, banked resets, account/plan details and left/right placement. Codex and Claude Code each take their own text color: keep the quota status color, pick a theme color (follows your color theme) or a custom color; low quota still shows its warning colors. With remaining quota shown, each reset countdown sits right after its window behind a clock icon (`5h 75% 🕑2h14m · 7d 40% 🕑3d4h`; minimal shows only the tightest window's reset); the full-text style keeps `5h reset 2h 14m`. Hover retains full details in every style. `↻ 3` means three banked resets.
 
 <details>
 <summary>Status bar preferences</summary>
@@ -256,4 +256,4 @@ For a two-step shortcut, press the first combination, release it, then press the
 
 See [Contributing](CONTRIBUTING.md), [Development](docs/DEVELOPMENT.md) and [Release notes](CHANGELOG.md).
 
-AgentTandem is an independent companion, not affiliated with OpenAI or Anthropic.
+AgentTandem is an independent companion, not affiliated with OpenAI, Anthropic, Google, or Cursor.

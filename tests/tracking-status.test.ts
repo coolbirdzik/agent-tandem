@@ -37,7 +37,10 @@ describe('Tracking status bar', () => {
       files: [{ path: 'a', kind: 'added', binary: false }], notice: 'Skipped file $(zap) <test>.' },
     } as ViewState);
     const status = vi.mocked(vscode.window.createStatusBarItem)();
-    expect(status.tooltip).toMatchObject({ supportThemeIcons: true });
+    expect(status.tooltip).toMatchObject({
+      supportThemeIcons: true,
+      isTrusted: { enabledCommands: ['agentTandem.toggleExternalReview'] },
+    });
     expect((status.tooltip as vscode.MarkdownString).value.split('\n\n')).toEqual([
       '$(diff) **1 file pending review**',
       'Click to review workspace changes.',
@@ -46,8 +49,18 @@ describe('Tracking status bar', () => {
       expect.stringMatching(/^\*\*Change tracking\*\*/),
       'Skipped file &#36;&#40;zap&#41; &#60;test&#62;&#46;',
       'Tracking controls are in the Review view.',
+      '---',
+      '[$(debug-pause) Pause tracking](command:agentTandem.toggleExternalReview "Pause change tracking for this workspace")',
     ]);
     expect(status.accessibilityInformation?.label).toContain('Skipped file $(zap) <test>.');
     expect(status.command).toBe('agentTandem.reviewLatest');
+  });
+  it('shows a Resume tracking hover action when tracking is paused and omits toggle while busy', () => {
+    const bar = new TrackingStatusBar();
+    bar.update({ project: '/project', review: { revision: 'r', busy: false, externalTracking: false, files: [] } } as unknown as ViewState);
+    const status = vi.mocked(vscode.window.createStatusBarItem)();
+    expect((status.tooltip as vscode.MarkdownString).value).toContain('[$(eye) Resume tracking](command:agentTandem.toggleExternalReview');
+    bar.update({ project: '/project', reviewBusy: true, review: { revision: 'r', busy: false, externalTracking: true, files: [] } } as unknown as ViewState);
+    expect((status.tooltip as vscode.MarkdownString).value).not.toContain('command:agentTandem.toggleExternalReview');
   });
 });

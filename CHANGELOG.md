@@ -8,6 +8,15 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- **Accounts** automatically scans currently signed-in native accounts (**Codex**, **Claude Code**, **Claude Desktop**, **Cursor**, and **Antigravity**) during refresh without requiring manual add, skipping accounts that are already saved. Removing an account keeps it skipped during background refreshes until you run **Refresh all**.
+- Hovering the **Review / Tracking** item in the status bar now includes a one-click **Pause tracking** (or **Resume tracking**) action.
+
+### Fixed
+
+- Fixed **Antigravity** system credential scanning on macOS (and other platforms using `go-keyring-base64:` encoding) failing with `Invalid Antigravity system credential.`, and extracted `id_token_email` offline for stable profile identity.
+
 ## [0.1.65] - 2026-12-17
 
 ### Added
