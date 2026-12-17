@@ -987,8 +987,6 @@ function dashboardGroups(filters: UsageFilters = { grouping: 'day' }) {
   return dashboardAccountGroups(usageDays(), filters, dashboardStatuses());
 }
 function accountInScope(provider: UsageProvider) {
-  const selectedProvider = el<HTMLSelectElement>('filter-provider').value;
-  if (selectedProvider && selectedProvider !== provider) return false;
   const id = el<HTMLSelectElement>('filter-account').value;
   return !id || dashboardGroups().some(row => row.provider === provider && (row.account?.id ?? UNKNOWN_ACCOUNT) === id);
 }
@@ -1013,7 +1011,8 @@ function renderAccountGroups(filters: UsageFilters) {
   const selected = !!filters.accountId;
   el('account-overview').hidden = selected;
   const root = el('account-groups'); root.replaceChildren();
-  for (const group of dashboardGroups(filters)) {
+  const renderedGroups = dashboardGroups(filters);
+  for (const group of renderedGroups) {
     const id = group.account?.id ?? UNKNOWN_ACCOUNT, item = node('article', undefined, 'account-group'); item.dataset.provider = group.provider;
     item.dataset.active = String(!!group.active);
     const historical = group.account;
@@ -1046,7 +1045,12 @@ function renderAccountGroups(filters: UsageFilters) {
     open.onclick = () => { selectScope(id, group.account ? '' : group.provider); el('dashboard').scrollIntoView?.({ block: 'start' }); };
     open.classList.add('account-group-open'); actions.prepend(open); item.append(actions); root.append(item);
   }
-  if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) if (!isChatAccount(profile.provider) && profile.provider !== 'Antigravity') {
+  if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) {
+    if (isChatAccount(profile.provider)) continue;
+    if (profile.provider === 'Antigravity') {
+      const account = usageAccount('Antigravity', profile.status?.account || profile.identity, profile.label);
+      if (account && renderedGroups.some(group => group.provider === 'Antigravity' && group.account?.id === account.id)) continue;
+    }
     const item = node('article', undefined, 'account-group'); item.dataset.kind = 'ide'; item.dataset.active = String(!!profile.active);
     item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined));
     item.append(node('p', 'Usage and quota are available in the app.', 'muted'));
