@@ -8,6 +8,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- Release tags publish AgentTandem to Open VSX alongside the VS Code Marketplace. Configure the `OVSX_PAT` GitHub Actions secret to enable Open VSX publishing.
+
 ## [0.1.64] - 2026-12-14
 
 ### Added

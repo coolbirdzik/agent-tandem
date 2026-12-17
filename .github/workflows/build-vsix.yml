@@ -148,3 +148,37 @@ jobs:
             auth_args+=(--oidc)
           fi
           npx --no-install vsce publish --packagePath "$vsix" --skip-duplicate "${auth_args[@]}"
+
+  publish-open-vsx:
+    name: Publish to Open VSX
+    needs: [build, release]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.release_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: open-vsx-publish-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v6
+        with:
+          name: agent-tandem-vsix
+          path: artifacts
+      - name: Verify and publish the tested VSIX
+        working-directory: artifacts
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        shell: bash
+        run: |
+          if [[ -z "$OVSX_PAT" ]]; then
+            echo '::error::Add the OVSX_PAT repository Actions secret to publish to Open VSX.'
+            exit 1
+          fi
+          vsix="agent-tandem-${RELEASE_TAG#v}.vsix"
+          sha256sum --check "$vsix.sha256"
+          npx --yes ovsx@1.5.0 publish "$vsix" --skip-duplicate

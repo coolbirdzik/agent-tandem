@@ -1,4 +1,4 @@
-# Publish AgentTandem on VS Code Marketplace
+# Publish AgentTandem on VS Code Marketplace and Open VSX
 
 ## 1. Create a publisher
 
@@ -29,6 +29,12 @@ The workflow uses `VSCE_PAT` when supplied; otherwise it uses OIDC. Missing or i
 
 The workflow derives content URLs from the GitHub repository and the branch or tag being built. Local builds default to `main`; pass `--branch YOUR_BRANCH` if needed. Commit the screenshots before submitting.
 
+### Open VSX credentials
+
+1. Sign in to Open VSX and accept the Publisher Agreement in your profile if prompted. [Open VSX publishing guide](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions)
+2. Confirm that your Open VSX account owns the `coolbirdv` namespace and can publish `coolbirdv.agent-tandem`. If your repository overrides `MARKETPLACE_PUBLISHER`, use the matching namespace. The VSIX uses the same publisher on both registries. [Open VSX namespace guide](https://github.com/EclipseFdn/open-vsx.org/wiki/Managing-Namespaces#namespace-ownership)
+3. Generate an Open VSX access token and save it as the `OVSX_PAT` repository secret under **Settings → Secrets and variables → Actions → Secrets** in the repository that receives the release tag. [Open VSX Access Tokens](https://open-vsx.org/user-settings/tokens)
+
 ## 3. Build the upload package
 
 ### GitHub Actions
@@ -41,9 +47,9 @@ The workflow derives content URLs from the GitHub repository and the branch or t
 
 Pushes to `main` and pull requests targeting `main` create **preview** artifacts. A manual run on `main` builds an upload package without creating a GitHub Release. The configured publisher is `coolbirdv`; the repository variable can override it.
 
-### Automatic GitHub Releases and Marketplace publishing from main tags
+### Automatic GitHub Releases and registry publishing from main tags
 
-Pushing a semantic version tag such as `v0.1.1` creates a GitHub Release after the unit tests and stable VS Code host tests pass, then publishes the same tested VSIX to VS Code Marketplace. The tag must match the version in `package.json` and point to a commit reachable from `origin/main`. Tags on unmerged feature branches are rejected. The workflow never bumps versions or pushes commits on your behalf.
+Pushing a semantic version tag such as `v0.1.1` creates a GitHub Release after the unit tests and stable VS Code host tests pass. The VS Code Marketplace and Open VSX jobs then publish the same tested VSIX independently. The tag must match the version in `package.json` and point to a commit reachable from `origin/main`. Tags on unmerged feature branches are rejected. The workflow never bumps versions or pushes commits on your behalf.
 
 Start from a clean, up-to-date `main`, choose one bump command, then release:
 
@@ -70,9 +76,9 @@ The workflow checks out the complete history and generates release notes from th
 
 The GitHub Release includes the VSIX and its SHA-256 checksum. The same git-history notes are prepended to the packaged `CHANGELOG.md`; `dist/release.json` records the source commit and tags. Source files are unchanged. Re-running the release job updates the assets/notes for the same release.
 
-Only the release job receives `contents: write`; test/build and publish jobs have read-only repository access. GitHub Release creation uses the workflow's `GITHUB_TOKEN`. The Marketplace job downloads the build artifact, verifies its SHA-256 checksum and publishes it with the locked VSCE CLI, without rebuilding. Publishing runs are serialized, and `--skip-duplicate` allows a failed workflow to be retried when the version already exists. PRs, main branch pushes and manual workflow runs do not publish.
+Only the release job receives `contents: write`. GitHub Release creation uses the workflow's `GITHUB_TOKEN`. Each publishing job downloads the build artifact, verifies its SHA-256 checksum and uploads it using a pinned CLI. Publishing runs are serialized per registry, and `--skip-duplicate` lets you retry when the version already exists. PRs, main branch pushes and manual workflow runs do not publish.
 
-If publishing fails after the GitHub Release is created, fix the publishing credential or policy and re-run the failed job in GitHub Actions. There is no need to bump the version again; the GitHub Release remains available.
+If publishing fails after the GitHub Release is created, fix the credential or publisher permissions, then re-run the failed job in GitHub Actions using the same tag. A missing `OVSX_PAT` fails the Open VSX job.
 
 Failed unit or host tests leave a downloadable **agent-tandem-test-diagnostics** artifact. It contains the unit JSON report and available VS Code logs/restart reports, so failures can be diagnosed even when packaging or release is skipped.
 
