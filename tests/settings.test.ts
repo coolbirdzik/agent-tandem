@@ -782,7 +782,7 @@ describe('Settings usage dashboard', () => {
   it('picks a separate text color for each agent from theme presets or a custom color', () => {
     render();
     const custom = document.querySelector<HTMLInputElement>('#status-bar-codex-custom')!, claude = () => [...document.querySelectorAll<HTMLElement>('.status-bar-preview-item')].at(-1)!;
-    expect(claude().style.color).toBe('var(--vscode-charts-green)'); expect(custom.hidden).toBe(true);
+    expect(claude().style.color).toBe('var(--vscode-charts-orange)'); expect(custom.hidden).toBe(true);
     choose('status-bar-claude-color', 'charts.purple');
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'preferences', value: { statusBar: { claudeColor: 'charts.purple' } } });
     expect(claude().style.color).toBe('var(--vscode-charts-purple)');
