@@ -106,3 +106,21 @@ it('does not invent progress bars when quota is loading, unavailable or credit b
   expect(quotaStatuses({}, preferences)[0]!.label).toBe('Quota —');
   expect(quotaStatuses({ accounts: { Codex: { status: 'loading' }, Claude: { status: 'ready', quota: { status: 'available', windows: [], credits: '$5' } } } }, preferences).map(status => status.label)).toEqual(['…', '$5']);
 });
+it('supports custom status bar apps including Antigravity, Cursor and Claude Desktop', () => {
+  expect(statusBarPreferenceChanges({ providers: 'custom', apps: ['Codex', 'Antigravity', 'Cursor', 'Antigravity'] })).toEqual([
+    { key: 'statusBarProviders', value: 'custom' },
+    { key: 'statusBarApps', value: ['Codex', 'Antigravity', 'Cursor'] },
+  ]);
+  expect(() => statusBarPreferenceChanges({ apps: ['UnknownApp'] })).toThrow('Invalid status bar');
+  const statuses = quotaStatuses({
+    accounts: {
+      Antigravity: { status: 'ready', account: { signedIn: true, email: 'dev@agy.test', method: 'Antigravity account' }, quota: { status: 'available', windows: [{ id: 'gemini:5h', label: 'Gemini · 5h', usedPercent: 10 }, { id: 'gemini:7d', label: 'Gemini · 7d', usedPercent: 5 }] } },
+      Cursor: { status: 'ready', account: { signedIn: true, email: 'dev@cursor.test', method: 'Cursor account' }, quota: { status: 'unavailable', windows: [] } },
+      'Claude Desktop': { status: 'ready', account: { signedIn: true, email: 'dev@claude.test', method: 'Claude Desktop account' }, quota: { status: 'unavailable', windows: [] } },
+    },
+  }, statusBarPreferences({ providers: 'custom', apps: ['Antigravity', 'Cursor', 'Claude Desktop'] }));
+  expect(statuses.map(s => s.provider)).toEqual(['Antigravity', 'Cursor', 'Claude Desktop']);
+  expect(statuses[0]!.text).toBe('$(sparkle) Gemini · $(agent-tandem-quota-window-5h) 90% · $(agent-tandem-quota-window-7d) 95%');
+  expect(statuses[1]!.text).toBe('$(symbol-event) Cursor · dev@cursor.test');
+  expect(statuses[2]!.text).toBe('$(agent-tandem-claude) Claude Desktop · dev@claude.test');
+});

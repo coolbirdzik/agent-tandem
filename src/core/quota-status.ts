@@ -1,8 +1,17 @@
 import type { ViewState } from './types';
+import type { AccountProvider } from './account-providers';
+import { accountProviderName, isChatAccount } from './account-providers';
+import type { ProviderAccountStatus } from '../providers/account-status';
+import type { UsageDashboardState } from './usage-dashboard';
 import { bankedResetCountdown, bankedResetDetails } from './banked-resets';
 import { statusBarPreferences, type StatusBarPreferences } from './status-bar-preferences';
 import { uniqueQuotaWindows } from './quota-windows';
-type QuotaState = Pick<ViewState, 'conversation' | 'composeProvider' | 'accounts'>;
+type QuotaState = {
+  conversation?: ViewState['conversation'];
+  composeProvider?: AccountProvider;
+  accounts?: Partial<Record<AccountProvider, ProviderAccountStatus>>;
+  managedAccounts?: UsageDashboardState['managedAccounts'];
+};
 /** Five cells (fits narrow laptop status bars) with eighth-block precision; reserve empty/full bars for the exact endpoints. */
 function quotaProgress(remaining: number) {
   const steps = remaining <= 0 ? 0 : remaining >= 100 ? 40 : Math.max(1, Math.min(39, Math.round(remaining * 0.4)));
@@ -57,8 +66,9 @@ export function quotaUsageTone(usedPercent: number) {
 }
 export function quotaStatus(state: QuotaState, options: Partial<StatusBarPreferences> = {}) {
   const preferences = statusBarPreferences(options);
-  const provider = state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex';
-  const status = state.accounts?.[provider], account = status?.account;
+  const provider: AccountProvider = state.composeProvider ?? state.conversation?.conversation.provider ?? 'Codex';
+  const status = state.accounts?.[provider] ?? state.managedAccounts?.find(row => row.provider === provider && row.active)?.status;
+  const account = status?.account;
   const windows = uniqueQuotaWindows(status?.quota?.windows);
   const remaining = windows.length ? Math.min(...windows.map(window => Math.max(0, 100 - window.usedPercent))) : undefined;
   const tone = remaining !== undefined ? quotaUsageTone(100 - remaining) : status?.status === 'loading' ? 'loading' : 'unavailable';
@@ -73,31 +83,50 @@ export function quotaStatus(state: QuotaState, options: Partial<StatusBarPrefere
   };
   const tightest = visibleWindows.reduce<typeof windows[number] | undefined>((best, window) => !best || left(window) < left(best) ? window : best, undefined);
   // Minimal: one column per window and only the tightest percentage (and its reset); hover names each window.
+  let previousScope = '';
   const summary = preferences.style === 'minimal' ? tightest ? `${visibleWindows.map(window => quotaGlyph('level', left(window))).join('')} ${Math.round(left(tightest))}%${merged && reset(tightest) ? ` ${reset(tightest)}` : ''}` : ''
     : visibleWindows.map(window => {
-      const remaining = left(window), label = quotaWindowLabel(window.label, preferences.style);
+      const remaining = left(window);
+      const separator = window.label.indexOf(' · ');
+      const scope = separator > 0 ? window.label.slice(0, separator) : '';
+      const rawLabel = scope && scope === previousScope ? window.label.slice(separator + 3) : window.label;
+      previousScope = scope;
+      const label = quotaWindowLabel(rawLabel, preferences.style);
       const quota = `${label} ${preferences.style === 'progress' ? quotaProgress(remaining) : preferences.style === 'rings' ? `${quotaGlyph('ring', remaining)} ${Math.round(remaining)}%` : `${Math.round(remaining)}%`}`;
       return merged && reset(window) ? `${quota} ${reset(window)}` : quota;
     }).join(' · ');
   const resets = status?.quota?.bankedResets;
-  const name = provider === 'Claude' ? 'Claude Code' : provider, parts: string[] = [];
+  const name = accountProviderName(provider), parts: string[] = [];
+  const desktopPrefix = !isChatAccount(provider) && provider !== 'Antigravity' ? name : undefined;
+  if (desktopPrefix) parts.push(desktopPrefix);
   for (const field of preferences.fields) {
-    if (field === 'quota') parts.push(summary || status?.quota?.credits || (status?.status === 'loading' ? '…' : 'Quota —'));
+    if (field === 'quota') {
+      const fallback = !isChatAccount(provider) && provider !== 'Antigravity'
+        ? (account?.signedIn ? (account.email || 'Signed in') : status?.status === 'loading' ? '…' : 'Signed out')
+        : (status?.status === 'loading' ? '…' : 'Quota —');
+      parts.push(summary || status?.quota?.credits || fallback);
+    }
     if (field === 'reset' && !merged) parts.push(visibleWindows.filter(window => window.resetsAt).map(window => preferences.style === 'text' ? `${window.label} reset ${bankedResetCountdown(window.resetsAt!).replace(/ left$/, '')}` : `${quotaWindowLabel(window.label, preferences.style)} ${reset(window)}`).join(' · ') || 'Reset —');
     if (field === 'bankedResets' && resets?.availableCount) parts.push(preferences.style === 'text' ? `${resets.availableCount} banked reset${resets.availableCount === 1 ? '' : 's'}` : `↻ ${resets.availableCount}`);
     if (field === 'account') parts.push(account?.email || account?.method || 'Account —');
     if (field === 'plan') parts.push(account?.plan || 'Plan —');
   }
-  const icon = provider === 'Codex' ? 'agent-tandem-codex' : 'agent-tandem-claude';
+  const icon = provider === 'Codex' ? 'agent-tandem-codex' : provider === 'Claude' || provider === 'Claude Desktop' ? 'agent-tandem-claude' : provider === 'Antigravity' ? 'sparkle' : 'symbol-event';
   const label = preferences.style === 'icons' ? '' : parts.join(' · ');
   const text = `$(${icon})${label ? ` ${label}` : ''}`;
   const details = windows.map(window => `${window.label}: ${Math.round(Math.max(0, 100 - window.usedPercent) * 10) / 10}% remaining${window.resetsAt ? ` · ${resetSummary(window.resetsAt, now)}` : ''}`).join('\n');
   return { provider, tone, icon, label, text, tooltip: [`${name}${account?.email ? ` · ${account.email}` : ''}${account?.plan ? ` · ${account.plan}` : ''}`, details || status?.quota?.detail || status?.error || 'Quota has not been reported by the selected CLI.', status?.quotaCached && status.updatedAt ? `Cached quota · ${new Date(status.updatedAt).toLocaleString()}` : undefined, status?.quotaCached ? status.error : undefined, status?.quota?.credits, ...bankedResetDetails(resets, now, { showExpiryDate: false }), 'Open quota & quick account switch · Open usage dashboard from menu'].filter(Boolean).join('\n') };
 }
 
+export function statusBarProvidersFor(preferences: StatusBarPreferences, active: AccountProvider = 'Codex'): AccountProvider[] {
+  if (preferences.providers === 'custom') return preferences.apps ?? ['Codex', 'Claude'];
+  if (preferences.providers === 'both') return ['Codex', 'Claude'];
+  if (preferences.providers === 'active') return [active];
+  return [preferences.providers === 'claude' ? 'Claude' : 'Codex'];
+}
+
 export function quotaStatuses(state: QuotaState, preferences: StatusBarPreferences) {
-  const active = state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex';
-  const providers = preferences.providers === 'both' ? ['Codex', 'Claude'] as const
-    : [preferences.providers === 'active' ? active : preferences.providers === 'claude' ? 'Claude' : 'Codex'] as const;
+  const active: AccountProvider = state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex';
+  const providers = statusBarProvidersFor(preferences, active);
   return providers.map(provider => quotaStatus({ ...state, conversation: undefined, composeProvider: provider }, preferences));
 }

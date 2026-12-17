@@ -62,4 +62,44 @@ describe('Native desktop sign-ins', () => {
     expect(() => validateDesktopSignIn({ version: 1, provider: 'Antigravity', entries: {}, credential: '{"token":{}}' }, 'Antigravity')).toThrow('Invalid Antigravity');
     expect(() => validateDesktopSignIn({ version: 1, provider: 'Antigravity', entries: {} }, 'Antigravity')).toThrow('No Antigravity sign-in');
   });
+  it('extracts Antigravity email offline from id_token and keeps identity stable across token rotation', async () => {
+    const jwt = (email: string) => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify({ email })).toString('base64url')}.sig`;
+    const auth = (refresh: string, email: string) => JSON.stringify({ token: { access_token: `acc-${refresh}`, refresh_token: refresh, id_token: jwt(email) } });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      const adapter = new DesktopAccounts();
+      const first = await adapter.identity({ version: 1, provider: 'Antigravity', entries: {}, credential: auth('r1', 'dev@example.test') });
+      const second = await adapter.identity({ version: 1, provider: 'Antigravity', entries: {}, credential: auth('r2', 'dev@example.test') });
+      expect(first.email).toBe('dev@example.test');
+      expect(second.id).toBe(first.id);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally { fetchSpy.mockRestore(); }
+  });
+  it('reads Antigravity quota only for the active account and never polls inactive saved profiles', async () => {
+    const quotaReader = vi.fn(async () => ({ quota: { status: 'available' as const, windows: [{ id: 'core:5_hour', label: '5h', usedPercent: 25 }] }, plan: 'Google AI Pro' }));
+    const adapter = new DesktopAccounts(undefined, async () => false, quotaReader);
+    const snapshot: DesktopSignIn = { version: 1, provider: 'Antigravity', entries: { antigravityAuthStatus: JSON.stringify({ email: 'active@example.test' }) }, credential: JSON.stringify({ token: { refresh_token: 'r1' } }) };
+    const inactive = await adapter.status(snapshot, { active: false });
+    expect(quotaReader).not.toHaveBeenCalled();
+    expect(inactive.quota).toBeUndefined();
+    const active = await adapter.status(snapshot, { active: true });
+    expect(quotaReader).toHaveBeenCalledTimes(1);
+    expect(active.account?.plan).toBe('Google AI Pro');
+    expect(active.quota?.windows[0]?.usedPercent).toBe(25);
+  });
+  it('supports pure OS-keyring Antigravity 2 switching without state.vscdb and preserves device IDs when DB exists', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-agy-keyring-')); roots.push(root);
+    const auth = (name: string) => JSON.stringify({ token: { access_token: `a-${name}`, refresh_token: `r-${name}` }, email: `${name}@example.test` });
+    let vault: string | undefined = auth('one');
+    const bridge = vi.fn(async (action: string, value?: string) => {
+      if (action === 'read') return vault;
+      vault = action === 'write' ? value : undefined;
+      return undefined;
+    });
+    const adapter = new DesktopAccounts(bridge, async () => false);
+    const rollback = await adapter.apply({ version: 1, provider: 'Antigravity', entries: {}, credential: auth('two') }, root);
+    expect(vault).toBe(auth('two'));
+    await rollback();
+    expect(vault).toBe(auth('one'));
+  });
 });

@@ -69,13 +69,21 @@ export function settingsHtml(resources: PanelResources) {
         </div>
         <div class="preference-row">
           <h3>Agents</h3>
-          <p class="muted" id="status-bar-providers-description">Choose which agents appear in the status bar. Each agent has its own quota and hover details.</p>
+          <p class="muted" id="status-bar-providers-description">Toggle apps and drag to reorder how they appear in the status bar.</p>
           <select id="status-bar-providers" aria-label="Agents" aria-describedby="status-bar-providers-description">
             <option value="both">Codex and Claude Code</option>
             <option value="active">Selected chat agent</option>
             <option value="codex">Codex only</option>
             <option value="claude">Claude Code only</option>
+            <option value="custom" id="status-bar-custom-option">Antigravity</option>
           </select>
+          <div class="status-bar-apps" id="status-bar-apps" role="list" aria-label="Status bar apps (drag to reorder)">
+            <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Codex"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Codex"><span>Codex</span></label>
+            <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Claude"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Claude"><span>Claude Code</span></label>
+            <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Antigravity"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Antigravity"><span>Antigravity</span></label>
+            <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Cursor"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Cursor"><span>Cursor</span></label>
+            <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Claude Desktop"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Claude Desktop"><span>Claude Desktop</span></label>
+          </div>
         </div>
         <div class="preference-row">
           <h3>Appearance</h3>

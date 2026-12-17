@@ -774,6 +774,14 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .status-bar-color .tandem-dropdown{flex:1}
 .status-bar-color input[type=color]{flex:none;width:32px;height:var(--settings-field-height);padding:0 2px;border:1px solid var(--line);background:transparent;cursor:pointer}
 .status-bar-fields{min-width:0;border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px 20px}
+.status-bar-apps{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.status-bar-app-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px 5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);cursor:grab;user-select:none;transition:border-color .12s,opacity .12s,background-color .12s}
+.status-bar-app-chip:hover{border-color:var(--vscode-focusBorder,var(--tandem-focus))}
+.status-bar-app-chip:has(input:checked){background:color-mix(in srgb,var(--vscode-button-background) 14%,var(--surface));border-color:color-mix(in srgb,var(--vscode-button-background) 55%,var(--line))}
+.status-bar-app-chip.dragging{opacity:.45;cursor:grabbing}
+.status-bar-app-chip.drag-over{border-color:var(--vscode-focusBorder,var(--tandem-focus));box-shadow:inset 2px 0 0 var(--vscode-focusBorder,var(--tandem-focus))}
+.status-bar-app-chip input{margin:0;cursor:pointer}
+.status-bar-drag-handle{color:var(--muted);font-size:13px;cursor:grab}
 .status-bar-preview{display:flex;flex-wrap:wrap;justify-self:stretch;gap:8px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--vscode-statusBar-background);color:var(--vscode-statusBar-foreground)}
 .status-bar-preview-item{display:inline-flex;align-items:center;gap:6px;overflow-wrap:anywhere;font-size:12px;padding:2px 8px}
 .status-bar-preview-item:focus-visible{outline:1px solid var(--tandem-focus);border-radius:3px}

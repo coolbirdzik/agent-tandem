@@ -1213,16 +1213,37 @@
             "both",
             "active",
             "codex",
-            "claude"
+            "claude",
+            "custom"
           ],
           "enumDescriptions": [
             "Show Codex and Claude Code together.",
             "Show only the agent selected in chat.",
             "Show only Codex.",
-            "Show only Claude Code."
+            "Show only Claude Code.",
+            "Show the custom list of apps configured in agentTandem.statusBarApps."
           ],
           "default": "both",
           "description": "Agents shown in the status bar. Each agent has its own quota and hover details."
+        },
+        "agentTandem.statusBarApps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "Codex",
+              "Claude",
+              "Antigravity",
+              "Cursor",
+              "Claude Desktop"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [
+            "Codex",
+            "Claude"
+          ],
+          "description": "Apps shown in the status bar when agentTandem.statusBarProviders is set to custom."
         },
         "agentTandem.statusBarStyle": {
           "type": "string",
@@ -1489,6 +1510,8 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:watch": "node scripts/dev.mjs --watch",
+    "dev:anti": "node scripts/dev.mjs --anti",
+    "dev:anti:watch": "node scripts/dev.mjs --anti --watch",
     "build": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",

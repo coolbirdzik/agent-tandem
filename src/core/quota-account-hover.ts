@@ -1,5 +1,6 @@
 import type { UsageDashboardState } from './usage-dashboard';
-import type { ConversationProvider } from '../providers/conversations';
+import type { AccountProvider } from './account-providers';
+import type { ProviderAccountStatus } from '../providers/account-status';
 import { profileIdentityKey } from './account-identity';
 import { bankedResetCountdown } from './banked-resets';
 import { resetSummary, quotaUsageTone } from './quota-status';
@@ -30,7 +31,9 @@ const meter = (remaining: number, tone: keyof typeof meterFill, webview: boolean
   return `<img src="data:image/svg+xml;base64,${btoa(svg)}" width="${width}" height="${height}" align="middle" alt="">`;
 };
 
-export type QuotaAccountHoverState = Pick<UsageDashboardState, 'accounts' | 'managedAccounts' | 'accountsRefreshing' | 'accountsError' | 'accountsNotice' | 'accountSwitch' | 'accountsBusy' | 'accountSwitchBlocked'>;
+export type QuotaAccountHoverState = Omit<Pick<UsageDashboardState, 'accounts' | 'managedAccounts' | 'accountsRefreshing' | 'accountsError' | 'accountsNotice' | 'accountSwitch' | 'accountsBusy' | 'accountSwitchBlocked'>, 'accounts'> & {
+  accounts?: Partial<Record<AccountProvider, ProviderAccountStatus>>;
+};
 
 export function quotaAccountActionsBlocked(state: QuotaAccountHoverState) {
   return !!(state.accountsBusy || state.accountSwitchBlocked || state.accountSwitch?.status === 'running');
@@ -42,8 +45,8 @@ export function canUseBankedReset(state: QuotaAccountHoverState) {
     && status.status === 'ready' && !status.quotaCached && (status.quota?.bankedResets?.availableCount ?? 0) > 0;
 }
 
-export function quotaAccountHoverHtml(provider: ConversationProvider, state: QuotaAccountHoverState, surface: 'native' | 'webview', theme: 'light' | 'dark' = 'dark') {
-  const status = state.accounts?.[provider], account = status?.account, now = Date.now();
+export function quotaAccountHoverHtml(provider: AccountProvider, state: QuotaAccountHoverState, surface: 'native' | 'webview', theme: 'light' | 'dark' = 'dark') {
+  const status = state.accounts?.[provider] ?? state.managedAccounts?.find(row => row.provider === provider && row.active)?.status, account = status?.account, now = Date.now();
   const webview = surface === 'webview';
   const color = (text: string, tone: keyof typeof colors) => {
     const attributes = webview ? `data-tone="${tone}"` : `style="color:var(--vscode-${colors[tone]});"`;
@@ -67,7 +70,12 @@ export function quotaAccountHoverHtml(provider: ConversationProvider, state: Quo
   const busy = quotaAccountActionsBlocked(state);
   const blocks: string[] = [];
   // Markdown hovers strip font sizing. A sized image keeps the real provider mark legible.
-  const svg = provider === 'Codex' ? codexIcon.replace('fill="black"', `fill="${theme === 'dark' ? 'white' : 'black'}"`) : claudeIcon;
+  const geminiStar = (accent: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M12 2C12.9 7.2 16.8 11.1 22 12C16.8 12.9 12.9 16.8 12 22C11.1 16.8 7.2 12.9 2 12C7.2 11.1 11.1 7.2 12 2Z" fill="${accent}"/></svg>`;
+  const desktopBadge = (glyph: string, accent: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${accent}" fill-opacity="0.18"/><text x="12" y="16" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="${accent}">${glyph}</text></svg>`;
+  const svg = provider === 'Codex' ? codexIcon.replace('fill="black"', `fill="${theme === 'dark' ? 'white' : 'black'}"`)
+    : provider === 'Claude' || provider === 'Claude Desktop' ? claudeIcon
+      : provider === 'Antigravity' ? geminiStar(theme === 'dark' ? '#8ab4f8' : '#1a73e8')
+        : desktopBadge('↗', theme === 'dark' ? '#e5e7eb' : '#111827');
   const providerIcon = webview ? '<span class="quota-hover-avatar"></span>'
     : `<img src="data:image/svg+xml;base64,${btoa(svg)}" width="24" height="24" align="middle" alt="">`;
   const display = accountHeading(provider, account, accountDisplayProfile(provider, account, state.managedAccounts)?.label, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded');

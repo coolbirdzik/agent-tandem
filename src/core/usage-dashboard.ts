@@ -1,4 +1,5 @@
 import type { ConversationProvider } from '../providers/conversations';
+import type { AccountProvider } from './account-providers';
 import type { ProviderAccountStatus } from '../providers/account-status';
 import { addApiCost, emptyApiCost, type ApiCost } from './api-pricing';
 import { UNKNOWN_ACCOUNT, usageAccount, type UsageAccount } from './usage-account';
@@ -69,6 +70,7 @@ export interface UsageDashboardState {
   storageFreed?: import('./storage-freed').StorageFreed;
   status: 'idle' | 'loading' | 'ready' | 'error'; data?: UsageHistoryData; error?: string;
   accounts?: Partial<Record<ConversationProvider, ProviderAccountStatus>>;
+  desktopAccounts?: Partial<Record<AccountProvider, ProviderAccountStatus>>;
   activeProvider?: ConversationProvider;
   preferences: { showQuotaInStatusBar: boolean; grouping: UsageGrouping; statusBar?: import('./status-bar-preferences').StatusBarPreferences; claudeConversationTarget?: import('./types').ClaudeConversationTarget };
 }

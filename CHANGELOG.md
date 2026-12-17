@@ -10,7 +10,14 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ### Added
 
+- **Antigravity** accounts display live quota windows and AI credits for the active sign-in using the official `agy usage --json` CLI, and retain cached quota for saved inactive accounts without polling inactive tokens.
+- Customize which apps appear in the bottom status bar (**Codex**, **Claude Code**, **Antigravity**, **Cursor**, **Claude Desktop**) in **Preferences → Status bar** (`agentTandem.statusBarProviders: "custom"` and `agentTandem.statusBarApps`), with per-app quota, hover tooltips, and quick account switching.
+- Cross-platform OS keyring support (Windows Credential Manager, macOS Keychain, and Linux `secret-tool`) for saving and switching Antigravity 2.0 sign-ins, including pure keyring setups without `state.vscdb`.
 - Release tags publish AgentTandem to Open VSX alongside the VS Code Marketplace. Configure the `OVSX_PAT` GitHub Actions secret to enable Open VSX publishing.
+
+### Changed
+
+- **Antigravity** account switching now checks that all Antigravity windows and `agy` CLI sessions are closed before updating sign-in state, extracts email offline from OIDC tokens to keep profile identities stable across token rotations, and leaves device/machine IDs untouched.
 
 ## [0.1.64] - 2026-12-14
 

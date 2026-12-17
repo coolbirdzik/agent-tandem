@@ -327,12 +327,12 @@ export class AccountProfiles {
       const data = await this.read(); data.profiles = data.profiles.filter(row => row.id !== id); await this.save(data);
     });
   }
-  async desktopStatus(profile: AccountProfile | AppAccountProvider) {
+  async desktopStatus(profile: AccountProfile | AppAccountProvider, signal?: AbortSignal) {
     const provider = typeof profile === 'string' ? profile : profile.provider;
     if (isChatAccount(provider)) throw new Error('Choose a desktop provider.');
     if (provider === 'Claude Desktop') return this.claudeDesktop.status(typeof profile === 'string' ? await this.defaults(provider) : this.claudeDesktop.snapshotDir(this.home(profile.id)));
     const snapshot = typeof profile === 'string' ? await this.desktop.snapshot(provider, await this.defaults(provider)) : await readDesktopSignIn(path.join(this.home(profile.id), 'sign-in.json'), provider);
-    return this.desktop.status(snapshot);
+    return this.desktop.status(snapshot, { active: typeof profile === 'string', signal });
   }
   async importFile(provider: AccountProvider, file: string) {
     if (provider === 'Claude Desktop') return this.import(provider, '');

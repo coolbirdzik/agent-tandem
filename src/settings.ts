@@ -17,7 +17,7 @@ import { accountDisplayProfile, accountHeading } from './core/account-display';
 import { sameAccountIdentity } from './core/account-identity';
 import { quotaAccountHoverHtml } from './core/quota-account-hover';
 import { statusBarPreferences, type StatusBarField, type StatusBarPreferences } from './core/status-bar-preferences';
-import { ACCOUNT_PROVIDERS, accountProviderName, accountProviderDetail, isChatAccount, type AccountProvider } from './core/account-providers';
+import { ACCOUNT_PROVIDERS, accountProviderName, accountProviderDetail, isAccountProvider, isChatAccount, type AccountProvider } from './core/account-providers';
 import { validAssignmentScope, type UsageAssignmentScope } from './core/usage-attribution';
 import type { CleanupKind } from './core/storage';
 import { CheckboxRangeSelection } from './ui/checkbox-range';
@@ -584,12 +584,87 @@ for (const [key, agent] of Object.entries(statusBarColorControls)) {
 }
 /** CSS for a status bar color value: theme ids map to the webview's --vscode-* variables. */
 const statusBarCss = (value: string) => !value ? '' : value.startsWith('#') ? value : `var(--vscode-${value.replace('.', '-')})`;
-for (const [id, key] of [['status-bar-providers', 'providers'], ['status-bar-windows', 'quotaWindows'], ['status-bar-alignment', 'alignment'], ['status-bar-style', 'style']]) {
-  el<HTMLSelectElement>(id!).onchange = () => { renderStatusBarPreview(); send('preferences', { statusBar: { [key!]: el<HTMLSelectElement>(id!).value } }); };
+function commitStatusBarApps() {
+  const apps = selectedStatusBarApps();
+  el<HTMLSelectElement>('status-bar-providers').value = 'custom';
+  updateCustomAppsOptionLabel(apps);
+  renderStatusBarPreview();
+  send('preferences', { statusBar: { providers: 'custom', apps } });
 }
+function updateCustomAppsOptionLabel(apps: AccountProvider[]) {
+  const option = document.getElementById('status-bar-custom-option');
+  if (option) option.textContent = apps.length ? apps.map(accountProviderName).join(' · ') : 'Antigravity';
+}
+for (const [id, key] of [['status-bar-providers', 'providers'], ['status-bar-windows', 'quotaWindows'], ['status-bar-alignment', 'alignment'], ['status-bar-style', 'style']]) {
+  el<HTMLSelectElement>(id!).onchange = () => {
+    if (key === 'providers') {
+      const mode = el<HTMLSelectElement>('status-bar-providers').value as StatusBarPreferences['providers'];
+      syncStatusBarAppCheckboxes(mode, state?.preferences.statusBar?.apps ?? ['Codex', 'Claude']);
+      if (mode === 'custom') { commitStatusBarApps(); return; }
+    }
+    renderStatusBarPreview();
+    send('preferences', { statusBar: { [key!]: el<HTMLSelectElement>(id!).value } });
+  };
+}
+const statusBarAppsContainer = document.getElementById('status-bar-apps');
+let draggedAppChip: HTMLElement | null = null;
+statusBarAppsContainer?.querySelectorAll<HTMLElement>('[data-status-app-item]').forEach(chip => {
+  chip.addEventListener('dragstart', event => {
+    draggedAppChip = chip;
+    chip.classList.add('dragging');
+    event.dataTransfer?.setData('text/plain', chip.dataset.statusAppItem || '');
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  });
+  chip.addEventListener('dragover', event => {
+    if (!draggedAppChip || draggedAppChip === chip) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const rect = chip.getBoundingClientRect();
+    const after = event.clientX > rect.left + rect.width / 2;
+    statusBarAppsContainer.insertBefore(draggedAppChip, after ? chip.nextSibling : chip);
+    chip.classList.add('drag-over');
+  });
+  chip.addEventListener('dragleave', () => chip.classList.remove('drag-over'));
+  chip.addEventListener('drop', event => {
+    event.preventDefault();
+    chip.classList.remove('drag-over');
+  });
+  chip.addEventListener('dragend', () => {
+    chip.classList.remove('dragging');
+    statusBarAppsContainer.querySelectorAll('.drag-over').forEach(node => node.classList.remove('drag-over'));
+    if (draggedAppChip) {
+      draggedAppChip = null;
+      commitStatusBarApps();
+    }
+  });
+});
+document.querySelectorAll<HTMLInputElement>('[data-status-app]').forEach(input => {
+  input.onchange = () => commitStatusBarApps();
+});
 document.querySelectorAll<HTMLInputElement>('[data-status-field]').forEach(input => {
   input.onchange = () => { renderStatusBarPreview(); send('preferences', { statusBar: { fields: selectedStatusBarFields() } }); };
 });
+function selectedStatusBarApps(): AccountProvider[] {
+  return [...document.querySelectorAll<HTMLInputElement>('#status-bar-apps [data-status-app]:checked')].map(input => input.dataset.statusApp as AccountProvider);
+}
+function syncStatusBarAppCheckboxes(mode: StatusBarPreferences['providers'], customApps: AccountProvider[] = ['Codex', 'Claude']) {
+  const activeApps: AccountProvider[] = mode === 'custom' ? customApps
+    : mode === 'both' ? ['Codex', 'Claude']
+      : mode === 'claude' ? ['Claude']
+        : mode === 'codex' ? ['Codex']
+          : [state?.activeProvider ?? 'Codex'];
+  updateCustomAppsOptionLabel(mode === 'custom' ? customApps : activeApps);
+  if (statusBarAppsContainer) {
+    const ordered = [...activeApps, ...ACCOUNT_PROVIDERS.filter(app => !activeApps.includes(app))];
+    for (const app of ordered) {
+      const chip = statusBarAppsContainer.querySelector<HTMLElement>(`[data-status-app-item="${app}"]`);
+      if (chip) statusBarAppsContainer.append(chip);
+    }
+  }
+  document.querySelectorAll<HTMLInputElement>('[data-status-app]').forEach(input => {
+    input.checked = activeApps.includes(input.dataset.statusApp as AccountProvider);
+  });
+}
 function selectedStatusBarFields(): StatusBarField[] {
   const selected = [...document.querySelectorAll<HTMLInputElement>('[data-status-field]:checked')].map(input => input.dataset.statusField as StatusBarField);
   // Preserve custom field ordering configured in VS Code settings.
@@ -598,15 +673,16 @@ function selectedStatusBarFields(): StatusBarField[] {
 }
 function renderStatusBarHover(target: Element) {
   const provider = target.getAttribute('data-hover-hint');
-  if (provider !== 'Codex' && provider !== 'Claude') return undefined;
+  if (!isAccountProvider(provider)) return undefined;
   const content = node('div', undefined, 'quota-account-hover');
+  const accounts = { ...state?.desktopAccounts, ...state?.accounts };
   // Only the shared template emits icon syntax. Account strings are already HTML-escaped.
-  content.innerHTML = quotaAccountHoverHtml(provider, state ?? {}, 'webview').replace(/\$\(([\w-]+)(~spin)?\)/g, (reference, name: string, spin?: string) => {
+  content.innerHTML = quotaAccountHoverHtml(provider, { ...(state ?? {}), accounts }, 'webview').replace(/\$\(([\w-]+)(~spin)?\)/g, (reference, name: string, spin?: string) => {
     const glyph = quotaGlyphCharacter(reference);
     if (glyph) return `<span class="quota-window-badge" role="img" aria-label="${name.endsWith('-5h') ? '5h' : '7d'}">${glyph}</span>`;
     return `<span class="codicon codicon-${name}${spin ? ' codicon-modifier-spin' : ''}" aria-hidden="true"></span>`;
   });
-  const avatar = providerIcon(provider);
+  const avatar = accountAppIcon(provider);
   avatar.classList.add('quota-hover-avatar');
   content.querySelector('.quota-hover-avatar')?.replaceWith(avatar);
   return content;
@@ -617,13 +693,20 @@ function renderStatusBarPreview() {
   document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.status-bar-controls select, .status-bar-controls input:not(#show-status-quota)').forEach(input => { input.disabled = !enabled || (iconsOnly && (input.dataset.statusField !== undefined || input.id === 'status-bar-windows')); });
   dropdowns.sync();
   if (!enabled) { root.append(node('span', 'Status bar hidden', 'muted')); return; }
-  const preferences = statusBarPreferences({ providers: el<HTMLSelectElement>('status-bar-providers').value as StatusBarPreferences['providers'], fields: selectedStatusBarFields(), quotaWindows: el<HTMLSelectElement>('status-bar-windows').value as StatusBarPreferences['quotaWindows'], style: el<HTMLSelectElement>('status-bar-style').value as StatusBarPreferences['style'], codexColor: statusBarColor('codex'), claudeColor: statusBarColor('claude') });
-  for (const value of quotaStatuses({ accounts: state?.accounts, composeProvider: state?.activeProvider }, preferences)) {
-    const item = node('span', undefined, 'status-bar-preview-item'), icon = providerIcon(value.provider);
+  const preferences = statusBarPreferences({ providers: el<HTMLSelectElement>('status-bar-providers').value as StatusBarPreferences['providers'], apps: selectedStatusBarApps(), fields: selectedStatusBarFields(), quotaWindows: el<HTMLSelectElement>('status-bar-windows').value as StatusBarPreferences['quotaWindows'], style: el<HTMLSelectElement>('status-bar-style').value as StatusBarPreferences['style'], codexColor: statusBarColor('codex'), claudeColor: statusBarColor('claude') });
+  const accounts = { ...state?.desktopAccounts, ...state?.accounts };
+  const items = quotaStatuses({ accounts, managedAccounts: state?.managedAccounts, composeProvider: state?.activeProvider }, preferences);
+  if (!items.length) { root.append(node('span', 'No apps selected', 'muted')); return; }
+  for (const value of items) {
+    const item = node('span', undefined, 'status-bar-preview-item');
+    const icon = isChatAccount(value.provider) || value.provider === 'Claude Desktop'
+      ? providerIcon(value.provider === 'Codex' ? 'Codex' : 'Claude')
+      : node('span', undefined, `codicon codicon-${value.icon}`);
     icon.setAttribute('aria-hidden', 'true'); item.append(icon);
     item.dataset.hoverHint = value.provider; item.tabIndex = 0;
-    const custom = value.provider === 'Claude' ? preferences.claudeColor : preferences.codexColor;
-    item.style.color = custom ? statusBarCss(custom) : value.tone === 'healthy' ? statusBarCss('charts.green') : value.tone === 'loading' ? statusBarCss(value.provider === 'Claude' ? 'charts.orange' : 'charts.blue') : '';
+    const custom = value.provider === 'Claude' || value.provider === 'Claude Desktop' ? preferences.claudeColor : value.provider === 'Codex' ? preferences.codexColor : '';
+    const brandColor = value.provider === 'Claude' || value.provider === 'Claude Desktop' ? 'charts.orange' : value.provider === 'Antigravity' ? 'charts.blue' : undefined;
+    item.style.color = custom ? statusBarCss(custom) : brandColor ? statusBarCss(brandColor) : value.tone === 'healthy' ? statusBarCss('charts.green') : value.tone === 'loading' ? statusBarCss('charts.blue') : '';
     for (const part of value.label.split(/(\$\([\w-]+\))/).filter(Boolean)) {
       const glyph = quotaGlyphCharacter(part), codicon = /^\$\(([\w-]+)\)$/.exec(part)?.[1];
       if (glyph) item.append(node('span', glyph, 'status-bar-glyph'));
@@ -931,7 +1014,20 @@ function renderAccountGroups(filters: UsageFilters) {
   }
   if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) if (!isChatAccount(profile.provider)) {
     const item = node('article', undefined, 'account-group'); item.dataset.kind = 'ide'; item.dataset.active = String(!!profile.active);
-    item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined), node('p', 'Usage and quota are available in the app.', 'muted'));
+    item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined));
+    const quotaWindows = profile.status?.quota?.windows ?? [];
+    if (profile.provider === 'Antigravity' && quotaWindows.length) {
+      const meters = node('div', undefined, 'managed-account-quota');
+      for (const window of quotaWindows) {
+        const row = node('div'), label = node('span', `${quotaWindowText(window.label)} · ${Math.round((100 - window.usedPercent) * 10) / 10}% left`), meter = node('progress');
+        meter.max = 100; meter.value = Math.max(0, 100 - window.usedPercent); meter.setAttribute('aria-label', `${profile.label} ${window.label} quota remaining`);
+        if (window.resetsAt) label.title = `Resets ${new Date(window.resetsAt).toLocaleString()}`;
+        row.append(label, meter); meters.append(row);
+      }
+      item.append(meters);
+    } else {
+      item.append(node('p', profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to read Antigravity quota via agy CLI.' : 'Quota is cached when active. Switch to refresh.') : 'Usage and quota are available in the app.', 'muted'));
+    }
     const actions = node('div', undefined, 'actions'), open = node('button', 'Manage account'); open.classList.add('account-group-open'); open.onclick = () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; actions.append(open); item.append(actions); root.append(item);
   }
   if (!root.children.length) root.append(node('p', state?.status === 'loading' ? 'Loading accounts…' : 'No account usage in this selection.', 'empty'));
@@ -939,12 +1035,12 @@ function renderAccountGroups(filters: UsageFilters) {
 function accountAppIcon(provider: AccountProvider) {
   if (isChatAccount(provider)) return providerIcon(provider);
   if (provider === 'Claude Desktop') return providerIcon('Claude');
-  const mark = node('span', provider === 'Cursor' ? '↗' : 'A', 'account-app-mark'); mark.dataset.provider = provider; mark.setAttribute('aria-hidden', 'true'); return mark;
+  const mark = node('span', provider === 'Cursor' ? '↗' : '✦', 'account-app-mark'); mark.dataset.provider = provider; mark.setAttribute('aria-hidden', 'true'); return mark;
 }
 function renderAccountConnection() {
   const provider = el<HTMLSelectElement>('account-provider').value as AccountProvider;
   el('account-add').textContent = isChatAccount(provider) ? 'Sign in' : `Open ${provider}`;
-  el('account-connection-detail').textContent = isChatAccount(provider) ? 'Sign in in a separate CLI profile, or save the account you already use.' : provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then save its current sign-in here. Quota stays in the app.' : `Sign in in ${provider}, then save its current sign-in here. Quota stays in the app.`;
+  el('account-connection-detail').textContent = isChatAccount(provider) ? 'Sign in in a separate CLI profile, or save the account you already use.' : provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then save its current sign-in here. Quota stays in the app.' : provider === 'Antigravity' ? 'Sign in in Antigravity, then save its current sign-in here. Active quota is read via the official agy CLI; close all Antigravity windows and CLI sessions before switching.' : `Sign in in ${provider}, then save its current sign-in here. Quota stays in the app.`;
   el('account-import').title = isChatAccount(provider) ? 'Import native CLI account JSON' : provider === 'Claude Desktop' ? 'Claude Desktop sign-ins are saved from the app, not imported' : 'Import an AgentTandem desktop sign-in JSON';
   // Claude Desktop saves a whole profile folder bound to this computer, never a JSON file.
   el<HTMLButtonElement>('account-import').hidden = provider === 'Claude Desktop';
@@ -998,17 +1094,17 @@ function renderManagedAccounts() {
     }
     { const banked = bankedResetPopover(profile.status?.quota?.bankedResets); if (banked) windows.append(banked); }
     const reset = profile.active && codexResetControls(profile.provider, profile.status); if (reset) windows.append(reset);
-    if (!windows.children.length) windows.append(node('p', profile.status?.error || (isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : 'Sign-in saved locally · quota in app'), 'muted'));
+    if (!windows.children.length) windows.append(node('p', profile.status?.error || (isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to check Antigravity quota via agy CLI' : 'Quota cached when active · switch to refresh') : 'Sign-in saved locally · quota in app'), 'muted'));
     item.append(windows);
     const deadline = signInDeadline(profile.signInExpiresAt); if (deadline) item.append(deadline);
     const actions = node('div', undefined, 'actions');
     for (const [action, label] of [['switch', profile.active ? 'Active' : 'Switch account'], ['refreshAccount', 'Refresh'], [isChatAccount(profile.provider) ? 'login' : 'open', isChatAccount(profile.provider) ? 'Sign in' : 'Open app'], ['rename', 'Rename'], ['remove', 'Remove']]) {
       const switching = action === 'switch' && state?.accountSwitch?.status === 'running' && state.accountSwitch.profileId === profile.id;
       const button = node('button', switching ? 'Switching…' : label, action === 'switch' ? '' : 'quiet'); button.disabled = busy || (action === 'switch' && (!!profile.active || !!state?.accountSwitchBlocked)) || (action === 'refreshAccount' && !!state?.accountsRefreshing);
-      if (action === 'refreshAccount') button.title = profile.active ? 'Read this account from the active CLI sign-in' : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : 'Check this saved sign-in';
+      if (action === 'refreshAccount') button.title = profile.active ? (profile.provider === 'Antigravity' ? 'Refresh active Antigravity quota via agy CLI' : 'Read this account from the active CLI sign-in') : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : profile.provider === 'Antigravity' ? 'Check this saved sign-in locally (inactive accounts are never polled)' : 'Check this saved sign-in';
       if (switching) { const spinner = node('span', undefined, 'codicon codicon-loading account-switch-spinner'); spinner.setAttribute('aria-hidden', 'true'); button.prepend(spinner); }
       button.onclick = () => send('accountAction', { action, id: profile.id });
-      if (action === 'switch') button.title = state?.accountSwitchBlocked || (isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : profile.provider === 'Claude Desktop' ? 'Quit Claude Desktop (including its tray icon), switch, then reopen' : 'Close all app windows, switch, then reopen');
+      if (action === 'switch') button.title = state?.accountSwitchBlocked || (isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : profile.provider === 'Claude Desktop' ? 'Quit Claude Desktop (including its tray icon), switch, then reopen' : profile.provider === 'Antigravity' ? 'Close all Antigravity windows and CLI sessions, switch, then reopen' : 'Close all app windows, switch, then reopen');
       if (action === 'remove') button.classList.add('account-remove');
       actions.append(button);
     }
@@ -2169,6 +2265,7 @@ function render(value: UsageDashboardState) {
   el<HTMLInputElement>('show-status-quota').checked = value.preferences.showQuotaInStatusBar;
   const statusBar = statusBarPreferences(value.preferences.statusBar);
   el<HTMLSelectElement>('status-bar-providers').value = statusBar.providers;
+  syncStatusBarAppCheckboxes(statusBar.providers, statusBar.apps);
   el<HTMLSelectElement>('status-bar-windows').value = statusBar.quotaWindows;
   el<HTMLSelectElement>('status-bar-alignment').value = statusBar.alignment;
   el<HTMLSelectElement>('status-bar-style').value = statusBar.style;

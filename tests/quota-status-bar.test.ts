@@ -100,7 +100,7 @@ it('colors each agent with its own text color while low quota keeps its alert co
   expect(claude.color.id).toBe('charts.purple'); expect(codex.color.id).toBe('statusBarItem.errorForeground');
   bar.update({ ...state, accounts: { ...state.accounts, Codex: { status: 'ready', quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 30 }] } } } });
   expect(codex.color).toBe('#ff8800');
-  host.settings.statusBarClaudeColor = 'not-a-color'; bar.update(state); expect(claude.color.id).toBe('charts.green'); bar.dispose();
+  host.settings.statusBarClaudeColor = 'not-a-color'; bar.update(state); expect(claude.color.id).toBe('charts.orange'); bar.dispose();
 });
 
 it('does not rewrite or show quota items again for identical refresh data', () => {
@@ -113,7 +113,7 @@ it('does not rewrite or show quota items again for identical refresh data', () =
   expect(write).not.toHaveBeenCalled(); expect(claude.show).toHaveBeenCalledTimes(1);
   bar.update({ ...state, accounts: { ...state.accounts, Claude: { ...state.accounts!.Claude!, status: 'loading', quotaCached: true } } });
   expect(write).not.toHaveBeenCalled();
-  expect(claude.color.id).toBe('charts.green');
+  expect(claude.color.id).toBe('charts.orange');
   bar.update({ ...state, accounts: { ...state.accounts, Claude: { ...state.accounts!.Claude!, quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 25 }] } } } });
   expect(write).toHaveBeenLastCalledWith('$(agent-tandem-claude) $(agent-tandem-quota-window-5h) 75%');
   bar.dispose();

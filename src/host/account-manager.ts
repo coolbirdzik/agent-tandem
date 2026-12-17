@@ -18,6 +18,7 @@ interface Dependencies {
   read(profile: AccountProfile | AccountProvider, signal?: AbortSignal, options?: AccountReadOptions): Promise<ProviderAccountStatus>;
   executable(provider: AccountProvider): Promise<string>; changed(provider: AccountProvider): Promise<void>; update(): void;
   openDesktop?(provider: AppAccountProvider): Promise<void>;
+  watchedDesktopProviders?(): AccountProvider[];
   observed?(statuses: ProviderAccountStatus[]): Promise<void>;
   resetUsage?(account: AccountIdentity): Promise<string>;
   // Native IDE extensions read the CLI sign-in at startup, so offer an extension host restart.
@@ -30,6 +31,7 @@ export class AccountManager {
   }
   private statuses = new Map<string, ProviderAccountStatus>();
   private desktopCurrent = new Map<AccountProvider, ProviderAccountStatus>();
+  desktopStatuses(): Partial<Record<AccountProvider, ProviderAccountStatus>> { return Object.fromEntries(this.desktopCurrent.entries()); }
   private current(provider: AccountProvider) { return isChatAccount(provider) ? this.deps.current(provider) : this.desktopCurrent.get(provider); }
   private job?: Promise<void>;
   private refreshAbort?: AbortController;
@@ -127,7 +129,8 @@ export class AccountManager {
       await this.quotaCache.load();
       const allProfiles = (await this.store.read()).profiles;
       const profiles = allProfiles.filter(row => (!signedInProfile || row.id === signedInProfile) && (!force || forced(row)));
-      for (const provider of ACCOUNT_PROVIDERS) if (!isChatAccount(provider) && profiles.some(row => row.provider === provider)) {
+      const watched = new Set(this.deps.watchedDesktopProviders?.() ?? []);
+      for (const provider of ACCOUNT_PROVIDERS) if (!isChatAccount(provider) && (profiles.some(row => row.provider === provider) || watched.has(provider))) {
         if (abort.signal.aborted) return;
         if (!force && !this.quotaRefresh.due(provider, background, this.desktopCurrent.get(provider)?.updatedAt)) continue;
         markRefreshing();
@@ -281,7 +284,9 @@ export class AccountManager {
       } else if (!isChatAccount(provider) && ['add', 'login', 'open'].includes(request.action!)) {
         if (!this.deps.openDesktop) throw new Error('Desktop app launch is unavailable.');
         await this.deps.openDesktop(provider);
-        this.state.accountsNotice = provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then Save current sign-in here.' : `Sign in in ${provider}, then Save current sign-in here.`;
+        this.state.accountsNotice = provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then Save current sign-in here.'
+          : provider === 'Antigravity' ? 'Sign in in Antigravity, then Save current sign-in here. Close all Antigravity windows and CLI sessions before switching.'
+            : `Sign in in ${provider}, then Save current sign-in here.`;
       } else if (request.action === 'add' || request.action === 'login') {
         const row = request.id ? await this.store.get(request.id) : await this.store.create(provider);
         const executable = await this.deps.executable(provider);

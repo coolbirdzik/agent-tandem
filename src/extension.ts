@@ -52,6 +52,7 @@ import { ChatQueueStore } from './core/chat-queue-store';
 import { UsageHistory } from './providers/usage-history';
 import type { UsageDashboardState, UsageGrouping, UsageWindowData } from './core/usage-dashboard';
 import { QuotaStatusBar, readStatusBarPreferences } from './host/quota-status-bar';
+import { statusBarProvidersFor } from './core/quota-status';
 import { STATUS_BAR_CONFIGURATION, statusBarPreferenceChanges } from './core/status-bar-preferences';
 import { TrackingStatusBar } from './host/tracking-status-bar';
 import { SettingsView } from './host/settings-view';
@@ -75,7 +76,7 @@ import { AccountManager } from './host/account-manager';
 import { QuickAccounts } from './host/quick-accounts';
 import { resetCodexUsage } from './providers/codex-usage-reset';
 import { isAccountProvider, isChatAccount } from './core/account-providers';
-import { DesktopAccounts, desktopExecutable, windowsAntigravityCredential } from './core/desktop-accounts';
+import { DesktopAccounts, desktopExecutable, linuxAntigravityCredential, macosAntigravityCredential, windowsAntigravityCredential } from './core/desktop-accounts';
 import { claudeDesktopLaunch } from './core/claude-desktop-accounts';
 import { spawn as launchDesktopProcess } from 'node:child_process';
 import { withStorageLock } from './core/storage-lock';
@@ -116,7 +117,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const usageAccounts = new UsageAccountStore(path.join(context.globalStorageUri.fsPath, 'usage'));
   const quotaHistoryStore = new QuotaHistoryStore(path.join(context.globalStorageUri.fsPath, 'usage'));
   const quotaPaceStore = new QuotaPaceStore(path.join(context.globalStorageUri.fsPath, 'usage'));
-  const desktopAccounts = new DesktopAccounts(process.platform === 'win32' ? (action, value) => windowsAntigravityCredential(path.join(context.extensionUri.fsPath, 'media', 'antigravity-credential.ps1'), action, value) : undefined);
+  const desktopAccounts = new DesktopAccounts(
+    process.platform === 'win32' ? (action, value) => windowsAntigravityCredential(path.join(context.extensionUri.fsPath, 'media', 'antigravity-credential.ps1'), action, value)
+      : process.platform === 'darwin' ? macosAntigravityCredential
+        : linuxAntigravityCredential,
+  );
   const accountProfiles = new AccountProfiles(path.join(context.globalStorageUri.fsPath, 'accounts'), undefined, desktopAccounts);
   const sharedReads = new SharedAccountReads(path.join(context.globalStorageUri.fsPath, 'accounts', 'shared-reads'));
   let savedQuotaTicks: QuotaTick[] = [];
@@ -354,7 +359,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   function dashboardState(): UsageDashboardState {
     const config = vscode.workspace.getConfiguration('agentTandem');
     const grouping = config.get<UsageGrouping>('usageDashboardDefaultGrouping', 'day');
-    return { ...usageState, ...accountManager.state, clis: { project: state.project, cliManager: state.cliManager, error: state.error, providers: state.providers, checkingProviders: state.checkingProviders, busy: !!chatAbort || reviewing || state.chat?.status === 'running' || state.chat?.phase === 'finishing' || !!state.reviewBusy || !!state.review?.busy }, conversationCleanup: conversationCleanupState, usageWindow, extensionStorage, autoClean: { enabled: autoCleanEnabled(), running: autoCleanRunning, total: storageFreed(context.globalState.get(autoCleanKey)), error: autoCleanError }, storageLimit: { bytes: storageLimit(), running: limitRunning, total: storageFreed(context.globalState.get(limitKey)), blocked: context.globalState.get<number>(limitBlockedKey) === storageLimit() || undefined, error: limitError }, tokenHistory, antivirusTip: antivirusTip(process.platform, context.globalStorageUri.fsPath, context.globalState.get(antivirusTipKey)), storageFreed: storageFreed(context.globalState.get(freedKey)), attributionBusy, attributionError, attributionNotice, accountSwitchBlocked: chatAbort || reviewing ? 'Finish the active agent turn before switching accounts.' : undefined, conversationTitles: { ...usageConversationTitles, ...Object.fromEntries((state.conversations ?? []).map(row => [row.key, row.title])) }, quotaTicks: savedQuotaTicks, storage: storageView(storageState), accounts: state.accounts, quotaHistory, quotaBaselines: quotaHistoryStore.baselines, quotaCycleStarts: quotaHistoryStore.cycleStarts, quotaHistoryError, preferences: { showQuotaInStatusBar: config.get('showQuotaInStatusBar', true),
+    return { ...usageState, ...accountManager.state, clis: { project: state.project, cliManager: state.cliManager, error: state.error, providers: state.providers, checkingProviders: state.checkingProviders, busy: !!chatAbort || reviewing || state.chat?.status === 'running' || state.chat?.phase === 'finishing' || !!state.reviewBusy || !!state.review?.busy }, conversationCleanup: conversationCleanupState, usageWindow, extensionStorage, autoClean: { enabled: autoCleanEnabled(), running: autoCleanRunning, total: storageFreed(context.globalState.get(autoCleanKey)), error: autoCleanError }, storageLimit: { bytes: storageLimit(), running: limitRunning, total: storageFreed(context.globalState.get(limitKey)), blocked: context.globalState.get<number>(limitBlockedKey) === storageLimit() || undefined, error: limitError }, tokenHistory, antivirusTip: antivirusTip(process.platform, context.globalStorageUri.fsPath, context.globalState.get(antivirusTipKey)), storageFreed: storageFreed(context.globalState.get(freedKey)), attributionBusy, attributionError, attributionNotice, accountSwitchBlocked: chatAbort || reviewing ? 'Finish the active agent turn before switching accounts.' : undefined, conversationTitles: { ...usageConversationTitles, ...Object.fromEntries((state.conversations ?? []).map(row => [row.key, row.title])) }, quotaTicks: savedQuotaTicks, storage: storageView(storageState), accounts: state.accounts, desktopAccounts: accountManager.desktopStatuses(), quotaHistory, quotaBaselines: quotaHistoryStore.baselines, quotaCycleStarts: quotaHistoryStore.cycleStarts, quotaHistoryError, preferences: { showQuotaInStatusBar: config.get('showQuotaInStatusBar', true),
       grouping: ['day', 'week', 'month'].includes(grouping) ? grouping : 'day', statusBar: readStatusBarPreferences(config), claudeConversationTarget: claudeConversationTarget(config.get('claudeConversationTarget')) }, activeProvider: state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex' };
   }
   const settings = new SettingsView(context.extensionUri, dashboardState,
@@ -388,8 +393,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       if (!state.project || !vscode.workspace.isTrusted) throw new Error('Open a trusted local workspace to manage sign-ins.');
       if (!isChatAccount(provider)) {
         if (vscode.env.remoteName) throw new Error('Manage desktop sign-ins from a local extension host.');
-        if (typeof profile !== 'string') return accountProfiles.desktopStatus(profile);
-        try { return await accountProfiles.desktopStatus(provider); } catch { return { status: 'ready', account: { signedIn: false, method: `${provider} account` }, updatedAt: Date.now() }; }
+        if (typeof profile !== 'string') return accountProfiles.desktopStatus(profile, signal);
+        try { return await accountProfiles.desktopStatus(provider, signal); } catch (error) { if (signal?.aborted) throw error; return { status: 'ready', account: { signedIn: false, method: `${provider} account` }, updatedAt: Date.now() }; }
       }
       if (typeof profile !== 'string') await accountProfiles.assertClaudeOwner(profile);
       const cli = await managedCLI(provider, state.project, signal), env = typeof profile === 'string' ? undefined : accountProfiles.environment(profile);
@@ -435,7 +440,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       const notice = { reset: 'Codex usage reset. One earned reset was used.', alreadyRedeemed: 'This reset was already applied. Quota refreshed.', nothingToReset: 'No eligible quota window needs a reset. No reset was used.', noCredit: 'No earned Codex resets are available.' }[result.outcome];
       return result.quota.status === 'error' ? `${notice} ${result.quota.detail}` : notice;
     },
-    update: () => { settings.update(); quickAccounts.update(); quotaBar.update(state, dashboardState()); },
+    watchedDesktopProviders: () => statusBarProvidersFor(readStatusBarPreferences(vscode.workspace.getConfiguration('agentTandem'))),
+    update: () => { settings.update(); quickAccounts.update(); quotaBar.update(state, dashboardState(), accountManager.desktopStatuses()); },
     switched: (provider, account) => {
       // Retain the verified identity even if the dashboard refresh failed, so the next poll does not repeat this prompt.
       signInChanges.observe(provider, account);
@@ -465,7 +471,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   function update() {
     state.claudeConversationTarget = claudeConversationTarget(vscode.workspace.getConfiguration('agentTandem').get('claudeConversationTarget'));
     if (state.subagents && state.subagents.parentKey !== state.conversation?.conversation.key) state.subagents = undefined;
-    state.chatQueue = chatQueue.state(state.project); preview.update(); reviewTree?.update(); conversationTree?.update(); hunkActions?.update(); reviewEditor?.update(); quotaBar.update(state, dashboardState()); trackingBar.update(state); settings.update(); quickAccounts.update();
+    state.chatQueue = chatQueue.state(state.project); preview.update(); reviewTree?.update(); conversationTree?.update(); hunkActions?.update(); reviewEditor?.update(); quotaBar.update(state, dashboardState(), accountManager.desktopStatuses()); trackingBar.update(state); settings.update(); quickAccounts.update();
   }
   async function recordQuotaHistory(data = usageState.data) {
     try {
@@ -902,7 +908,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }
   });
   changeNavigation.imageDiff = (file, title) => imageDiff.open(file, title);
-  context.subscriptions.push(imageDiff, vscode.window.onDidChangeActiveColorTheme(() => quotaBar.update(state, dashboardState())));
+  context.subscriptions.push(imageDiff, vscode.window.onDidChangeActiveColorTheme(() => quotaBar.update(state, dashboardState(), accountManager.desktopStatuses())));
   context.subscriptions.push(output, preview, settings, quotaBar, trackingBar, documents, reviewDocuments,
     vscode.window.registerWebviewViewProvider('agentTandem.panel', preview, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.workspace.registerTextDocumentContentProvider('agenttandem-snapshot', documents),
@@ -992,7 +998,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     if (storageUsageJob) return storageUsageJob;
     if (!force && extensionStorage.checkedAt && Date.now() - extensionStorage.checkedAt < 5 * 60000) return Promise.resolve();
     extensionStorage = { ...extensionStorage, status: 'loading', error: undefined };
-    quotaBar.update(state, dashboardState()); settings.update();
+    quotaBar.update(state, dashboardState(), accountManager.desktopStatuses()); settings.update();
     storageUsageJob = (async () => {
       try {
         const usage = await storage.usage(); if (disposed) return;
@@ -1008,7 +1014,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
           });
         }
       } catch { if (!disposed) extensionStorage = { ...extensionStorage, status: 'error', error: 'Could not measure extension data. Open Storage to inspect.', checkedAt: Date.now() }; }
-      finally { storageUsageJob = undefined; if (!disposed) { quotaBar.update(state, dashboardState()); settings.update(); } }
+      finally { storageUsageJob = undefined; if (!disposed) { quotaBar.update(state, dashboardState(), accountManager.desktopStatuses()); settings.update(); } }
     })();
     return storageUsageJob;
   }
@@ -2121,7 +2127,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     vscode.workspace.onDidGrantWorkspaceTrust(() => { cliResolver.invalidate(); void refreshReview(state.project, true).catch(report); void refreshCLIManager(); refreshAccounts(); void loadModels(state.conversation?.conversation.provider ?? state.composeProvider ?? 'Codex'); }),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (event.affectsConfiguration('agentTandem.storageWarningMB')) void refreshStorageUsage(true);
-      if (event.affectsConfiguration('agentTandem.showQuotaInStatusBar') || event.affectsConfiguration('agentTandem.usageDashboardDefaultGrouping') || event.affectsConfiguration('agentTandem.claudeConversationTarget') || Object.values(STATUS_BAR_CONFIGURATION).some(key => event.affectsConfiguration(`agentTandem.${key}`))) update();
+      if (event.affectsConfiguration('agentTandem.showQuotaInStatusBar') || event.affectsConfiguration('agentTandem.usageDashboardDefaultGrouping') || event.affectsConfiguration('agentTandem.claudeConversationTarget') || Object.values(STATUS_BAR_CONFIGURATION).some(key => event.affectsConfiguration(`agentTandem.${key}`))) {
+        update();
+        if (event.affectsConfiguration('agentTandem.statusBarProviders') || event.affectsConfiguration('agentTandem.statusBarApps')) {
+          void accountManager.refresh(undefined, true).catch(() => undefined);
+        }
+      }
       if (event.affectsConfiguration('agentTandem.autoTrackExternalChanges')) void refreshReview(state.project).catch(report);
       if (!['codexExecutable', 'claudeExecutable', 'codexCLISelection', 'claudeCLISelection', 'codexCLIId', 'claudeCLIId'].some(key => event.affectsConfiguration(`agentTandem.${key}`))) return;
       cliResolver.invalidate();
