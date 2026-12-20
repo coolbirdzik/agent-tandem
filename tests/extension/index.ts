@@ -157,15 +157,20 @@ export async function run() {
   assert.equal(commands.includes('agentTandem.selectProject'), false, 'No manual project picker command');
   const initialRoot = vscode.workspace.workspaceFolders![0]!.uri;
   const blankRoot = vscode.workspace.workspaceFolders![1]!.uri;
+  // A background sync of the previous root does not set syncing, so also wait for syncedAt: it is cleared on a root change.
+  const rootSynced = (root: vscode.Uri) => {
+    const state = api.viewState();
+    return state.project === root.fsPath && !state.syncing && !!state.syncedAt;
+  };
   const otherFile = vscode.Uri.joinPath(blankRoot, 'root-test.txt');
   await vscode.workspace.fs.writeFile(otherFile, Buffer.from('Other root'));
   await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(otherFile));
-  await waitFor(() => api.viewState().project === blankRoot.fsPath && !api.viewState().syncing, 'active editor root auto-sync');
+  await waitFor(() => rootSynced(blankRoot), 'active editor root auto-sync');
   assert.equal(api.viewState().conversations?.length, 0); assert.equal(api.conversation(), undefined);
   const initialFile = vscode.Uri.joinPath(initialRoot, 'root-test.txt');
   await vscode.workspace.fs.writeFile(initialFile, Buffer.from('Initial root'));
   await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(initialFile));
-  await waitFor(() => api.viewState().project === initialRoot.fsPath && !api.viewState().syncing, 'original editor root auto-sync');
+  await waitFor(() => rootSynced(initialRoot), 'original editor root auto-sync');
   assert.equal(api.viewState().conversations?.length, 2);
   await api.openConversation(claude.key);
   checks.push('Current workspace root is automatic; switching editors in multi-root workspaces clears unrelated history');
