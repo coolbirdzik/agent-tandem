@@ -158,6 +158,15 @@ describe('read-only provider queries', () => {
     expect(result.quota?.windows).toEqual([]); expect(JSON.stringify(result)).not.toContain('secret');
     if (mode === 'signed-out') expect(usage).not.toHaveBeenCalled();
   });
+  it('lets a Claude read that may renew its grant finish after cancellation', async () => {
+    const abort = new AbortController(), close = vi.fn(); let finish!: (account: unknown) => void;
+    const mock = (() => ({ accountInfo: () => new Promise(resolve => { finish = resolve; }), close })) as unknown as typeof query;
+    const result = readClaudeAccount(process.cwd(), mock, process.execPath, abort.signal, undefined, true);
+    await vi.waitFor(() => expect(finish).toBeDefined()); abort.abort();
+    await new Promise(resolve => setTimeout(resolve, 50)); expect(close).not.toHaveBeenCalled();
+    finish({ email: 'claude@example.test' });
+    expect((await result).account?.email).toBe('claude@example.test'); expect(close).toHaveBeenCalledOnce();
+  });
   it('closes a hung Claude account query on cancellation', async () => {
     const abort = new AbortController(), close = vi.fn();
     const mock = (() => ({ accountInfo: () => new Promise(() => undefined), close })) as unknown as typeof query;

@@ -1244,6 +1244,21 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#managed-account-list progress')?.getAttribute('aria-label')).toBe('Work 5h quota remaining');
     expect(document.querySelector('#managed-account-list .account-checked')!.textContent).toContain('Cached quota');
   });
+  it('keeps account refresh available during background passes and shows why a refresh failed', () => {
+    const identity = { signedIn: true, email: 'one@test', method: 'Claude account', plan: 'pro' };
+    const status = { status: 'error' as const, account: identity, error: 'Sign in again to this account.', quotaCached: true, updatedAt: 1, quota: { status: 'available' as const, windows: [{ id: 'five_hour', label: '5h', usedPercent: 50 }] } };
+    const profile = { id: '11111111-1111-4111-8111-111111111111', provider: 'Claude' as const, label: 'Work', identity, createdAt: 1, status };
+    const state = { ...value, managedAccounts: [profile] }, all = document.querySelector<HTMLButtonElement>('#accounts-refresh')!;
+    const row = () => document.querySelectorAll<HTMLButtonElement>('#managed-account-list .actions button')[1]!;
+    render({ ...state, accountsRefreshing: true });
+    expect(all.disabled).toBe(false); expect(row().disabled).toBe(false);
+    expect(document.querySelector('#managed-account-list .account-error')?.textContent).toBe('Sign in again to this account.');
+    const button = row(); render({ ...state, accountsRefreshing: true, storageFreed: undefined }); expect(row()).toBe(button);
+    button.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'refreshAccount', id: profile.id } });
+    render({ ...state, accountsRefreshing: true, accountsRenewing: profile.id });
+    expect(all.disabled).toBe(true); expect(row().disabled).toBe(true); expect(row().textContent).toBe('Refreshing…');
+    render(state); expect(all.disabled).toBe(false); expect(row().textContent).toBe('Refresh');
+  });
   it('shows Device fallback and compares reset cycles without assigning unknown token history to an account', () => {
     const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
     const identity = { signedIn: true, email: 'codex@test.invalid', method: 'ChatGPT', plan: 'plus' };
@@ -1878,7 +1893,7 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelectorAll('#filter-model option')).toHaveLength(2);
     choose('filter-model', 'codex-model'); render({ ...value, status: 'loading' });
     expect((document.getElementById('filter-model') as HTMLSelectElement).value).toBe('codex-model');
-    expect((document.getElementById('refresh') as HTMLButtonElement).disabled).toBe(true);
+    expect((document.getElementById('refresh') as HTMLButtonElement).disabled).toBe(false);
     choose('filter-provider', 'Claude'); expect((document.getElementById('filter-model') as HTMLSelectElement).value).toBe('');
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('400');
   });

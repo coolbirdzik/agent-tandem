@@ -1469,14 +1469,15 @@
       {
         "id": "gettingStarted",
         "title": "Welcome to AgentTandem",
-        "description": "Use Codex and Claude your way. Track saved changes, review code and understand your usage.",
+        "description": "Review what Codex and Claude Code change, and see how much quota is left.",
         "steps": [
           {
             "id": "tracking",
-            "title": "1. Find change tracking in the status bar",
-            "description": "Tracking starts automatically in trusted local workspaces. Click Tracking in the bottom status bar to control it. Manual saves are included.\n[Open tracking controls](command:agentTandem.trackingControls)",
+            "title": "See every saved change",
+            "description": "Keep working in Codex, Claude Code or your own editor. Tracking starts by itself in trusted local workspaces, and your manual saves count too. [Learn more](https://github.com/coolbirdzik/agent-tandem/blob/main/docs/onboarding/tracking.md)\n[Open tracking controls](command:agentTandem.trackingControls)",
             "media": {
-              "markdown": "docs/onboarding/tracking.md"
+              "svg": "media/onboarding/tracking.svg",
+              "altText": "Saved edits from Claude Code, Codex and you are highlighted in a file while the status bar shows Tracking on."
             },
             "completionEvents": [
               "onCommand:agentTandem.trackingControls"
@@ -1484,21 +1485,24 @@
           },
           {
             "id": "review",
-            "title": "2. Review files and individual change blocks",
-            "description": "Keep applied code with Accept, or restore a saved baseline with Revert.\n[Open AgentTandem](command:agentTandem.open)",
+            "title": "Keep the good parts",
+            "description": "Accept or reject each block, or a whole conversation at once. You can undo the latest revert. [Learn more](https://github.com/coolbirdzik/agent-tandem/blob/main/docs/onboarding/review.md)\n[Open Review](command:agentTandem.open)",
             "media": {
-              "markdown": "docs/onboarding/review.md"
+              "svg": "media/onboarding/review.svg",
+              "altText": "A changed code block with Accept and Reject buttons, above changes grouped by Claude Code and Codex conversation."
             },
             "completionEvents": [
+              "onCommand:agentTandem.open",
               "onCommand:agentTandem.previewReview"
             ]
           },
           {
             "id": "chat",
-            "title": "3. Connect your native CLIs",
-            "description": "Use the original Codex/Claude tools or chat here. Tracking works with both workflows.\n[Manage CLIs](command:agentTandem.manageCLIs)",
+            "title": "Connect your CLIs",
+            "description": "AgentTandem runs the Codex and Claude Code you already have, with the same sign-ins. Chat here or stay in the original tools. [Learn more](https://github.com/coolbirdzik/agent-tandem/blob/main/docs/onboarding/chat.md)\n[Manage CLIs](command:agentTandem.manageCLIs)",
             "media": {
-              "markdown": "docs/onboarding/chat.md"
+              "svg": "media/onboarding/chat.svg",
+              "altText": "Codex and Claude Code command line tools connect to one AgentTandem chat."
             },
             "completionEvents": [
               "onCommand:agentTandem.manageCLIs"
@@ -1506,10 +1510,11 @@
           },
           {
             "id": "usage",
-            "title": "4. Check account, quota and token usage",
-            "description": "See where every number comes from: API, Local or Estimate.\n[Open Dashboard](command:agentTandem.openSettings)",
+            "title": "Know what you have left",
+            "description": "Compare quota, tokens and cost across accounts. Labels show whether a number comes from the provider, this computer or an estimate. [Learn more](https://github.com/coolbirdzik/agent-tandem/blob/main/docs/onboarding/usage.md)\n[Open Dashboard](command:agentTandem.openSettings)",
             "media": {
-              "markdown": "docs/onboarding/usage.md"
+              "svg": "media/onboarding/usage.svg",
+              "altText": "Quota, token and cost tiles labelled API, Local and Estimate, a daily usage chart and two accounts with remaining quota."
             },
             "completionEvents": [
               "onCommand:agentTandem.openSettings"

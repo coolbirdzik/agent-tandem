@@ -620,6 +620,7 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .account-deadline[data-level=expired] { color: var(--vscode-errorForeground); }
 .managed-account-quota { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; min-height: 48px; }
 .managed-account-quota > p { grid-column: 1 / -1; font-size: 11px; margin: 0; align-self: center; overflow-wrap: anywhere; }
+.managed-account-quota > .account-error { color: var(--vscode-errorForeground); }
 .managed-account-quota > div { display: grid; gap: 5px; font-variant-numeric: tabular-nums; }
 .managed-account-quota > div > span { font-size: 11px; }
 .managed-account-quota progress { width: 100%; height: 5px; border: 0; appearance: none; accent-color: var(--codex); }

@@ -193,6 +193,26 @@ describe('Native account profiles', () => {
     expect(await readFile(path.join(home, 'auth.json'), 'utf8')).toBe(codex('native'));
     expect(await readFile(path.join(store.home(a.id), 'sessions', 'kept'), 'utf8')).toBe('history');
   });
+  it('keeps a new terminal sign-in awaiting activation when the older native grant is backed up', async () => {
+    const { home, store } = await setup(), me = { signedIn: true, method: 'Claude account', email: 'me@test' };
+    const signIn = (token: string, expiresAt: number, refreshTokenExpiresAt: number) => JSON.stringify({ claudeAiOauth: { accessToken: token, refreshToken: `${token}-rt`, expiresAt, refreshTokenExpiresAt } });
+    const day = 86400000, row = await store.import('Claude', signIn('new', 1000, 30 * day), me), file = path.join(store.home(row.id), '.credentials.json');
+    await store.identify(row.id, me, true);
+    // The native access token was renewed later, but its sign-in ends sooner.
+    await writeFile(path.join(home, '.credentials.json'), signIn('old', 2000, 3 * day));
+    await store.importCurrent('Claude', me); expect(await readFile(file, 'utf8')).toBe(signIn('new', 1000, 30 * day));
+    // After the switch, native rotates this same sign-in and the saved copy follows.
+    await writeFile(path.join(home, '.credentials.json'), signIn('rotated', 3000, 30 * day));
+    await store.importCurrent('Claude', me); expect(await readFile(file, 'utf8')).toBe(signIn('rotated', 3000, 30 * day));
+  });
+  it('reports when reading a Claude account may renew its grant', async () => {
+    const { home, store } = await setup(), now = Date.now(), me = { signedIn: true, method: 'Claude account', email: 'me@test' };
+    const fresh = await store.import('Claude', grant('a', 'a-rt', now + 3600000), me), due = await store.import('Claude', grant('b', 'b-rt', now + 60000), { ...me, email: 'b@test' });
+    const ended = await store.import('Claude', grant('', '', 0), { ...me, email: 'c@test' });
+    expect(await store.claudeRenewalDue(fresh)).toBe(false); expect(await store.claudeRenewalDue(due)).toBe(true); expect(await store.claudeRenewalDue(ended)).toBe(false);
+    expect(await store.claudeRenewalDue()).toBe(false);
+    await writeFile(path.join(home, '.credentials.json'), grant('n', 'n-rt', now - 1000)); expect(await store.claudeRenewalDue()).toBe(true);
+  });
   it('marks a saved Claude access token expired for renewal, keeping every other field and never exposing tokens', async () => {
     const { store } = await setup(), deadline = Date.UTC(2027, 0, 6);
     const oauth = { accessToken: 'secret-access', refreshToken: 'secret-refresh', expiresAt: Date.now() + 3600000, refreshTokenExpiresAt: deadline, scopes: ['user:inference'], subscriptionType: 'pro', accountUuid: 'acct' };

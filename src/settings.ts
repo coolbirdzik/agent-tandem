@@ -1078,9 +1078,10 @@ function renderManagedAccounts() {
   el('account-connection').setAttribute('aria-busy', String(busy));
   el('account-connection-status').textContent = busy ? 'Updating accounts…' : '';
   for (const id of ['accounts-refresh', 'account-add', 'account-save', 'account-import', 'account-provider', 'account-connect']) el<HTMLButtonElement>(id).disabled = busy;
-  const refreshing = !!state?.accountsRefreshing;
-  el<HTMLButtonElement>('accounts-refresh').disabled = busy || refreshing;
-  el('accounts-refresh').querySelector('.codicon')?.classList.toggle('codicon-modifier-spin', refreshing);
+  // Background passes run often and can take a minute. Only a requested refresh blocks another one.
+  const renewing = state?.accountsRenewing, refreshing = !!state?.accountsRefreshing || !!renewing;
+  el<HTMLButtonElement>('accounts-refresh').disabled = busy || !!renewing;
+  el('accounts-refresh').querySelector('.codicon')?.classList.toggle('codicon-modifier-spin', renewing === 'all');
   el('managed-accounts').setAttribute('aria-busy', String(busy || refreshing)); renderAccountConnection();
   el('accounts-notice').textContent = busy ? 'Updating accounts…' : refreshing ? 'Refreshing sign-ins and quota…' : state?.accountsError ? '' : state?.accountSwitchBlocked || state?.accountsNotice || '';
   el('accounts-error').hidden = !state?.accountsError; el('accounts-error').textContent = state?.accountsError || '';
@@ -1119,6 +1120,8 @@ function renderManagedAccounts() {
       windows.append(row);
     }
     { const banked = bankedResetPopover(profile.status?.quota?.bankedResets); if (banked) windows.append(banked); }
+    // Cached quota must not hide why a refresh failed.
+    if (windows.children.length && profile.status?.status === 'error' && profile.status.error) windows.append(node('p', profile.status.error, 'account-error'));
     const reset = profile.active && codexResetControls(profile.provider, profile.status); if (reset) windows.append(reset);
     if (!windows.children.length) windows.append(node('p', profile.status?.error || (isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to check Antigravity quota via agy CLI' : 'Quota cached when active · switch to refresh') : 'Sign-in saved locally · quota in app'), 'muted'));
     item.append(windows);
@@ -1126,9 +1129,10 @@ function renderManagedAccounts() {
     const actions = node('div', undefined, 'actions');
     for (const [action, label] of [['switch', profile.active ? 'Active' : 'Switch account'], ['refreshAccount', 'Refresh'], [isChatAccount(profile.provider) ? 'login' : 'open', isChatAccount(profile.provider) ? 'Sign in' : 'Open app'], ['rename', 'Rename'], ['remove', 'Remove']]) {
       const switching = action === 'switch' && state?.accountSwitch?.status === 'running' && state.accountSwitch.profileId === profile.id;
-      const button = node('button', switching ? 'Switching…' : label, action === 'switch' ? '' : 'quiet'); button.disabled = busy || (action === 'switch' && (!!profile.active || !!state?.accountSwitchBlocked)) || (action === 'refreshAccount' && !!state?.accountsRefreshing);
+      const renewingRow = action === 'refreshAccount' && renewing === profile.id;
+      const button = node('button', switching ? 'Switching…' : renewingRow ? 'Refreshing…' : label, action === 'switch' ? '' : 'quiet'); button.disabled = busy || (action === 'switch' && (!!profile.active || !!state?.accountSwitchBlocked)) || (action === 'refreshAccount' && !!renewing);
       if (action === 'refreshAccount') button.title = profile.active ? (profile.provider === 'Antigravity' ? 'Refresh active Antigravity quota via agy CLI' : 'Read this account from the active CLI sign-in') : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : profile.provider === 'Antigravity' ? 'Check this saved sign-in locally (inactive accounts are never polled)' : 'Check this saved sign-in';
-      if (switching) { const spinner = node('span', undefined, 'codicon codicon-loading account-switch-spinner'); spinner.setAttribute('aria-hidden', 'true'); button.prepend(spinner); }
+      if (switching || renewingRow) { const spinner = node('span', undefined, 'codicon codicon-loading account-switch-spinner'); spinner.setAttribute('aria-hidden', 'true'); button.prepend(spinner); }
       button.onclick = () => send('accountAction', { action, id: profile.id });
       if (action === 'switch') button.title = state?.accountSwitchBlocked || (isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : profile.provider === 'Claude Desktop' ? 'Quit Claude Desktop (including its tray icon), switch, then reopen' : profile.provider === 'Antigravity' ? 'Close all Antigravity windows and CLI sessions, switch, then reopen' : 'Close all app windows, switch, then reopen');
       if (action === 'remove') button.classList.add('account-remove');
@@ -2312,7 +2316,7 @@ function renderStorageOverview(value: UsageDashboardState) {
     health.replaceChildren(icon, text, manage);
   }
 }
-let usageRenderSignature = '';
+let usageRenderSignature = '', accountsRenderSignature = '';
 function render(value: UsageDashboardState) {
   const connectionProcessed = accountConnectionPending && state?.accountsBusy && !value.accountsBusy;
   if (value.conversationCleanup?.status === 'cleaning' || value.conversationCleanup?.status === 'error') nativeDeletePending = false;
@@ -2337,11 +2341,16 @@ function render(value: UsageDashboardState) {
   renderStatusBarPreview();
   el<HTMLSelectElement>('default-grouping').value = value.preferences.grouping;
   el<HTMLSelectElement>('claude-conversation-target').value = value.preferences.claudeConversationTarget ?? 'official';
-  el<HTMLButtonElement>('refresh').disabled = value.status === 'loading';
+  // The history scan repeats in the background; a click joins a running one, and account quota is always read again.
+  el<HTMLButtonElement>('refresh').disabled = value.status === 'loading' && !value.data;
   el('dashboard').setAttribute('aria-busy', String(value.status === 'loading'));
   el('dashboard').dataset.loading = String(value.status === 'loading');
   el('dashboard-status').textContent = value.status === 'loading' ? 'Reading local CLI history…' : value.data ? `Updated ${new Date(value.data.updatedAt).toLocaleString()} · ${value.data.timezone}` : 'Usage history has not been loaded.';
-  renderManagedAccounts(); renderAccountSwitch(); renderAttribution();
+  // Rebuilding the cards between press and release loses the click, so leave them alone when nothing in them changed.
+  const accountsSignature = JSON.stringify([value.managedAccounts, value.accountsBusy, value.accountsRefreshing, value.accountsRenewing, value.accountsError, value.accountsNotice,
+    value.accountSwitch, value.accountSwitchBlocked, value.accounts, value.quotaTicks, Math.floor(Date.now() / 60000)]);
+  if (accountsSignature !== accountsRenderSignature) { accountsRenderSignature = accountsSignature; renderManagedAccounts(); }
+  renderAccountSwitch(); renderAttribution();
   if (connectionProcessed) {
     accountConnectionPending = false;
     if (value.accountsError) {

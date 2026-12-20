@@ -49,7 +49,7 @@ export interface UsageDashboardState {
   usageWindow?: UsageWindowData;
   quotaTicks?: import('./quota-pace').QuotaTick[];
   managedAccounts?: Array<import('./account-profiles').AccountProfile & { status?: ProviderAccountStatus; active?: boolean; /** Claude: fixed at sign-in; renewing tokens does not extend it. */ signInExpiresAt?: number }>;
-  accountsBusy?: boolean; accountsRefreshing?: boolean; accountsError?: string; accountsNotice?: string;
+  accountsBusy?: boolean; accountsRefreshing?: boolean; /** A refresh the user asked for: every account, or one profile id. */ accountsRenewing?: 'all' | string; accountsError?: string; accountsNotice?: string;
   accountSwitch?: import('./account-switch').AccountSwitchOperation;
   accountSwitchBlocked?: string;
   attributionBusy?: boolean; attributionError?: string; attributionNotice?: string;

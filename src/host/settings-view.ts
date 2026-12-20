@@ -54,7 +54,7 @@ export class SettingsView implements vscode.Disposable {
   update(force = false) {
     if (!this.panel) return;
     const state = this.state();
-    const signature = JSON.stringify([state.status, state.data?.updatedAt, state.error, state.accounts, state.storage, state.extensionStorage, state.autoClean, state.tokenHistory, state.antivirusTip, state.conversationCleanup, state.storageFreed, state.preferences, state.activeProvider, state.quotaHistory, state.quotaHistoryError, state.quotaBaselines, state.quotaCycleStarts, state.quotaTicks, state.managedAccounts, state.accountsBusy, state.accountsRefreshing, state.accountsError, state.accountsNotice, state.accountSwitch, state.accountSwitchBlocked, state.conversationTitles, state.attributionBusy, state.attributionError, state.attributionNotice, state.clis]);
+    const signature = JSON.stringify([state.status, state.data?.updatedAt, state.error, state.accounts, state.storage, state.extensionStorage, state.autoClean, state.tokenHistory, state.antivirusTip, state.conversationCleanup, state.storageFreed, state.preferences, state.activeProvider, state.quotaHistory, state.quotaHistoryError, state.quotaBaselines, state.quotaCycleStarts, state.quotaTicks, state.managedAccounts, state.accountsBusy, state.accountsRefreshing, state.accountsRenewing, state.accountsError, state.accountsNotice, state.accountSwitch, state.accountSwitchBlocked, state.conversationTitles, state.attributionBusy, state.attributionError, state.attributionNotice, state.clis]);
     // Chat streaming, conversation sync and review capture don't change usage.
     if (!force && signature === this.lastUpdate && state.data === this.lastData) return;
     this.lastUpdate = signature; this.lastData = state.data;

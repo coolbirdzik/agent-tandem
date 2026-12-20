@@ -151,9 +151,15 @@ export async function readCodexAccount(project: string, configured = '', signal?
   }
 }
 
-/** Initialize an empty SDK input stream: listing account/usage never sends a user message. */
-export async function readClaudeAccount(project: string, query: typeof sdkQuery, configured = '', signal?: AbortSignal, environment?: NodeJS.ProcessEnv, timeoutMs = 25000): Promise<ProviderAccountStatus> {
+/**
+ * Initialize an empty SDK input stream: listing account/usage never sends a user message.
+ * `mayRenew`: the access token is expired or about to be, so the CLI can rotate the grant during this read.
+ */
+export async function readClaudeAccount(project: string, query: typeof sdkQuery, configured = '', signal?: AbortSignal, environment?: NodeJS.ProcessEnv, mayRenew = false): Promise<ProviderAccountStatus> {
   const executable = await findExecutable('claude', configured); signal?.throwIfAborted();
+  // A CLI killed between the token response and the credentials write spends the grant and signs the account out.
+  // The CLI allows 30s for that request plus lock retries, so such a read ignores cancellation and waits longer.
+  if (mayRenew) signal = undefined;
   const controller = new AbortController();
   let child: ChildProcessWithoutNullStreams | undefined, stream: ReturnType<typeof sdkQuery> | undefined, release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
@@ -161,8 +167,7 @@ export async function readClaudeAccount(project: string, query: typeof sdkQuery,
   let rejectStopped!: (error: Error) => void;
   const stopped = new Promise<never>((_, reject) => { rejectStopped = reject; });
   const abort = () => rejectStopped(new Error('Account refresh cancelled.'));
-  // A renewal killed between the token response and the credentials write spends the grant, so forced renewals wait longer.
-  const timer = setTimeout(() => rejectStopped(new Error('Account refresh timed out.')), timeoutMs);
+  const timer = setTimeout(() => rejectStopped(new Error('Account refresh timed out.')), mayRenew ? 120000 : 25000);
   signal?.addEventListener('abort', abort, { once: true });
   const bounded = <T>(job: Promise<T>) => Promise.race([job, stopped]);
   try {

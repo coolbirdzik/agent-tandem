@@ -70,7 +70,7 @@ import { QuotaHistoryStore } from './core/quota-history-store';
 import { quotaMeters, quotaObservations, type QuotaObservation } from './core/quota-estimate';
 import { quotaTicks, type QuotaTick } from './core/quota-pace';
 import { QuotaPaceStore } from './core/quota-pace-store';
-import { AccountProfiles, nativeHome, profileIdentityKey } from './core/account-profiles';
+import { AccountProfiles, nativeHome, profileIdentityKey, type AccountProfile } from './core/account-profiles';
 import { canUseBankedReset, quotaAccountActionsBlocked } from './core/quota-account-hover';
 import { codexSessionMetadata } from './providers/conversations';
 import { AccountManager } from './host/account-manager';
@@ -371,6 +371,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   }
   const settings = new SettingsView(context.extensionUri, dashboardState,
     async (command, value) => vscode.commands.executeCommand(command, value), report);
+  /** Reads the native sign-in, or a saved profile's. The caller holds the profile's storage lock. */
+  async function readClaude(project: string, executable: string, signal?: AbortSignal, profile?: AccountProfile) {
+    const sdk = await nativeImport(pathToFileURL(path.join(context.extensionUri.fsPath, 'dist/claude-history.mjs')).href) as typeof import('./providers/claude-history');
+    return readClaudeAccount(project, sdk.query, executable, signal, profile && accountProfiles.environment(profile), await accountProfiles.claudeRenewalDue(profile));
+  }
   const accountManager = new AccountManager(accountProfiles, {
     busy: () => !!chatAbort || reviewing || conversationCleanupState.status === 'cleaning',
     project: () => state.project,
@@ -411,16 +416,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         signal?.throwIfAborted();
         try {
           if (provider === 'Codex') return await readCodexAccount(state.project!, cli.cli.executable, signal, undefined, env, options);
-          const sdk = await nativeImport(pathToFileURL(path.join(context.extensionUri.fsPath, 'dist/claude-history.mjs')).href) as typeof import('./providers/claude-history');
-          return await readClaudeAccount(state.project!, sdk.query, cli.cli.executable, signal, env, renew ? 120000 : undefined);
+          return await readClaude(state.project!, cli.cli.executable, signal, typeof profile === 'string' ? undefined : profile);
         } catch (error) { if (!signal?.aborted) cliResolver.invalidateOnFailure(provider, error); throw error; }
       };
       if (typeof profile === 'string') return read();
       return withStorageLock(accountProfiles.home(profile.id), async () => {
         if (!renew) return read();
         // An expired access token makes the CLI renew the grant through its own refresh path.
-        const before = await accountProfiles.expireClaudeAccess(profile), status = await read();
-        if (status.account?.signedIn && (await accountProfiles.claudeGrantState(profile)).refreshMarker === before) throw new Error('Claude Code could not renew this saved sign-in. Sign in again to this account.');
+        const before = await accountProfiles.expireClaudeAccess(profile), status = await read(), after = await accountProfiles.claudeGrantState(profile);
+        // The CLI clears a refresh token the server rejected; an unchanged one only failed this time. The server may also renew without rotating it.
+        if (!after.refreshMarker) throw new Error('Claude ended this saved sign-in. Sign in again to this account.');
+        if (after.refreshMarker === before && (after.accessExpiresAt ?? 0) <= Date.now()) throw new Error('Claude Code could not renew this sign-in right now. Check your connection and refresh again. If it keeps failing, sign in again.');
         return status;
       });
     },
@@ -681,8 +687,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         let account = await sharedReads.read(sharedSignInKey(provider), async () => {
           const selected = await managedCLI(provider, project, abort.signal);
           if (provider === 'Codex') return readCodexAccount(project, selected.cli.executable, abort.signal);
-          const sdk = await nativeImport(pathToFileURL(path.join(context.extensionUri.fsPath, 'dist/claude-history.mjs')).href) as typeof import('./providers/claude-history');
-          return readClaudeAccount(project, sdk.query, selected.cli.executable, abort.signal);
+          return readClaude(project, selected.cli.executable, abort.signal);
         }, share, abort.signal);
         if (current()) {
           account = await accountManager.rememberQuota(provider, account);

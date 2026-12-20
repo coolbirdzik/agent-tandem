@@ -8,6 +8,17 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Changed
+
+- Redesigned the **Getting Started** guide: each step now has a short description and an illustration that follows your VS Code theme, with a link to the full documentation.
+
+### Fixed
+
+- Fixed cases where a **Claude Code** account could be signed out because AgentTandem stopped Claude Code while it was renewing the sign-in. Closing the account picker, switching accounts or a slow connection no longer cuts a renewal short, and a saved copy is not renewed while it may share the active account's sign-in.
+- Signing in again to the active Claude Code account and then switching to a different one no longer replaces the new sign-in with the older one.
+- **Refresh** and **Refresh all** in **Accounts** stay clickable during background refreshes and run after the account being read, instead of waiting for the whole list. The Dashboard **Refresh** button also stays clickable while usage history reloads.
+- Account cards show why a refresh failed even when cached quota is available, and tell a sign-in that Claude ended, which needs a new sign-in, apart from a temporary failure.
+
 ## [0.1.68] - 2026-12-17
 
 ### Changed

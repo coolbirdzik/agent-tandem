@@ -27,7 +27,7 @@ interface Dependencies {
   switched?(provider: 'Codex' | 'Claude', account: AccountIdentity): Promise<void> | void;
 }
 export class AccountManager {
-  state: Pick<UsageDashboardState, 'managedAccounts' | 'accountsBusy' | 'accountsRefreshing' | 'accountsError' | 'accountsNotice' | 'accountSwitch'> = { managedAccounts: [] };
+  state: Pick<UsageDashboardState, 'managedAccounts' | 'accountsBusy' | 'accountsRefreshing' | 'accountsRenewing' | 'accountsError' | 'accountsNotice' | 'accountSwitch'> = { managedAccounts: [] };
   private switchLog(message: string, level: AccountSwitchLog['level'] = 'info') {
     this.state.accountSwitch?.logs.push({ at: Date.now(), level, message }); this.deps.update();
   }
@@ -39,6 +39,8 @@ export class AccountManager {
   private refreshAbort?: AbortController;
   /** A forced pass is renewing grants; aborting it could kill a CLI between the token response and its write. */
   private forcedJob = false;
+  /** A requested refresh is waiting: the running background pass stops after its current account. */
+  private yieldJob = false;
   private quotaCache: AccountQuotaCache;
   private quotaRefresh = new QuotaRefreshPolicy();
   private authRevisions = new Map<string, string | undefined>();
@@ -118,10 +120,17 @@ export class AccountManager {
   async refresh(signal?: AbortSignal, background = false, signedInProfile?: string, force?: 'all' | string) {
     if (this.disposed || this.state.accountsBusy) return;
     // Never abort a running pass for a forced one: killing a CLI mid-renewal spends the grant.
-    if (force) while (this.job) await this.job.catch(() => undefined);
-    if (this.disposed || this.state.accountsBusy) return;
+    if (force) {
+      this.state.accountsRenewing = force; this.deps.update();
+      while (this.job) { if (!this.forcedJob) this.yieldJob = true; await this.job.catch(() => undefined); }
+    }
+    if (this.disposed || this.state.accountsBusy || signal?.aborted) {
+      if (force) { this.state.accountsRenewing = undefined; this.deps.update(); }
+      return;
+    }
     if (this.job) return this.job;
-    if (signal?.aborted) return;
+    if (force) this.state.accountsRenewing = force;
+    this.yieldJob = false;
     const forced = (row: AccountProfile) => force === 'all' || force === row.id;
     let renewed = 0; const failed: string[] = [];
     const abort = new AbortController(); this.refreshAbort = abort; this.forcedJob = !!force;
@@ -138,6 +147,7 @@ export class AccountManager {
       if (force === 'all') this.dismissedAutoScan = [];
       for (const provider of ACCOUNT_PROVIDERS) if (!isChatAccount(provider) && (shouldScan || profiles.some(row => row.provider === provider) || watched.has(provider))) {
         if (abort.signal.aborted) return;
+        if (this.yieldJob) break;
         if (!force && !this.quotaRefresh.due(provider, background, this.desktopCurrent.get(provider)?.updatedAt)) continue;
         markRefreshing();
         this.quotaRefresh.start(provider);
@@ -172,6 +182,7 @@ export class AccountManager {
       // Read saved accounts sequentially to avoid a burst of subscription queries.
       for (const row of profiles) {
         if (abort.signal.aborted) return;
+        if (this.yieldJob) break;
         const revision = await this.store.authRevision(row).catch(() => undefined);
         const authChanged = !!revision && this.authRevisions.has(row.id) && revision !== this.authRevisions.get(row.id);
         if (!this.authRevisions.has(row.id)) this.authRevisions.set(row.id, revision);
@@ -200,6 +211,16 @@ export class AccountManager {
           claimed = true;
         }
         try {
+          // Two CLIs renewing one grant from separate homes sign the account out. If this profile still shares the native
+          // grant, or the native sign-in cannot be read to rule that out, leave it to the native CLI.
+          // A terminal sign-in that just finished always holds its own grant.
+          if (!active && !mirrored && !signedInProfile && row.provider === 'Claude') {
+            const [own, nativeGrant] = await Promise.all([this.store.claudeGrantState(row), this.store.nativeClaudeGrantState()]).catch(() => []);
+            if (!own || !nativeGrant || (own.refreshMarker && own.refreshMarker === nativeGrant.refreshMarker)) {
+              if (forceRow) throw new Error('Could not check which account Claude Code is using. Refresh again in a moment.');
+              continue;
+            }
+          }
           if (!active || forceRow) markRefreshing();
           if (!active) this.quotaRefresh.start(refreshKey);
           // A forced read of the active account asks the native CLI again instead of reusing this window's status.
@@ -242,7 +263,7 @@ export class AccountManager {
         : renewed ? `${renewed === 1 ? 'Account' : `${renewed} accounts`} refreshed.` : undefined;
       await this.deps.observed?.(allProfiles.filter(row => isChatAccount(row.provider)).flatMap(row => this.statuses.get(row.id) ? [this.statuses.get(row.id)!] : []));
       await this.publish();
-    })().catch(error => { if (!abort.signal.aborted) { this.state.accountsError = error instanceof Error ? error.message : 'Could not load accounts.'; this.deps.update(); } }).finally(() => { signal?.removeEventListener('abort', stop); this.refreshAbort = undefined; this.job = undefined; this.forcedJob = false; this.state.accountsRefreshing = false; this.deps.update(); });
+    })().catch(error => { if (!abort.signal.aborted) { this.state.accountsError = error instanceof Error ? error.message : 'Could not load accounts.'; this.deps.update(); } }).finally(() => { signal?.removeEventListener('abort', stop); this.refreshAbort = undefined; this.job = undefined; this.forcedJob = false; this.yieldJob = false; this.state.accountsRefreshing = false; if (force) this.state.accountsRenewing = undefined; this.deps.update(); });
     return this.job;
   }
   async publish() {

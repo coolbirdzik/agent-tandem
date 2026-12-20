@@ -62,14 +62,23 @@ function claudeGrant(content?: string): ClaudeGrant | undefined {
     return { accessToken: text(oauth.accessToken), refreshToken: text(oauth.refreshToken), expiresAt: Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : undefined };
   } catch { return; }
 }
+export interface ClaudeGrantState { refreshMarker?: string; signInExpiresAt?: number; accessExpiresAt?: number }
+/** The CLI renews an access token within five minutes of expiry; the margin covers a slow start. */
+const CLAUDE_RENEWAL_MARGIN = 10 * 60000;
 /** A one-way marker of the refresh token (never the token) and the fixed sign-in deadline. */
-function claudeOAuthState(content?: string): { refreshMarker?: string; signInExpiresAt?: number } {
+function claudeOAuthState(content?: string): ClaudeGrantState {
   let oauth: Record<string, unknown> | undefined;
   try { oauth = content ? JSON.parse(content)?.claudeAiOauth : undefined; } catch { return {}; }
   if (!oauth || typeof oauth !== 'object') return {};
   const refresh = typeof oauth.refreshToken === 'string' && oauth.refreshToken ? oauth.refreshToken : undefined;
   const deadline = Number.isFinite(oauth.refreshTokenExpiresAt) && (oauth.refreshTokenExpiresAt as number) > 0 ? oauth.refreshTokenExpiresAt as number : undefined;
-  return { ...(refresh ? { refreshMarker: createHash('sha256').update(refresh).digest('hex') } : {}), ...(deadline ? { signInExpiresAt: deadline } : {}) };
+  return { ...(refresh ? { refreshMarker: createHash('sha256').update(refresh).digest('hex') } : {}), ...(deadline ? { signInExpiresAt: deadline } : {}),
+    ...(Number.isFinite(oauth.expiresAt) ? { accessExpiresAt: oauth.expiresAt as number } : {}) };
+}
+/** A new terminal sign-in has a later deadline than the native grant it replaces, whichever access token lasts longer. */
+function olderClaudeSignIn(saved: string | undefined, incoming: string) {
+  const current = claudeOAuthState(saved).signInExpiresAt, next = claudeOAuthState(incoming).signInExpiresAt;
+  return current !== undefined && next !== undefined && next < current - 60 * 60000;
 }
 /**
  * Claude refresh tokens rotate and are single-use, so only a strictly later expiry proves a
@@ -166,6 +175,23 @@ export class AccountProfiles {
     if (!await this.credentials('Claude', home)) return;
     return claudeMetadataIdentity(await optional(claudeMetadata(home)));
   }
+  /** The native sign-in as it is on disk now. Throws if it cannot be read, so callers can tell that from signed out. */
+  async nativeClaudeGrantState(): Promise<ClaudeGrantState> {
+    const home = await this.defaults('Claude'), state = claudeOAuthState(await this.credentials('Claude', home));
+    // With a grant but no readable metadata, its owner is unknown, e.g. while another CLI rewrites the file.
+    if (state.refreshMarker) json(await optional(claudeMetadata(home)) ?? '', 'Could not read the native Claude account.');
+    return state;
+  }
+  /**
+   * Whether the CLI may renew this grant while reading the account. Such a read must run to the end:
+   * a CLI stopped after the server rotated the token but before it is saved loses the sign-in.
+   */
+  async claudeRenewalDue(profile?: AccountProfile, now = Date.now()): Promise<boolean> {
+    try {
+      const { refreshMarker, accessExpiresAt } = profile ? await this.claudeGrantState(profile) : claudeOAuthState(await this.credentials('Claude', await this.defaults('Claude')));
+      return !!refreshMarker && (accessExpiresAt ?? 0) <= now + CLAUDE_RENEWAL_MARGIN;
+    } catch { return true; }
+  }
   /**
    * A profile whose CLI config names another account holds that account's grant. Reading it
    * would rotate the grant and sign the owner out, so refuse before a CLI starts there.
@@ -179,7 +205,7 @@ export class AccountProfiles {
    * A saved Claude grant's renewal state, without the tokens. `signInExpiresAt` is fixed at sign-in:
    * renewing the access token does not move it, so only a new sign-in extends the account.
    */
-  async claudeGrantState(profile: AccountProfile): Promise<{ refreshMarker?: string; signInExpiresAt?: number }> {
+  async claudeGrantState(profile: AccountProfile): Promise<ClaudeGrantState> {
     if (profile.provider !== 'Claude') return {};
     return claudeOAuthState(await this.credentials('Claude', this.home(profile.id)));
   }
@@ -265,7 +291,10 @@ export class AccountProfiles {
       // A profile signed in (or refreshed) by the macOS CLI lives in Keychain, which outranks the file.
       const item = provider === 'Claude' ? await this.keychain?.read(claudeService(this.home(profile.id))) : undefined;
       // Never replace a saved grant with an older copy of the same chain: its refresh token is already spent.
-      if (keepNewer && provider === 'Claude' && !shouldAdoptClaudeGrant(item?.content ?? await optional(path.join(this.home(profile.id), authFile(provider))), content)) return;
+      if (keepNewer && provider === 'Claude') {
+        const saved = item?.content ?? await optional(path.join(this.home(profile.id), authFile(provider)));
+        if (!shouldAdoptClaudeGrant(saved, content) || (profile.needsActivation && olderClaudeSignIn(saved, content))) return;
+      }
       if (item) await this.keychain!.write(claudeService(this.home(profile.id)), item.account, JSON.stringify(auth));
       else await atomic(path.join(this.home(profile.id), authFile(provider)), JSON.stringify(auth));
       if (metadata && provider === 'Claude') {

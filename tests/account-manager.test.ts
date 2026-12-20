@@ -497,6 +497,53 @@ describe('Account switching controller', () => {
       expect(read.mock.calls.map(call => [(call[0] as AccountProfile).id, call[2]])).toEqual([[pending.id, { refreshToken: true }]]);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+  it('never reads a saved Claude profile that may share the native grant', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-shared-grant-')), home = path.join(root, 'native'); await mkdir(home);
+    try {
+      const store = new AccountProfiles(path.join(root, 'accounts'), () => home), me = { signedIn: true, method: 'Claude account', email: 'me@test' };
+      const grant = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token, refreshToken: `${token}-rt`, expiresAt: 1000 } });
+      const row = await store.import('Claude', grant('same'), me);
+      // The CLI is rewriting its metadata, so the native identity is unknown, but the grant is the same one.
+      await writeFile(path.join(home, '.credentials.json'), grant('same')); await writeFile(path.join(home, '.claude.json'), '{');
+      const read = vi.fn(async (): Promise<ProviderAccountStatus> => ({ status: 'ready', account: me, updatedAt: Date.now() }));
+      const refreshing: boolean[] = [];
+      const create = () => { const manager: AccountManager = new AccountManager(store, { busy: () => false, project: () => root, current: () => undefined, read, executable: vi.fn(), changed: vi.fn(), update: () => { refreshing.push(!!manager.state.accountsRefreshing); } }); return manager; };
+      await create().refresh(); expect(read).not.toHaveBeenCalled(); expect(refreshing).not.toContain(true);
+      // Native already rotated it, so the saved copy is spent; its owner still cannot be read.
+      await writeFile(path.join(home, '.credentials.json'), grant('rotated')); await create().refresh(); expect(read).not.toHaveBeenCalled();
+      await writeFile(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'other@test' } })); await writeFile(path.join(home, '.credentials.json'), grant('same'));
+      await create().refresh(); expect(read).not.toHaveBeenCalled();
+      const unreadable = vi.spyOn(store, 'nativeClaudeGrantState').mockRejectedValue(new Error('Keychain timed out'));
+      await create().refresh(); expect(read).not.toHaveBeenCalled();
+      const forced = create(); await forced.action({ action: 'refreshAccount', id: row.id }); expect(read).not.toHaveBeenCalled();
+      expect(forced.state.managedAccounts?.[0]?.status).toMatchObject({ status: 'error', error: expect.stringContaining('Refresh again') });
+      expect(forced.state.accountsRenewing).toBeUndefined();
+      unreadable.mockRestore(); await writeFile(path.join(home, '.credentials.json'), grant('other'));
+      await create().refresh(); expect(read).toHaveBeenCalledOnce();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('runs a requested refresh after the current account of a background pass, without aborting it', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-yield-'));
+    try {
+      const store = new AccountProfiles(root, () => path.join(root, 'native')), rows: AccountProfile[] = [];
+      for (const email of ['a@test', 'b@test', 'c@test']) rows.push(await store.import('Codex', JSON.stringify({ tokens: { access_token: email } }), { signedIn: true, method: 'ChatGPT', email }));
+      let finish!: () => void, first: AbortSignal | undefined; const held = new Promise<void>(resolve => { finish = resolve; });
+      const read = vi.fn(async (profile: AccountProfile | ConversationProvider, signal?: AbortSignal, _options?: AccountReadOptions): Promise<ProviderAccountStatus> => {
+        if (!first) { first = signal; await held; }
+        return { status: 'ready', account: (profile as AccountProfile).identity, updatedAt: Date.now() };
+      });
+      const manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => undefined, read, executable: vi.fn(), changed: vi.fn(), update: vi.fn() });
+      const background = manager.refresh(undefined, true); await vi.waitFor(() => expect(first).toBeDefined());
+      expect(manager.state.accountsRenewing).toBeUndefined();
+      const requested = manager.action({ action: 'refreshAccount', id: rows[2]!.id });
+      await vi.waitFor(() => expect(manager.state.accountsRenewing).toBe(rows[2]!.id));
+      finish(); await background; await requested;
+      expect(first!.aborted).toBe(false); expect(manager.state.accountsRenewing).toBeUndefined();
+      expect(read.mock.calls.map(call => [(call[0] as AccountProfile).id, call[2]])).toEqual([[rows[0]!.id, undefined], [rows[2]!.id, { refreshToken: true }]]);
+      // The next background pass picks up the account that was skipped.
+      read.mockClear(); await manager.refresh(undefined, true); expect(read.mock.calls.map(call => (call[0] as AccountProfile).id)).toEqual([rows[1]!.id]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
   it('waits for a forced refresh to finish before switching instead of aborting a renewal in flight', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-switch-forced-')), home = path.join(root, 'native'); await mkdir(home);
     try {
