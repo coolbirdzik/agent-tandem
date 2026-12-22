@@ -12,12 +12,13 @@ import { UNKNOWN_ACCOUNT, usageAccount, usageAccountLabel, type UsageAccount } f
 import { apiActivityBreakdown } from './core/api-token-activity';
 import { quotaBurnDown, quotaPace, quotaTicks, quotaWindowDuration } from './core/quota-pace';
 import { bankedResetDetails } from './core/banked-resets';
+import kimiIcon from '../media/kimi.svg?raw';
 import { PROVIDER_GLYPHS, compactCountdown, quotaGlyphCharacter, quotaStatuses, resetClock } from './core/quota-status';
 import { accountDisplayProfile, accountHeading } from './core/account-display';
 import { sameAccountIdentity } from './core/account-identity';
 import { quotaAccountHoverHtml } from './core/quota-account-hover';
 import { statusBarPreferences, type StatusBarField, type StatusBarPreferences } from './core/status-bar-preferences';
-import { ACCOUNT_PROVIDERS, accountProviderName, accountProviderDetail, isAccountProvider, isChatAccount, type AccountProvider } from './core/account-providers';
+import { ACCOUNT_PROVIDERS, accountProviderName, accountProviderDetail, isAccountProvider, isChatAccount, isKeyAccount, type AccountProvider } from './core/account-providers';
 import { validAssignmentScope, type UsageAssignmentScope } from './core/usage-attribution';
 import type { CleanupKind } from './core/storage';
 import { CheckboxRangeSelection } from './ui/checkbox-range';
@@ -710,6 +711,7 @@ function renderStatusBarPreview() {
     const icon = isChatAccount(value.provider) || value.provider === 'Claude Desktop'
       ? providerIcon(value.provider === 'Codex' ? 'Codex' : 'Claude')
       : value.provider === 'Antigravity' ? node('span', String.fromCodePoint(PROVIDER_GLYPHS.gemini), 'status-bar-glyph')
+      : isKeyAccount(value.provider) ? node('span', String.fromCodePoint(PROVIDER_GLYPHS.kimi), 'status-bar-glyph')
       : node('span', undefined, `codicon codicon-${value.icon}`);
     icon.setAttribute('aria-hidden', 'true'); item.append(icon);
     item.dataset.hoverHint = value.provider; item.tabIndex = 0;
@@ -1053,7 +1055,7 @@ function renderAccountGroups(filters: UsageFilters) {
     }
     const item = node('article', undefined, 'account-group'); item.dataset.kind = 'ide'; item.dataset.active = String(!!profile.active);
     item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined));
-    item.append(node('p', 'Usage and quota are available in the app.', 'muted'));
+    item.append(node('p', isKeyAccount(profile.provider) ? profile.status?.quota?.credits || 'Quota is shown in Accounts. Token usage is not tracked for API keys.' : 'Usage and quota are available in the app.', 'muted'));
     const actions = node('div', undefined, 'actions'), open = node('button', 'Manage account'); open.classList.add('account-group-open'); open.onclick = () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; actions.append(open); item.append(actions); root.append(item);
   }
   if (!root.children.length) root.append(node('p', state?.status === 'loading' ? 'Loading accounts…' : 'No account usage in this selection.', 'empty'));
@@ -1061,15 +1063,16 @@ function renderAccountGroups(filters: UsageFilters) {
 function accountAppIcon(provider: AccountProvider) {
   if (isChatAccount(provider)) return providerIcon(provider);
   if (provider === 'Claude Desktop') return providerIcon('Claude');
-  const mark = node('span', provider === 'Cursor' ? '↗' : '✦', 'account-app-mark'); mark.dataset.provider = provider; mark.setAttribute('aria-hidden', 'true'); return mark;
+  const mark = node('span', provider === 'Cursor' ? '↗' : isKeyAccount(provider) ? undefined : '✦', 'account-app-mark'); if (isKeyAccount(provider)) mark.innerHTML = kimiIcon; mark.dataset.provider = provider; mark.setAttribute('aria-hidden', 'true'); return mark;
 }
 function renderAccountConnection() {
   const provider = el<HTMLSelectElement>('account-provider').value as AccountProvider;
-  el('account-add').textContent = isChatAccount(provider) ? 'Sign in' : `Open ${provider}`;
-  el('account-connection-detail').textContent = isChatAccount(provider) ? 'Sign in in a separate CLI profile, or save the account you already use.' : provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then save its current sign-in here. Quota stays in the app.' : provider === 'Antigravity' ? 'Sign in in Antigravity, then save its current sign-in here. Active quota is read via the official agy CLI; close all Antigravity windows and CLI sessions before switching.' : `Sign in in ${provider}, then save its current sign-in here. Quota stays in the app.`;
+  el('account-add').textContent = isChatAccount(provider) ? 'Sign in' : isKeyAccount(provider) ? 'Enter API key' : `Open ${provider}`;
+  el('account-connection-detail').textContent = provider === 'Kimi Code' ? 'Enter the API key of your Kimi Code plan to see its 5-hour, weekly and monthly quota. The key is saved on this computer.' : provider === 'Kimi Platform' ? 'Enter an API key from the official Kimi Platform (pay as you go) to see its balance. The key is saved on this computer.' : isChatAccount(provider) ? 'Sign in in a separate CLI profile, or save the account you already use.' : provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then save its current sign-in here. Quota stays in the app.' : provider === 'Antigravity' ? 'Sign in in Antigravity, then save its current sign-in here. Active quota is read via the official agy CLI; close all Antigravity windows and CLI sessions before switching.' : `Sign in in ${provider}, then save its current sign-in here. Quota stays in the app.`;
   el('account-import').title = isChatAccount(provider) ? 'Import native CLI account JSON' : provider === 'Claude Desktop' ? 'Claude Desktop sign-ins are saved from the app, not imported' : 'Import an AgentTandem desktop sign-in JSON';
   // Claude Desktop saves a whole profile folder bound to this computer, never a JSON file.
-  el<HTMLButtonElement>('account-import').hidden = provider === 'Claude Desktop';
+  el<HTMLButtonElement>('account-import').hidden = provider === 'Claude Desktop' || isKeyAccount(provider);
+  el<HTMLButtonElement>('account-save').hidden = isKeyAccount(provider);
   dropdowns.sync();
 }
 function renderManagedAccounts() {
@@ -1119,22 +1122,23 @@ function renderManagedAccounts() {
       }
       windows.append(row);
     }
+    if (isKeyAccount(profile.provider) && profile.status?.quota?.credits) windows.append(node('p', profile.status.quota.credits));
     { const banked = bankedResetPopover(profile.status?.quota?.bankedResets); if (banked) windows.append(banked); }
     // Cached quota must not hide why a refresh failed.
     if (windows.children.length && profile.status?.status === 'error' && profile.status.error) windows.append(node('p', profile.status.error, 'account-error'));
     const reset = profile.active && codexResetControls(profile.provider, profile.status); if (reset) windows.append(reset);
-    if (!windows.children.length) windows.append(node('p', profile.status?.error || (isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to check Antigravity quota via agy CLI' : 'Quota cached when active · switch to refresh') : 'Sign-in saved locally · quota in app'), 'muted'));
+    if (!windows.children.length) windows.append(node('p', profile.status?.error || (isKeyAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check this API key' : isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to check Antigravity quota via agy CLI' : 'Quota cached when active · switch to refresh') : 'Sign-in saved locally · quota in app'), 'muted'));
     item.append(windows);
     const deadline = signInDeadline(profile.signInExpiresAt); if (deadline) item.append(deadline);
-    const actions = node('div', undefined, 'actions');
-    for (const [action, label] of [['switch', profile.active ? 'Active' : 'Switch account'], ['refreshAccount', 'Refresh'], [isChatAccount(profile.provider) ? 'login' : 'open', isChatAccount(profile.provider) ? 'Sign in' : 'Open app'], ['rename', 'Rename'], ['remove', 'Remove']]) {
+    const actions = node('div', undefined, 'actions'), keyed = isKeyAccount(profile.provider);
+    for (const [action, label] of [['switch', profile.active ? 'Active' : keyed ? 'Show in status bar' : 'Switch account'], ['refreshAccount', 'Refresh'], [isChatAccount(profile.provider) || keyed ? 'login' : 'open', keyed ? 'Update key' : isChatAccount(profile.provider) ? 'Sign in' : 'Open app'], ['rename', 'Rename'], ['remove', 'Remove']]) {
       const switching = action === 'switch' && state?.accountSwitch?.status === 'running' && state.accountSwitch.profileId === profile.id;
       const renewingRow = action === 'refreshAccount' && renewing === profile.id;
       const button = node('button', switching ? 'Switching…' : renewingRow ? 'Refreshing…' : label, action === 'switch' ? '' : 'quiet'); button.disabled = busy || (action === 'switch' && (!!profile.active || !!state?.accountSwitchBlocked)) || (action === 'refreshAccount' && !!renewing);
-      if (action === 'refreshAccount') button.title = profile.active ? (profile.provider === 'Antigravity' ? 'Refresh active Antigravity quota via agy CLI' : 'Read this account from the active CLI sign-in') : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : profile.provider === 'Antigravity' ? 'Check this saved sign-in locally (inactive accounts are never polled)' : 'Check this saved sign-in';
+      if (action === 'refreshAccount') button.title = keyed ? 'Read quota with this API key' : profile.active ? (profile.provider === 'Antigravity' ? 'Refresh active Antigravity quota via agy CLI' : 'Read this account from the active CLI sign-in') : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : profile.provider === 'Antigravity' ? 'Check this saved sign-in locally (inactive accounts are never polled)' : 'Check this saved sign-in';
       if (switching || renewingRow) { const spinner = node('span', undefined, 'codicon codicon-loading account-switch-spinner'); spinner.setAttribute('aria-hidden', 'true'); button.prepend(spinner); }
       button.onclick = () => send('accountAction', { action, id: profile.id });
-      if (action === 'switch') button.title = state?.accountSwitchBlocked || (isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : profile.provider === 'Claude Desktop' ? 'Quit Claude Desktop (including its tray icon), switch, then reopen' : profile.provider === 'Antigravity' ? 'Close all Antigravity windows and CLI sessions, switch, then reopen' : 'Close all app windows, switch, then reopen');
+      if (action === 'switch') button.title = state?.accountSwitchBlocked || (keyed ? 'Show this API key in the status bar' : isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : profile.provider === 'Claude Desktop' ? 'Quit Claude Desktop (including its tray icon), switch, then reopen' : profile.provider === 'Antigravity' ? 'Close all Antigravity windows and CLI sessions, switch, then reopen' : 'Close all app windows, switch, then reopen');
       if (action === 'remove') button.classList.add('account-remove');
       actions.append(button);
     }

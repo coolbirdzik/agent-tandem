@@ -1,8 +1,9 @@
 import * as vscode from 'vscode';
 import { AccountProfiles, profileIdentityKey, type AccountProfile } from '../core/account-profiles';
-import { ACCOUNT_PROVIDERS, isAccountProvider, isChatAccount, type AccountProvider, type AppAccountProvider } from '../core/account-providers';
+import { ACCOUNT_PROVIDERS, accountProviderName, isAccountProvider, isChatAccount, isKeyAccount, type AccountProvider, type AppAccountProvider, type KeyAccountProvider } from '../core/account-providers';
 import type { AccountIdentity, AccountReadOptions, ProviderAccountStatus } from '../providers/account-status';
 import type { UsageDashboardState } from '../core/usage-dashboard';
+import { KIMI_ENDPOINTS, validateKimiKey, type KimiKey, type KimiRegion } from '../providers/kimi-quota';
 import { withStorageLock } from '../core/storage-lock';
 import { randomUUID } from 'node:crypto';
 import type { AccountSwitchLog } from '../core/account-switch';
@@ -18,6 +19,8 @@ interface Dependencies {
   read(profile: AccountProfile | AccountProvider, signal?: AbortSignal, options?: AccountReadOptions): Promise<ProviderAccountStatus>;
   executable(provider: AccountProvider): Promise<string>; changed(provider: AccountProvider): Promise<void>; update(): void;
   openDesktop?(provider: AppAccountProvider): Promise<void>;
+  /** Reads an API key account with a key that is not saved yet. */
+  readKey?(provider: KeyAccountProvider, key: KimiKey): Promise<ProviderAccountStatus>;
   /** Automatically save currently signed-in native accounts during refresh, skipping duplicates. */
   autoScan?: boolean;
   watchedDesktopProviders?(): AccountProvider[];
@@ -145,7 +148,7 @@ export class AccountManager {
       const watched = new Set(this.deps.watchedDesktopProviders?.() ?? []);
       const shouldScan = !!this.deps.autoScan && !signedInProfile && (!force || force === 'all');
       if (force === 'all') this.dismissedAutoScan = [];
-      for (const provider of ACCOUNT_PROVIDERS) if (!isChatAccount(provider) && (shouldScan || profiles.some(row => row.provider === provider) || watched.has(provider))) {
+      for (const provider of ACCOUNT_PROVIDERS) if (!isChatAccount(provider) && !isKeyAccount(provider) && (shouldScan || profiles.some(row => row.provider === provider) || watched.has(provider))) {
         if (abort.signal.aborted) return;
         if (this.yieldJob) break;
         if (!force && !this.quotaRefresh.due(provider, background, this.desktopCurrent.get(provider)?.updatedAt)) continue;
@@ -248,8 +251,8 @@ export class AccountManager {
         catch (error) { if (!abort.signal.aborted) {
           this.authRevisions.set(row.id, revision);
           if (!active) this.quotaRefresh.complete(refreshKey, true, quotaRetryAfter(error));
-          // A forced renewal names its failure; a background one keeps the generic message.
-          const message = error instanceof AccountIdentityMismatchError || (forceRow && error instanceof Error) ? (error as Error).message : 'Could not refresh this sign-in.';
+          // A forced renewal names its failure; a background one keeps the generic message. API key reads word every failure themselves.
+          const message = error instanceof AccountIdentityMismatchError || ((forceRow || isKeyAccount(row.provider)) && error instanceof Error) ? (error as Error).message : 'Could not refresh this sign-in.';
           this.statuses.set(row.id, this.quotaCache.restore(row.provider, { status: 'error', account: row.identity, error: message }));
           if (forceRow) failed.push(row.label);
         } }
@@ -271,11 +274,13 @@ export class AccountManager {
     try {
       const profiles = (await this.store.read()).profiles;
       await Promise.all(profiles.filter(row => row.provider === 'Claude' && !this.signInDeadlines.has(row.id)).map(row => this.rememberDeadline(row)));
+      // An API key has no native sign-in to follow: the chosen key is active, or the oldest one until a key is chosen.
+      const activeKey = (provider: AccountProvider) => { const rows = profiles.filter(row => row.provider === provider); return (rows.find(row => row.selected) ?? rows[0])?.id; };
       this.state.managedAccounts = profiles.map(row => {
       const current = profileIdentityKey(row.provider, this.current(row.provider)?.account);
-      let active = !row.needsActivation && !!current && current === profileIdentityKey(row.provider, row.identity);
+      let active = isKeyAccount(row.provider) ? row.id === activeKey(row.provider) : !row.needsActivation && !!current && current === profileIdentityKey(row.provider, row.identity);
       const saved = this.statuses.get(row.id), native = this.current(row.provider);
-      let status = active && (!saved || (native?.updatedAt ?? 0) >= (saved.updatedAt ?? 0)) ? native : saved;
+      let status = native && active && (!saved || (native?.updatedAt ?? 0) >= (saved.updatedAt ?? 0)) ? native : saved;
       if (status && !accountIdentityMatches(row.identity, status.account)) {
         active = false; status = { status: 'error', account: row.identity, error: 'Saved sign-in belongs to a different account. Sign in again.' };
       }
@@ -284,6 +289,24 @@ export class AccountManager {
       return { ...row, status: status || restored.quota ? restored : undefined, active, ...(signInExpiresAt ? { signInExpiresAt } : {}) };
     }); } catch (error) { this.state.accountsError = error instanceof Error ? error.message : 'Could not load accounts.'; }
     this.deps.update();
+  }
+  /** Ask for a key in the host, so it never enters the webview. Returns nothing when the prompt is closed. */
+  private async askKey(provider: KeyAccountProvider, id?: string): Promise<KimiKey | undefined> {
+    const name = accountProviderName(provider), title = id ? `Update ${name} API key` : `Add ${name} API key`;
+    const site = await vscode.window.showQuickPick((['global', 'china'] as KimiRegion[]).map(region => ({ region, label: KIMI_ENDPOINTS[provider][region].site, description: region === 'global' ? 'Global' : 'China' })),
+      { title, placeHolder: 'Where was this key created?', ignoreFocusOut: true });
+    if (!site) return;
+    const key = await vscode.window.showInputBox({ title, prompt: `Paste the API key from ${site.label}. It is saved on this computer and sent only to ${new URL(KIMI_ENDPOINTS[provider][site.region].url).host}.`, password: true, ignoreFocusOut: true });
+    if (!key?.trim()) return;
+    return validateKimiKey({ version: 1, region: site.region, key });
+  }
+  /** Save a key only once Kimi accepts it. */
+  private async addKey(provider: KeyAccountProvider, credential: KimiKey, id?: string) {
+    if (!this.deps.readKey) throw new Error('API key accounts are unavailable.');
+    const status = await this.deps.readKey(provider, credential);
+    const row = await this.store.saveKey(provider, credential, id);
+    this.statuses.set(row.id, await this.rememberQuota(provider, status)); this.authRevisions.set(row.id, await this.store.authRevision(row));
+    this.state.accountsNotice = `${row.label} saved.`;
   }
   async action(value: unknown) {
     if (!value || typeof value !== 'object') throw new Error('Invalid account action.');
@@ -295,6 +318,24 @@ export class AccountManager {
       if (typeof request.id !== 'string') throw new Error('Choose an account to refresh.');
       await this.store.get(request.id); this.state.accountsError = undefined; this.state.accountsNotice = undefined;
       await this.refresh(undefined, false, undefined, request.id); return;
+    }
+    const selected = this.state.managedAccounts?.find(row => row.id === request.id);
+    if (request.action === 'switch' && selected && isKeyAccount(selected.provider)) {
+      // Choosing a key changes only what AgentTandem shows: there is no sign-in to back up, verify or roll back.
+      this.state.accountsError = undefined;
+      try { await this.store.selectKey(selected.id); this.state.accountsNotice = `The status bar now shows ${selected.label}.`; }
+      catch (error) { this.state.accountsError = error instanceof Error ? error.message : 'Account operation failed.'; }
+      await this.publish(); return;
+    }
+    const keyProvider = selected?.provider ?? request.provider;
+    let credential: KimiKey | undefined;
+    if ((request.action === 'add' || request.action === 'login') && isAccountProvider(keyProvider) && isKeyAccount(keyProvider)) {
+      // Ask before marking accounts busy: the user may leave the prompt open while creating the key.
+      this.state.accountsError = undefined; this.state.accountsNotice = undefined;
+      try { credential = await this.askKey(keyProvider, request.id); }
+      catch (error) { this.state.accountsError = error instanceof Error ? error.message : 'Account operation failed.'; }
+      if (credential && this.state.accountsBusy) { credential = undefined; this.state.accountsError = 'Another account operation is running. Enter the key again when it finishes.'; }
+      if (!credential || this.disposed) { this.deps.update(); return; }
     }
     this.state.accountsBusy = true; this.state.accountsError = undefined; this.state.accountsNotice = undefined; this.deps.update();
     let reload: { provider: 'Codex' | 'Claude'; account: AccountIdentity } | undefined;
@@ -311,6 +352,7 @@ export class AccountManager {
       await this.job;
       const provider = request.id ? (await this.store.get(request.id)).provider : request.provider;
       if (!isAccountProvider(provider)) throw new Error('Choose a supported app.');
+      if (isKeyAccount(provider) && ['importCurrent', 'importFile', 'open', 'switch'].includes(request.action!)) throw new Error(`Enter an API key to add a ${accountProviderName(provider)} account.`);
       if (request.action === 'switch') { this.state.accountSwitch!.provider = provider; this.switchLog('Checking active agent work.'); }
       if (request.action === 'switch' && this.deps.busy()) throw new Error('Finish the active agent turn before switching accounts.');
       if (request.action === 'resetUsage') {
@@ -330,7 +372,10 @@ export class AccountManager {
       } else if (request.action === 'importFile') {
         const files = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { 'Native account JSON': ['json'] }, title: `Import ${provider} sign-in` });
         if (files?.[0]) { const row = await this.store.importFile(provider, files[0].fsPath), status = await this.deps.read(row); this.statuses.set(row.id, await this.rememberQuota(provider, status)); if (status.account) await this.store.identify(row.id, status.account); }
-      } else if (!isChatAccount(provider) && ['add', 'login', 'open'].includes(request.action!)) {
+      } else if (isKeyAccount(provider) && (request.action === 'add' || request.action === 'login')) {
+        if (!credential) throw new Error('Enter an API key for this account.');
+        await this.addKey(provider, credential, request.id);
+      } else if (!isChatAccount(provider) && !isKeyAccount(provider) && ['add', 'login', 'open'].includes(request.action!)) {
         if (!this.deps.openDesktop) throw new Error('Desktop app launch is unavailable.');
         await this.deps.openDesktop(provider);
         this.state.accountsNotice = provider === 'Claude Desktop' ? 'Sign in in Claude Desktop, quit it (including its tray icon), then Save current sign-in here.'

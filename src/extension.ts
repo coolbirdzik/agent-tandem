@@ -76,7 +76,8 @@ import { codexSessionMetadata } from './providers/conversations';
 import { AccountManager } from './host/account-manager';
 import { QuickAccounts } from './host/quick-accounts';
 import { resetCodexUsage } from './providers/codex-usage-reset';
-import { isAccountProvider, isChatAccount } from './core/account-providers';
+import { isAccountProvider, isChatAccount, isKeyAccount } from './core/account-providers';
+import { readKimiAccount } from './providers/kimi-quota';
 import { DesktopAccounts, desktopExecutable, linuxAntigravityCredential, macosAntigravityCredential, windowsAntigravityCredential } from './core/desktop-accounts';
 import { claudeDesktopLaunch } from './core/claude-desktop-accounts';
 import { spawn as launchDesktopProcess } from 'node:child_process';
@@ -385,6 +386,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       if (!isChatAccount(provider)) throw new Error('Use Open app for desktop accounts.');
       return (await managedCLI(provider, state.project)).cli.executable;
     },
+    readKey: (provider, key) => readKimiAccount(provider, key),
     openDesktop: async provider => {
       if (!vscode.workspace.isTrusted || vscode.env.remoteName) throw new Error('Open a trusted local workspace to manage desktop sign-ins.');
       const launch = provider === 'Claude Desktop' ? await claudeDesktopLaunch() : await desktopExecutable(provider).then(command => command ? { command, args: [] as string[] } : undefined);
@@ -402,6 +404,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     read: async (profile, signal, options) => {
       signal?.throwIfAborted();
       const provider = typeof profile === 'string' ? profile : profile.provider;
+      // An API key read needs no workspace, CLI or installed app.
+      if (isKeyAccount(provider)) {
+        if (typeof profile === 'string') throw new Error('Choose a saved API key.');
+        return readKimiAccount(provider, await accountProfiles.readKey(profile), signal);
+      }
       if (!state.project || !vscode.workspace.isTrusted) throw new Error('Open a trusted local workspace to manage sign-ins.');
       if (!isChatAccount(provider)) {
         if (vscode.env.remoteName) throw new Error('Manage desktop sign-ins from a local extension host.');

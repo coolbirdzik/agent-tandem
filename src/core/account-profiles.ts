@@ -2,20 +2,23 @@ import { mkdir, readFile, open, rename, unlink, stat, rm } from 'node:fs/promise
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
-import { isAccountProvider, isChatAccount, type AccountProvider, type AppAccountProvider } from './account-providers';
+import { accountProviderName, isAccountProvider, isChatAccount, isKeyAccount, type AccountProvider, type AppAccountProvider, type KeyAccountProvider } from './account-providers';
 import { DesktopAccounts, desktopHome, validateDesktopSignIn, readDesktopSignIn } from './desktop-accounts';
 import { ClaudeDesktopAccounts, claudeDesktopHome } from './claude-desktop-accounts';
 import type { AccountIdentity } from '../providers/account-status';
+import { kimiIdentity, validateKimiKey, type KimiKey } from '../providers/kimi-quota';
 import { withStorageLock } from './storage-lock';
 import type { RollbackProgress } from './account-switch';
 import { accountIdentityMatches, AccountIdentityMismatchError, assertAccountIdentity, codexAuthIdentity, profileIdentityKey, sameAccountIdentity } from './account-identity';
 import { claudeKeychainService, macKeychain, type ClaudeKeychain } from './claude-keychain';
 
-export interface AccountProfile { id: string; provider: AccountProvider; label: string; identity?: AccountIdentity; createdAt: number; needsActivation?: boolean }
+/** `selected` marks the API key shown in the status bar; native accounts follow their CLI or app instead. */
+export interface AccountProfile { id: string; provider: AccountProvider; label: string; identity?: AccountIdentity; createdAt: number; needsActivation?: boolean; selected?: boolean }
 export interface ProfileRegistry { version: 1; profiles: AccountProfile[] }
+const noNativeSignIn = () => new Error('API key accounts have no native sign-in.');
 export function nativeHome(provider: 'Codex' | 'Claude'): string;
 export function nativeHome(provider: AccountProvider): string | Promise<string>;
-export function nativeHome(provider: AccountProvider) { return provider === 'Claude Desktop' ? claudeDesktopHome() : !isChatAccount(provider) ? desktopHome(provider) : provider === 'Codex' ? process.env.CODEX_HOME || path.join(os.homedir(), '.codex') : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'); }
+export function nativeHome(provider: AccountProvider) { if (isKeyAccount(provider)) throw noNativeSignIn(); return provider === 'Claude Desktop' ? claudeDesktopHome() : !isChatAccount(provider) ? desktopHome(provider) : provider === 'Codex' ? process.env.CODEX_HOME || path.join(os.homedir(), '.codex') : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'); }
 export { profileIdentityKey } from './account-identity';
 const validId = (id: string) => /^[a-f0-9-]{36}$/i.test(id);
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -40,7 +43,7 @@ function json(content: string, invalid = 'Invalid native account JSON.') {
 }
 // Older builds labelled a profile from a signed-out read before sign-in finished.
 const placeholderLabel = (label: string) => label === 'New account' || label === 'Not signed in';
-const authFile = (provider: AccountProvider) => !isChatAccount(provider) ? 'sign-in.json' : provider === 'Codex' ? 'auth.json' : '.credentials.json';
+const authFile = (provider: AccountProvider) => isKeyAccount(provider) ? 'api-key.json' : !isChatAccount(provider) ? 'sign-in.json' : provider === 'Codex' ? 'auth.json' : '.credentials.json';
 const defaultClaude = (home: string) => path.resolve(home) === path.resolve(path.join(os.homedir(), '.claude')) && !process.env.CLAUDE_CONFIG_DIR;
 export const claudeMetadata = (home: string) => defaultClaude(home) ? path.join(os.homedir(), '.claude.json') : path.join(home, '.claude.json');
 const claudeService = (home: string) => claudeKeychainService(defaultClaude(home) ? undefined : home);
@@ -130,7 +133,7 @@ export class AccountProfiles {
     const profiles: AccountProfile[] = value.profiles.map((row: any) => {
       if (!row || !validId(row.id) || !isAccountProvider(row.provider) || typeof row.label !== 'string' || !Number.isFinite(row.createdAt)) throw new Error('Invalid account registry.');
       const a = row.identity, email = a?.signedIn === true && typeof a.email === 'string' && a.email.trim() ? a.email.trim() : undefined;
-      return { id: row.id, provider: row.provider, label: placeholderLabel(row.label) && email ? email : row.label, createdAt: row.createdAt, ...(row.needsActivation === true ? { needsActivation: true } : {}),
+      return { id: row.id, provider: row.provider, label: placeholderLabel(row.label) && email ? email : row.label, createdAt: row.createdAt, ...(row.needsActivation === true ? { needsActivation: true } : {}), ...(row.selected === true ? { selected: true } : {}),
         ...(a && typeof a.method === 'string' ? { identity: { signedIn: a.signedIn === true, method: a.method, ...Object.fromEntries(['id', 'email', 'plan', 'organization'].filter(k => typeof a[k] === 'string').map(k => [k, a[k]])) } } : {}) };
     });
     // Older refreshes replaced expired identities with "Not signed in". Recover display
@@ -237,7 +240,40 @@ export class AccountProfiles {
       await atomic(file, JSON.stringify(metadata));
     });
   }
+  async readKey(profile: AccountProfile): Promise<KimiKey> {
+    const content = await optional(path.join(this.home(profile.id), authFile(profile.provider)));
+    if (!content) throw new Error('No API key is saved for this account. Enter it again.');
+    return validateKimiKey(json(content));
+  }
+  /** Save a key the caller has already verified. `id` replaces that profile's key and keeps a name the user chose. */
+  async saveKey(provider: KeyAccountProvider, value: KimiKey, id?: string): Promise<AccountProfile> {
+    const credential = validateKimiKey(value), identity = kimiIdentity(provider, credential);
+    const profiles = (await this.read()).profiles, same = profiles.find(row => row.provider === provider && sameAccountIdentity(row.identity, identity));
+    if (id && same && same.id !== id) throw new Error(`This key is already saved as ${same.label}.`);
+    const defaultLabel = (key: string) => `${accountProviderName(provider)} (…${key.slice(-4)})`;
+    const profile = id ? await this.get(id) : same ?? await this.create(provider, defaultLabel(credential.key));
+    if (profile.provider !== provider) throw new Error('Choose an account for this app.');
+    const previous = await this.readKey(profile).catch(() => undefined);
+    await withStorageLock(this.root, async () => {
+      const data = await this.read(), row = data.profiles.find(row => row.id === profile.id);
+      if (!row) throw new Error('Account no longer exists.');
+      if (previous && row.label === defaultLabel(previous.key)) row.label = defaultLabel(credential.key);
+      await atomic(path.join(this.home(row.id), authFile(provider)), JSON.stringify(credential));
+      row.identity = identity; await this.save(data);
+    });
+    return this.get(profile.id);
+  }
+  /** Choose which saved API key the status bar shows. Nothing outside AgentTandem changes. */
+  async selectKey(id: string) {
+    await withStorageLock(this.root, async () => {
+      const data = await this.read(), profile = data.profiles.find(row => row.id === id);
+      if (!profile || !isKeyAccount(profile.provider)) throw new Error('Choose a saved API key.');
+      for (const row of data.profiles) if (row.provider === profile.provider) { if (row.id === id) row.selected = true; else delete row.selected; }
+      await this.save(data);
+    });
+  }
   async importCurrent(provider: AccountProvider, identity?: AccountIdentity) {
+    if (isKeyAccount(provider)) throw noNativeSignIn();
     const home = await this.defaults(provider);
     if (provider === 'Claude Desktop') return this.importClaudeDesktop(home, identity);
     if (!isChatAccount(provider)) {
@@ -276,6 +312,7 @@ export class AccountProfiles {
   }
   async import(provider: AccountProvider, content: string, identity?: AccountIdentity, metadata?: string, keepNewer = false) {
     if (!isAccountProvider(provider)) throw new Error('Invalid provider.');
+    if (isKeyAccount(provider)) throw noNativeSignIn();
     if (provider === 'Claude Desktop') throw new Error('Claude Desktop sign-ins cannot be imported from JSON. Sign in in the app, quit it, then Save current sign-in.');
     const auth = isChatAccount(provider) ? json(content) : validateDesktopSignIn(json(content), provider);
     if (provider === 'Codex') {
@@ -307,7 +344,9 @@ export class AccountProfiles {
   }
   /** Reversible native switch; rollback is retained until the CLI verifies the new sign-in. */
   async apply(id: string, onRollback?: RollbackProgress): Promise<() => Promise<void>> {
-    const profile = await this.get(id), home = await this.defaults(profile.provider);
+    const profile = await this.get(id);
+    if (isKeyAccount(profile.provider)) throw noNativeSignIn();
+    const home = await this.defaults(profile.provider);
     if (profile.provider === 'Claude Desktop') return this.claudeDesktop.apply(this.home(id), home, onRollback);
     if (!isChatAccount(profile.provider)) return this.desktop.apply(await readDesktopSignIn(path.join(this.home(id), 'sign-in.json'), profile.provider), home, onRollback);
     const content = await this.credentials(profile.provider, this.home(id));
@@ -358,7 +397,7 @@ export class AccountProfiles {
   }
   async desktopStatus(profile: AccountProfile | AppAccountProvider, signal?: AbortSignal) {
     const provider = typeof profile === 'string' ? profile : profile.provider;
-    if (isChatAccount(provider)) throw new Error('Choose a desktop provider.');
+    if (isChatAccount(provider) || isKeyAccount(provider)) throw new Error('Choose a desktop provider.');
     if (provider === 'Claude Desktop') return this.claudeDesktop.status(typeof profile === 'string' ? await this.defaults(provider) : this.claudeDesktop.snapshotDir(this.home(profile.id)));
     const snapshot = typeof profile === 'string' ? await this.desktop.snapshot(provider, await this.defaults(provider)) : await readDesktopSignIn(path.join(this.home(profile.id), 'sign-in.json'), provider);
     return this.desktop.status(snapshot, { active: typeof profile === 'string', signal });

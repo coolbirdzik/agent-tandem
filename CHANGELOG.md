@@ -8,6 +8,11 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- **Accounts** now supports Kimi by API key. Choose **Kimi Code** to see the 5-hour, weekly and monthly quota your coding plan reports, or **Kimi Platform** for the balance of a pay-as-you-go key from the official platform. Choose whether the key comes from the global (`kimi.ai`) or China (`kimi.com`) site; it is saved only after that site accepts it.
+- Save several Kimi keys and pick the one to follow with **Show in status bar**. **Kimi Code** and **Kimi Platform** are also available in the custom status bar apps (`agentTandem.statusBarApps`), marked with the Kimi logo.
+
 ## [0.1.69] - 2026-12-20
 
 ### Changed

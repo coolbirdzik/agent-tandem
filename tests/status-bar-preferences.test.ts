@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { QUOTA_GLYPHS, QUOTA_WINDOW_GLYPHS, compactCountdown, quotaGlyphCharacter, quotaStatuses } from '../src/core/quota-status';
+import { PROVIDER_GLYPHS, QUOTA_GLYPHS, QUOTA_WINDOW_GLYPHS, compactCountdown, quotaGlyphCharacter, quotaStatuses } from '../src/core/quota-status';
 import { statusBarPreferences, statusBarPreferenceChanges } from '../src/core/status-bar-preferences';
 
 const state = { composeProvider: 'Claude' as const, accounts: {
@@ -90,13 +90,14 @@ it('contributes every quota glyph as a product icon at the character the setting
   const icons = JSON.parse(readFileSync('package.json', 'utf8')).contributes.icons as Record<string, { default: { fontPath: string; fontCharacter: string } }>;
   for (const kind of Object.keys(QUOTA_GLYPHS)) for (let eighths = 0; eighths <= 8; eighths++) {
     const reference = `$(agent-tandem-quota-${kind}-${eighths})`, icon = icons[reference.slice(2, -1)]!;
-    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v2.ttf');
+    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v3.ttf');
     expect(String.fromCodePoint(parseInt(icon.default.fontCharacter.slice(1), 16))).toBe(quotaGlyphCharacter(reference));
   }
   expect(quotaGlyphCharacter('$(agent-tandem-codex)')).toBeUndefined();
+  for (const [name, code] of Object.entries(PROVIDER_GLYPHS)) expect(icons[`agent-tandem-${name}`]!.default).toEqual({ fontPath: './media/status-bar-icons-v3.ttf', fontCharacter: `\\${code.toString(16).toUpperCase()}` });
   for (const [label, code] of Object.entries(QUOTA_WINDOW_GLYPHS)) {
     const reference = `$(agent-tandem-quota-window-${label})`, icon = icons[reference.slice(2, -1)]!;
-    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v2.ttf');
+    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v3.ttf');
     expect(parseInt(icon.default.fontCharacter.slice(1), 16)).toBe(code);
     expect(quotaGlyphCharacter(reference)).toBe(String.fromCodePoint(code));
   }
@@ -105,6 +106,18 @@ it('does not invent progress bars when quota is loading, unavailable or credit b
   const preferences = statusBarPreferences({ style: 'progress' });
   expect(quotaStatuses({}, preferences)[0]!.label).toBe('Quota —');
   expect(quotaStatuses({ accounts: { Codex: { status: 'loading' }, Claude: { status: 'ready', quota: { status: 'available', windows: [], credits: '$5' } } } }, preferences).map(status => status.label)).toEqual(['…', '$5']);
+});
+it('shows Kimi coding quota, platform balance and missing keys in the status bar', () => {
+  const preferences = statusBarPreferences({ providers: 'custom', apps: ['Kimi Code', 'Kimi Platform'] });
+  const profile = (provider: 'Kimi Code' | 'Kimi Platform', quota: object) => ({ id: provider, provider, label: provider, createdAt: 1, active: true, status: { status: 'ready', account: { signedIn: true, id: provider, method: 'API key · kimi.ai' }, quota } }) as any;
+  const statuses = quotaStatuses({ managedAccounts: [
+    profile('Kimi Code', { status: 'available', windows: [{ id: 'limit_5h', label: '5h', usedPercent: 30 }, { id: 'limit_month_total', label: 'Monthly', usedPercent: 80 }] }),
+    profile('Kimi Platform', { status: 'available', windows: [], credits: 'Balance: $49.59' }),
+  ] }, preferences);
+  expect(statuses.map(status => status.label)).toEqual(['$(agent-tandem-quota-window-5h) 70% · Monthly 20%', 'Kimi Platform · Balance: $49.59']);
+  expect(statuses.map(status => status.icon)).toEqual(['agent-tandem-kimi', 'agent-tandem-kimi']); expect(statuses[0]!.tooltip).toContain('Kimi Code');
+  expect(statuses[0]!.tone).toBe('warning'); expect(statuses[1]!.tooltip).not.toContain('has not been reported');
+  expect(quotaStatuses({}, preferences)[0]!.text).toBe('$(agent-tandem-kimi) No API key');
 });
 it('supports custom status bar apps including Antigravity, Cursor and Claude Desktop', () => {
   expect(statusBarPreferenceChanges({ providers: 'custom', apps: ['Codex', 'Antigravity', 'Cursor', 'Antigravity'] })).toEqual([

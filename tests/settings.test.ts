@@ -904,10 +904,24 @@ describe('Settings usage dashboard', () => {
     render({ ...value, accountSwitch: { ...operation, provider: 'Cursor', status: 'success', outcome: 'switched', finishedAt: Date.now() } });
     expect(reload.hidden).toBe(true);
   });
+  it('manages Kimi accounts by API key without native sign-in actions', () => {
+    const profile = (provider: 'Kimi Code' | 'Kimi Platform', active: boolean, quota: any) => ({ id: `${provider}-id`, provider, label: `${provider} key`, createdAt: 1, active, status: { status: 'ready' as const, account: { signedIn: true, id: provider, method: 'API key · kimi.ai' }, quota } });
+    render({ ...value, managedAccounts: [profile('Kimi Code', false, { status: 'available', windows: [{ id: 'limit_5h', label: '5h', usedPercent: 25 }] }), profile('Kimi Platform', true, { status: 'available', windows: [], credits: 'Balance: $49.59' })] });
+    const code = document.querySelector('.managed-account[data-provider="Kimi Code"]')!, platform = document.querySelector('.managed-account[data-provider="Kimi Platform"]')!;
+    for (const card of [code, platform]) expect(card.querySelector('.account-app-mark svg')).not.toBeNull();
+    expect(code.textContent).toContain('5-hour · 75% left'); expect(platform.textContent).toContain('Balance: $49.59');
+    expect([...code.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Show in status bar', 'Refresh', 'Update key', 'Rename', 'Remove']);
+    const select = document.querySelector<HTMLSelectElement>('#account-provider')!;
+    const show = (provider: string) => { select.value = provider; select.dispatchEvent(new Event('change')); };
+    show('Kimi Code');
+    expect(document.querySelector('#account-add')!.textContent).toBe('Enter API key'); expect(document.querySelector<HTMLButtonElement>('#account-save')!.hidden).toBe(true); expect(document.querySelector<HTMLButtonElement>('#account-import')!.hidden).toBe(true);
+    document.querySelector<HTMLButtonElement>('#account-add')!.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'add', provider: 'Kimi Code' } });
+    show('Codex'); expect(document.querySelector<HTMLButtonElement>('#account-save')!.hidden).toBe(false);
+  });
   it('filters and searches all account apps, with native desktop actions and a connection modal', () => {
     const profile = (provider: 'Codex' | 'Cursor' | 'Antigravity', email: string) => ({ id: `${provider}-opaque-id`, provider, label: `${provider} work`, createdAt: 1, identity: { signedIn: true, email, method: `${provider} account` } });
     render({ ...value, managedAccounts: [profile('Codex', 'codex@test'), profile('Cursor', 'cursor@test'), profile('Antigravity', 'gravity@test')] });
-    expect(document.querySelectorAll('#account-platforms button')).toHaveLength(6);
+    expect(document.querySelectorAll('#account-platforms button')).toHaveLength(8);
     expect([...document.querySelectorAll('#account-platforms button')].some(button => button.textContent?.includes('Claude Desktop'))).toBe(true);
     expect(document.querySelectorAll('.managed-account')).toHaveLength(3);
     [...document.querySelectorAll<HTMLButtonElement>('#account-platforms button')].find(button => button.textContent?.includes('Cursor'))!.click();

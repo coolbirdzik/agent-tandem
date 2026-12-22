@@ -83,6 +83,8 @@ export function settingsHtml(resources: PanelResources) {
             <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Antigravity"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Antigravity"><span>Antigravity</span></label>
             <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Cursor"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Cursor"><span>Cursor</span></label>
             <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Claude Desktop"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Claude Desktop"><span>Claude Desktop</span></label>
+            <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Kimi Code"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Kimi Code"><span>Kimi Code</span></label>
+            <label class="status-bar-app-chip" role="listitem" draggable="true" data-status-app-item="Kimi Platform"><span class="codicon codicon-gripper status-bar-drag-handle" aria-hidden="true"></span><input type="checkbox" data-status-app="Kimi Platform"><span>Kimi Platform</span></label>
           </div>
         </div>
         <div class="preference-row">
@@ -237,7 +239,7 @@ export function settingsHtml(resources: PanelResources) {
   <dialog id="account-connection" class="account-switch-dialog account-connection" aria-labelledby="account-connection-title" aria-describedby="account-connection-detail">
     <div class="account-connection-heading"><h2 id="account-connection-title">Connect an account</h2><button id="account-connect-close" class="quiet attribution-close" aria-label="Close connect account"><span class="codicon codicon-close" aria-hidden="true"></span></button></div>
     <p id="account-connection-detail" class="muted"></p>
-    <div class="account-toolbar"><label>App<select id="account-provider" aria-label="App"><option>Codex</option><option value="Claude">Claude Code</option><option>Claude Desktop</option><option>Cursor</option><option>Antigravity</option></select></label><button id="account-add">Sign in</button><button id="account-save" class="quiet">Save current sign-in</button><button id="account-import" class="quiet">Import JSON</button></div>
+    <div class="account-toolbar"><label>App<select id="account-provider" aria-label="App"><option>Codex</option><option value="Claude">Claude Code</option><option>Claude Desktop</option><option>Cursor</option><option>Antigravity</option><option>Kimi Code</option><option>Kimi Platform</option></select></label><button id="account-add">Sign in</button><button id="account-save" class="quiet">Save current sign-in</button><button id="account-import" class="quiet">Import JSON</button></div>
     <div id="account-connection-status" class="dashboard-status" role="status" aria-live="polite"></div><div id="account-connection-error" class="dashboard-error" role="alert" hidden></div>
   </dialog>
   <dialog id="account-switch-dialog" class="account-switch-dialog" aria-labelledby="account-switch-title" aria-describedby="account-switch-result">

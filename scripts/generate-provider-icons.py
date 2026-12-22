@@ -4,6 +4,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from fontTools.fontBuilder import FontBuilder
+from fontTools.misc.transform import Transform
 from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.recordingPen import RecordingPen
@@ -40,7 +41,8 @@ def capsule(pen, start, end, radius):
 def glyph(provider, transform):
     svg = ET.parse(ROOT / 'media' / f'{provider}.svg').getroot()
     recorded = RecordingPen()
-    pen = TransformPen(recorded, transform)
+    left, top, *_ = map(float, svg.attrib['viewBox'].split())
+    pen = TransformPen(recorded, Transform(*transform).translate(-left, -top))
     for element in svg.iter('{http://www.w3.org/2000/svg}path'):
         parse_path(element.attrib['d'], pen)
     area = AreaPen()
@@ -118,13 +120,14 @@ QUOTA_GLYPHS.update({f'quota-window-{label}': (0xE030 + index, glyph(f'quota-{la
 
 
 font = FontBuilder(1024, isTTF=True)
-names = ['.notdef', 'codex', 'claude', 'gemini', *QUOTA_GLYPHS]
+names = ['.notdef', 'codex', 'claude', 'gemini', 'kimi', *QUOTA_GLYPHS]
 font.setupGlyphOrder(names)
-font.setupCharacterMap({0xE001: 'codex', 0xE002: 'claude', 0xE003: 'gemini', **{code: name for name, (code, _, _) in QUOTA_GLYPHS.items()}})
+font.setupCharacterMap({0xE001: 'codex', 0xE002: 'claude', 0xE003: 'gemini', 0xE004: 'kimi', **{code: name for name, (code, _, _) in QUOTA_GLYPHS.items()}})
 status_transform = (40, 0, 0, -40, 32, 992)
 font.setupGlyf({'.notdef': TTGlyphPen(None).glyph(), 'codex': glyph('codex', status_transform),
                 'claude': glyph('claude', status_transform),
                 'gemini': glyph('gemini', status_transform),
+                'kimi': glyph('kimi', status_transform),
                 **{name: outline for name, (_, outline, _) in QUOTA_GLYPHS.items()}})
 # Quota meters keep their drawn side bearings; provider logos keep their original metrics.
 font.setupHorizontalMetrics({name: (QUOTA_GLYPHS[name][2], font.font['glyf'][name].xMin) if name in QUOTA_GLYPHS else (1024, 0) for name in names})
@@ -142,7 +145,7 @@ def save_font(font, family, identifier, filename):
     font.save(ROOT / 'media' / filename)
 
 
-save_font(font, 'AgentTandem Providers v2', 'AgentTandemProvidersV2-Regular', 'status-bar-icons-v2.ttf')
+save_font(font, 'AgentTandem Providers v3', 'AgentTandemProvidersV3-Regular', 'status-bar-icons-v3.ttf')
 
 # Conversation rows use a 12px drawing area aligned toward the label to match file icon spacing.
 row_transform = (32, 0, 0, -32, 256, 896)

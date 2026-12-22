@@ -1,5 +1,6 @@
 import type { UsageDashboardState } from './usage-dashboard';
 import type { AccountProvider } from './account-providers';
+import { isKeyAccount } from './account-providers';
 import type { ProviderAccountStatus } from '../providers/account-status';
 import { profileIdentityKey } from './account-identity';
 import { bankedResetCountdown } from './banked-resets';
@@ -9,6 +10,7 @@ import { accountDisplayProfile, accountHeading, uniqueAccountProfiles, accountPr
 import codexIcon from '../../media/codex.svg?raw';
 import claudeIcon from '../../media/claude.svg?raw';
 import geminiIcon from '../../media/gemini.svg?raw';
+import kimiIcon from '../../media/kimi.svg?raw';
 
 /** The hover is raw HTML blocks, so user text is entity-encoded: no tags, no markdown links, no `$(icon)` syntax, no blank lines. */
 const escape = (value: string) => value.replace(/[&<>"'$\\`*_{}\[\]()#!|]/g, char => `&#${char.charCodeAt(0)};`).replace(/[\r\n]+/g, ' ');
@@ -76,7 +78,8 @@ export function quotaAccountHoverHtml(provider: AccountProvider, state: QuotaAcc
   const svg = provider === 'Codex' ? codexIcon.replace('fill="black"', `fill="${theme === 'dark' ? 'white' : 'black'}"`)
     : provider === 'Claude' || provider === 'Claude Desktop' ? claudeIcon
       : provider === 'Antigravity' ? geminiStar(theme === 'dark' ? '#8ab4f8' : '#1a73e8')
-        : desktopBadge('↗', theme === 'dark' ? '#e5e7eb' : '#111827');
+        : isKeyAccount(provider) ? kimiIcon.replace('currentColor', theme === 'dark' ? 'white' : 'black')
+          : desktopBadge('↗', theme === 'dark' ? '#e5e7eb' : '#111827');
   const providerIcon = webview ? '<span class="quota-hover-avatar"></span>'
     : `<img src="data:image/svg+xml;base64,${btoa(svg)}" width="24" height="24" align="middle" alt="">`;
   const display = accountHeading(provider, account, accountDisplayProfile(provider, account, state.managedAccounts)?.label, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded');
@@ -95,7 +98,7 @@ export function quotaAccountHoverHtml(provider: AccountProvider, state: QuotaAcc
     for (let i = 0; i < cells.length; i += 2) rows.push(row(cells[i]!, '<td width="12"></td>', cells[i + 1] ?? '<td width="222"></td>'));
     blocks.push(table(...rows));
   }
-  if (!status?.quota?.windows.length) blocks.push(block(`<div>${color(escape(status?.quota?.detail || status?.error || 'Quota unavailable'), 'muted')}</div>`));
+  if (!status?.quota?.windows.length) blocks.push(block(`<div>${color(escape(status?.quota?.credits || status?.quota?.detail || status?.error || 'Quota unavailable'), 'muted')}</div>`));
   if (status?.quotaCached) blocks.push(block(`<div>${color(`$(history) Cached quota${status.updatedAt ? ` · ${escape(new Date(status.updatedAt).toLocaleString())}` : ''}${status.error ? ` · ${escape(status.error)}` : ''}`, 'muted')}</div>`));
   if (provider === 'Codex' && account?.signedIn && account.method === 'ChatGPT') {
     const count = status?.quota?.bankedResets?.availableCount;

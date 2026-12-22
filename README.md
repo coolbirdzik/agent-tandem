@@ -7,7 +7,7 @@ Switch between multiple **Codex, Claude Code, Antigravity, Cursor, and Claude De
 
 | Feature | What you can do |
 | --- | --- |
-| Account management | Auto-scan and switch **Codex, Claude Code, Antigravity, Cursor, and Claude Desktop** sign-ins with transactional rollback. |
+| Account management | Auto-scan and switch **Codex, Claude Code, Antigravity, Cursor, and Claude Desktop** sign-ins with transactional rollback, and follow **Kimi** quota or balance by API key. |
 | Live quota & status bar | Watch remaining quota, reset countdowns, burn rate, and AI credits for **Codex, Claude Code, and Antigravity** right in the status bar. |
 | Token & cost dashboard | Explore per-account, per-model, and per-conversation token totals, quota cycles, cache usage, and API-equivalent cost estimates. |
 | Code and image review | Compare saved snapshots, accept or reject individual blocks, navigate files, and undo the latest revert. |
@@ -41,11 +41,13 @@ Review opens with changed files grouped by conversation. Shared and unassigned c
 
 ## Manage accounts
 
-Run **AgentTandem: Manage Accounts**, or open **Settings → Accounts**. Filter by app and search saved profiles for **Codex, Claude Code, Claude Desktop, Cursor and Antigravity**.
+Run **AgentTandem: Manage Accounts**, or open **Settings → Accounts**. Filter by app and search saved profiles for **Codex, Claude Code, Claude Desktop, Cursor, Antigravity, Kimi Code and Kimi Platform**.
 
 1. AgentTandem automatically scans your currently signed-in accounts on startup and refresh (skipping duplicates), so your active sign-ins appear without needing manual setup. Select **Add account** whenever you want to sign into another CLI profile, **Save current sign-in**, or **Import JSON**. For Claude Desktop, Cursor, or Antigravity, open the installed app and sign in there; quit Claude Desktop completely (including its tray icon) before saving.
 2. Select **Switch account** to update the default CLI or IDE sign-in. Finish active agent turns first; close all windows (and `agy` CLI sessions for Antigravity) before switching desktop apps, then reopen the app afterward.
 3. Follow the progress dialog and timestamped log. **Hide** keeps the operation running; **View switch log** reopens the latest result. The switch saves the outgoing sign-in, verifies the selected identity and attempts rollback if verification fails.
+
+**Kimi** accounts use an API key instead of a sign-in. Select **Add account**, choose **Kimi Code** (coding plan: 5-hour, weekly and monthly quota, as reported by your plan) or **Kimi Platform** (official pay-as-you-go API: balance), select **Enter API key**, then pick the site that issued the key. Keys from the global and China sites are not interchangeable. The key is saved as plain text in AgentTandem's private profile storage on this computer and is sent only to the matching official Kimi host. With several keys, **Show in status bar** chooses which one the status bar follows; it does not change the Kimi CLI. Kimi chat and token history are not supported.
 
 After a Codex or Claude Code switch, select **Restart Extension Host** to let the native VS Code extension pick up the new sign-in, or **Later** to defer it.
 
@@ -179,7 +181,7 @@ Select **+**, choose **Codex** or **Claude Code**, then choose a model and acces
 
 ## Status bar and preferences
 
-Open **Settings → Preferences** to choose which apps appear in the status bar — both Codex and Claude Code, the selected chat agent, a single agent, or a custom selection of **Codex, Claude Code, Antigravity, Cursor, and Claude Desktop** (`agentTandem.statusBarProviders` and `agentTandem.statusBarApps`). Choose compact icons with quota, progress bars, quota rings, minimal columns (one column per window plus the lowest percentage), icons only or full text; select quota windows, reset countdowns, banked resets, account/plan details and left/right placement. Hovering the **Review / Tracking** item in the status bar also provides a one-click **Pause tracking** / **Resume tracking** action. Codex, Claude Code, and Gemini / Antigravity each use their official mark and take their own text color: keep the quota status color, pick a theme color (follows your color theme) or a custom color; low quota still shows its warning colors. With remaining quota shown, each reset countdown sits right after its window behind a clock icon (`5h 75% 🕑2h14m · 7d 40% 🕑3d4h`; minimal shows only the tightest window's reset); the full-text style keeps `5h reset 2h 14m`. Hover retains full details in every style. `↻ 3` means three banked resets.
+Open **Settings → Preferences** to choose which apps appear in the status bar — both Codex and Claude Code, the selected chat agent, a single agent, or a custom selection of **Codex, Claude Code, Antigravity, Cursor, Claude Desktop, Kimi Code, and Kimi Platform** (`agentTandem.statusBarProviders` and `agentTandem.statusBarApps`). Choose compact icons with quota, progress bars, quota rings, minimal columns (one column per window plus the lowest percentage), icons only or full text; select quota windows, reset countdowns, banked resets, account/plan details and left/right placement. Hovering the **Review / Tracking** item in the status bar also provides a one-click **Pause tracking** / **Resume tracking** action. Codex, Claude Code, and Gemini / Antigravity each use their official mark and take their own text color: keep the quota status color, pick a theme color (follows your color theme) or a custom color; low quota still shows its warning colors. With remaining quota shown, each reset countdown sits right after its window behind a clock icon (`5h 75% 🕑2h14m · 7d 40% 🕑3d4h`; minimal shows only the tightest window's reset); the full-text style keeps `5h reset 2h 14m`. Hover retains full details in every style. `↻ 3` means three banked resets.
 
 <details>
 <summary>Status bar preferences</summary>
@@ -256,4 +258,4 @@ For a two-step shortcut, press the first combination, release it, then press the
 
 See [Contributing](CONTRIBUTING.md), [Development](docs/DEVELOPMENT.md) and [Release notes](CHANGELOG.md).
 
-AgentTandem is an independent companion, not affiliated with OpenAI, Anthropic, Google, or Cursor.
+AgentTandem is an independent companion, not affiliated with OpenAI, Anthropic, Google, Cursor, or Moonshot AI.

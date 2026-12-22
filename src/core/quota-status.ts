@@ -1,6 +1,6 @@
 import type { ViewState } from './types';
 import type { AccountProvider } from './account-providers';
-import { accountProviderName, isChatAccount } from './account-providers';
+import { accountProviderName, isChatAccount, isKeyAccount } from './account-providers';
 import type { ProviderAccountStatus } from '../providers/account-status';
 import type { UsageDashboardState } from './usage-dashboard';
 import { bankedResetCountdown, bankedResetDetails } from './banked-resets';
@@ -18,10 +18,10 @@ function quotaProgress(remaining: number) {
   const full = Math.floor(steps / 8), partial = '▏▎▍▌▋▊▉'[steps % 8 - 1] ?? '';
   return `${('█'.repeat(full) + partial).padEnd(5, '░')} ${Math.round(remaining * 10) / 10}%`;
 }
-/** Ring and column product icons in media/status-bar-icons-v2.ttf, one glyph per eighth of remaining quota. */
+/** Ring and column product icons in media/status-bar-icons-v3.ttf, one glyph per eighth of remaining quota. */
 export const QUOTA_GLYPHS = { ring: 0xE010, level: 0xE020 } as const;
 export const QUOTA_WINDOW_GLYPHS = { '5h': 0xE030, '7d': 0xE031 } as const;
-export const PROVIDER_GLYPHS = { codex: 0xE001, claude: 0xE002, gemini: 0xE003 } as const;
+export const PROVIDER_GLYPHS = { codex: 0xE001, claude: 0xE002, gemini: 0xE003, kimi: 0xE004 } as const;
 /** Only known quota-window names become icons; provider-specific names stay readable. */
 export function quotaWindowIcon(label: string) {
   return Object.hasOwn(QUOTA_WINDOW_GLYPHS, label) ? `$(agent-tandem-quota-window-${label})` : undefined;
@@ -98,11 +98,11 @@ export function quotaStatus(state: QuotaState, options: Partial<StatusBarPrefere
     }).join(' · ');
   const resets = status?.quota?.bankedResets;
   const name = accountProviderName(provider), parts: string[] = [];
-  const desktopPrefix = !isChatAccount(provider) && provider !== 'Antigravity' ? name : undefined;
+  const desktopPrefix = !isChatAccount(provider) && provider !== 'Antigravity' && provider !== 'Kimi Code' ? name : undefined;
   if (desktopPrefix) parts.push(desktopPrefix);
   for (const field of preferences.fields) {
     if (field === 'quota') {
-      const fallback = !isChatAccount(provider) && provider !== 'Antigravity'
+      const fallback = isKeyAccount(provider) && !account ? 'No API key' : !isChatAccount(provider) && !isKeyAccount(provider) && provider !== 'Antigravity'
         ? (account?.signedIn ? (account.email || 'Signed in') : status?.status === 'loading' ? '…' : 'Signed out')
         : (status?.status === 'loading' ? '…' : 'Quota —');
       parts.push(summary || status?.quota?.credits || fallback);
@@ -112,11 +112,11 @@ export function quotaStatus(state: QuotaState, options: Partial<StatusBarPrefere
     if (field === 'account') parts.push(account?.email || account?.method || 'Account —');
     if (field === 'plan') parts.push(account?.plan || 'Plan —');
   }
-  const icon = provider === 'Codex' ? 'agent-tandem-codex' : provider === 'Claude' || provider === 'Claude Desktop' ? 'agent-tandem-claude' : provider === 'Antigravity' ? 'agent-tandem-gemini' : 'symbol-event';
+  const icon = provider === 'Codex' ? 'agent-tandem-codex' : provider === 'Claude' || provider === 'Claude Desktop' ? 'agent-tandem-claude' : provider === 'Antigravity' ? 'agent-tandem-gemini' : isKeyAccount(provider) ? 'agent-tandem-kimi' : 'symbol-event';
   const label = preferences.style === 'icons' ? '' : parts.join(' · ');
   const text = `$(${icon})${label ? ` ${label}` : ''}`;
   const details = windows.map(window => `${window.label}: ${Math.round(Math.max(0, 100 - window.usedPercent) * 10) / 10}% remaining${window.resetsAt ? ` · ${resetSummary(window.resetsAt, now)}` : ''}`).join('\n');
-  return { provider, tone, icon, label, text, tooltip: [`${name}${account?.email ? ` · ${account.email}` : ''}${account?.plan ? ` · ${account.plan}` : ''}`, details || status?.quota?.detail || status?.error || 'Quota has not been reported by the selected CLI.', status?.quotaCached && status.updatedAt ? `Cached quota · ${new Date(status.updatedAt).toLocaleString()}` : undefined, status?.quotaCached ? status.error : undefined, status?.quota?.credits, ...bankedResetDetails(resets, now, { showExpiryDate: false }), 'Open quota & quick account switch · Open usage dashboard from menu'].filter(Boolean).join('\n') };
+  return { provider, tone, icon, label, text, tooltip: [`${name}${account?.email ? ` · ${account.email}` : ''}${account?.plan ? ` · ${account.plan}` : ''}`, details || status?.quota?.detail || status?.error || (status?.quota?.credits ? undefined : 'Quota has not been reported by the selected CLI.'), status?.quotaCached && status.updatedAt ? `Cached quota · ${new Date(status.updatedAt).toLocaleString()}` : undefined, status?.quotaCached ? status.error : undefined, status?.quota?.credits, ...bankedResetDetails(resets, now, { showExpiryDate: false }), 'Open quota & quick account switch · Open usage dashboard from menu'].filter(Boolean).join('\n') };
 }
 
 export function statusBarProvidersFor(preferences: StatusBarPreferences, active: AccountProvider = 'Codex'): AccountProvider[] {
