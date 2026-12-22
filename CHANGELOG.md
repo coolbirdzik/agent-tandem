@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.70] - 2026-12-22
+
 ### Added
 
 - **Accounts** now supports Kimi by API key. Choose **Kimi Code** to see the 5-hour, weekly and monthly quota your coding plan reports, or **Kimi Platform** for the balance of a pay-as-you-go key from the official platform. Choose whether the key comes from the global (`kimi.ai`) or China (`kimi.com`) site; it is saved only after that site accepts it.
@@ -731,7 +733,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.69...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.70...HEAD
+[0.1.70]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.69...v0.1.70
 [0.1.69]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.68...v0.1.69
 [0.1.68]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.67...v0.1.68
 [0.1.67]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.66...v0.1.67
