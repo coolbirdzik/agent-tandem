@@ -53,9 +53,9 @@ export function settingsHtml(resources: PanelResources) {
     <div id="managed-account-list" class="managed-account-list"></div><p class="account-footnote muted">CLI switches update the default sign-in. Close IDE windows before switching, then reopen the app.</p>
   </section>
   <section id="clis" hidden>
-    <div class="page-heading"><div><h1>Manage CLIs</h1><p class="description">Manage Codex and Claude Code installations and choose which ones this project uses.</p></div><button id="cli-refresh" class="quiet" title="Refresh CLI installations"><span class="codicon codicon-refresh" aria-hidden="true"></span>Refresh</button></div>
+    <div class="page-heading"><div><h1>Manage CLIs</h1><p class="description">Manage your installed agent CLIs and choose which Codex and Claude Code versions this project uses.</p></div><button id="cli-refresh" class="quiet" title="Refresh CLI installations"><span class="codicon codicon-refresh" aria-hidden="true"></span>Refresh</button></div>
     <p id="cli-manager-status" role="status" aria-live="polite" class="dashboard-status"></p><div id="cli-manager"></div>
-    <section class="section provider-checks" aria-labelledby="provider-checks-title"><div class="section-heading"><h2 id="provider-checks-title">Diagnostics</h2><button id="probe" type="button" class="quiet">Check providers</button></div><div id="providers" aria-label="Provider check results" aria-live="polite"></div></section>
+    <section class="section provider-checks" aria-labelledby="provider-checks-title"><div class="section-heading"><h2 id="provider-checks-title">Diagnostics</h2><button id="probe" type="button" class="quiet">Check</button></div><div id="providers" aria-label="Provider check results" aria-live="polite"></div></section>
   </section>
   <section id="preferences" hidden>
     <div class="page-heading"><div><h1>Preferences</h1><p class="description">Adjust AgentTandem to your workflow.</p></div></div>

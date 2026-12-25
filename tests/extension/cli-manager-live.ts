@@ -76,7 +76,7 @@ export async function run() {
       await action(provider, 'scan');
       const scanned = api.viewState().cliManager!.registry.entries.find(row => row.executable === scannedExecutable);
       assert.ok(scanned, 'Scan discovers a newly installed daemon release');
-      assert.equal(scanned.enabled, false, 'New scan results require explicit enabling');
+      assert.equal(scanned.enabled, true, 'New scan results are enabled');
       assert.equal(scanned.version, original.version);
       await action(provider, 'scan');
       assert.equal(api.viewState().cliManager!.registry.entries.filter(row => row.executable === scannedExecutable).length, 1, 'Rescan does not duplicate the executable');

@@ -41,7 +41,7 @@ const api = acquireVsCodeApi(), send = (type: string, value?: unknown) => api.po
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const dropdowns = new Dropdowns(document.body);
 const datePickers = new DatePickers(document.body);
-const cliManagerView = new CLIManagerView(el('cli-manager'), el('cli-manager-status'), request => send('cliAction', request), executable => send('copyCLIPath', executable), () => dropdowns.sync(), () => { dropdowns.close(); renderCLIs(); });
+const cliManagerView = new CLIManagerView(el('cli-manager'), el('cli-manager-status'), request => send('cliAction', request), executable => send('copyCLIPath', executable), () => dropdowns.sync(), () => { dropdowns.close(); renderCLIs(); }, accountAppIcon);
 const savedViewState = api.getState();
 let sidebarCollapsed = savedViewState?.sidebarCollapsed ?? window.innerWidth <= 600;
 function syncSidebar() {
@@ -367,11 +367,11 @@ function renderCLIs() {
   el<HTMLButtonElement>('cli-refresh').disabled = !!clis?.cliManager?.busy;
   const probe = el<HTMLButtonElement>('probe');
   probe.disabled = !!clis?.checkingProviders || !!clis?.cliManager?.busy || clis?.cliManager?.trusted === false;
-  probe.textContent = clis?.checkingProviders ? 'Checking providers…' : 'Check providers';
+  probe.textContent = clis?.checkingProviders ? 'Checking…' : 'Check';
   el('providers').replaceChildren(...(clis?.providers ?? []).map(provider => {
     const item = node('article', undefined, 'provider-check-result');
     item.hidden = provider.provider !== cliManagerView.selectedProvider;
-    item.append(node('h3', provider.provider === 'Claude' ? 'Claude Code' : 'Codex'), node('p', `${provider.available ? 'Available' : 'Unavailable'}${provider.version ? ` · ${provider.version}` : ''}`, 'muted'));
+    item.append(node('h3', accountProviderName(provider.provider)), node('p', `${provider.available ? 'Available' : 'Unavailable'}${provider.version ? ` · ${provider.version}` : ''}`, 'muted'));
     if (provider.executable) item.append(node('p', provider.executable, 'provider-check-path'));
     item.append(node('p', provider.detail));
     return item;
@@ -579,7 +579,7 @@ el('storage-clean-review').onclick = () => {
 };
 el('storage-history-delete').onclick = () => { if (state?.storage?.historyPlan) send('deleteHistory', { token: state.storage.historyPlan.token }); };
 el('cli-refresh').onclick = () => send('refreshCLIs');
-el('probe').onclick = () => send('probe', 'inline');
+el('probe').onclick = () => send('probe', { provider: cliManagerView.selectedProvider });
 el('open-vscode-settings').onclick = () => send('vscodeSettings'); el('refresh').onclick = () => send('refresh');
 el<HTMLInputElement>('show-status-quota').onchange = () => { renderStatusBarPreview(); send('preferences', { showQuotaInStatusBar: el<HTMLInputElement>('show-status-quota').checked }); };
 el<HTMLSelectElement>('claude-conversation-target').onchange = () => send('preferences', { claudeConversationTarget: el<HTMLSelectElement>('claude-conversation-target').value });
@@ -689,7 +689,7 @@ function renderStatusBarHover(target: Element) {
   // Only the shared template emits icon syntax. Account strings are already HTML-escaped.
   content.innerHTML = quotaAccountHoverHtml(provider, { ...(state ?? {}), accounts }, 'webview').replace(/\$\(([\w-]+)(~spin)?\)/g, (reference, name: string, spin?: string) => {
     const glyph = quotaGlyphCharacter(reference);
-    if (glyph) return `<span class="quota-window-badge" role="img" aria-label="${name.endsWith('-5h') ? '5h' : '7d'}">${glyph}</span>`;
+    if (glyph) return `<span class="quota-window-badge" role="img" aria-label="${name.slice(name.lastIndexOf('-') + 1)}">${glyph}</span>`;
     return `<span class="codicon codicon-${name}${spin ? ' codicon-modifier-spin' : ''}" aria-hidden="true"></span>`;
   });
   const avatar = accountAppIcon(provider);

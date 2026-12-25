@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { rcompare, valid } from 'semver';
 import type { ProviderStatus } from '../core/types';
+import { installedCLICandidates } from './cli-locations';
 
 const execute = promisify(execFile);
 async function exists(file: string) { try { await access(file); return true; } catch { return false; } }
@@ -211,7 +212,19 @@ export async function latestExtensionCodexCLI(extensionPaths: readonly string[] 
   return undefined;
 }
 
-/** Choices are explicit; alternate installations never affect terminal detection. */
+/** Several links can point to the same binary; keep the first path found. */
+async function uniqueExecutables(files: Iterable<string>): Promise<string[]> {
+  const unique = new Map<string, string>();
+  for (const file of files) {
+    const resolved = await realpath(file).catch(() => path.resolve(file));
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (!unique.has(key)) unique.set(key, file);
+  }
+  return [...unique.values()];
+}
+
+/** PATH, native installers and editor extensions. Extension paths limit the scan to the folders of the current editor.
+ * Choices are explicit; alternate installations never affect terminal detection. */
 export async function installedCLIExecutables(name: 'codex' | 'claude', extensionPaths: readonly string[] = []): Promise<string[]> {
   const files = new Set<string>();
   try { files.add(await findExecutable(name)); } catch { /* A manual choice can repair discovery. */ }
@@ -236,8 +249,8 @@ export async function installedCLIExecutables(name: 'codex' | 'claude', extensio
       }
     }
   }
-  if (name === 'codex') for (const file of await vscodeExtensionCodexExecutables(extensionPaths)) files.add(file);
-  if (name === 'claude') for (const file of await vscodeExtensionClaudeExecutables(extensionPaths)) files.add(file);
+  if (name === 'codex') for (const file of await vscodeExtensionCodexExecutables(extensionPaths, true, true)) files.add(file);
+  if (name === 'claude') for (const file of await vscodeExtensionClaudeExecutables(extensionPaths, true, true)) files.add(file);
   if (name === 'codex' && process.platform === 'win32') {
     const home = process.env.CODEX_HOME || (process.env.USERPROFILE && path.join(process.env.USERPROFILE, '.codex'));
     if (home) {
@@ -248,17 +261,13 @@ export async function installedCLIExecutables(name: 'codex' | 'claude', extensio
     }
   }
   // A current junction or an npm prefix alias can point to the same binary.
-  const unique = new Map<string, string>();
-  for (const file of files) {
-    const resolved = await realpath(file).catch(() => path.resolve(file));
-    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-    if (!unique.has(key)) unique.set(key, file);
-  }
-  return [...unique.values()];
+  return uniqueExecutables(files);
 }
 
+/** Every known source, including global installs outside PATH and the copies bundled with desktop apps. */
 export async function installedCLIs(name: 'codex' | 'claude', extensionPaths: readonly string[] = []): Promise<CLIInfo[]> {
-  const files = await installedCLIExecutables(name, extensionPaths);
+  const candidates = await Promise.all((await installedCLICandidates(name)).map(async file => await exists(file) ? [file] : []));
+  const files = await uniqueExecutables([...await installedCLIExecutables(name, extensionPaths), ...candidates.flat()]);
   const results = await Promise.allSettled(files.map(file => cliInfo(name, file)));
   return results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
 }

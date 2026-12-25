@@ -152,8 +152,9 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
     await expect(resolver.resolve('Codex', { id: selected.id })).rejects.toThrow('selected Codex CLI was removed');
   });
   it.each([false, true])('blocks disabled extension execution before probing (current host: %s)', async currentHost => {
-    const latest = await extension('1.10.0'); await extension('1.9.0'); const registry = await store.read();
-    await store.scan(registry.revision, [{ provider: 'Codex', name: 'Scanned', executable: latest.file, version: '1.0' }]);
+    const latest = await extension('1.10.0'); await extension('1.9.0'); let registry = await store.read();
+    registry = await store.scan(registry.revision, [{ provider: 'Codex', name: 'Scanned', executable: latest.file, version: '1.0' }]);
+    await store.toggle(registry.revision, registry.entries[0]!.id, false);
     await expect(resolver.resolve('Codex', { codexExtensionPaths: currentHost ? [latest.installation] : [] })).rejects.toThrow('disabled');
     expect(await calls()).toBe(0);
     expect((await store.read()).entries[0]!.enabled).toBe(false);
