@@ -39,6 +39,7 @@ export class SettingsView implements vscode.Disposable {
         }
         const commands: Record<string, string> = { usageAttribution: 'agentTandem.usageAttribution', accountAction: 'agentTandem.accountAction', refresh: 'agentTandem.refreshUsageDashboard', preferences: 'agentTandem.setDashboardPreferences', chat: 'agentTandem.focusChat', cliAction: 'agentTandem.cliAction', refreshCLIs: 'agentTandem.refreshCLIs', probe: 'agentTandem.checkProviders', vscodeSettings: 'agentTandem.openVSCodeSettings', storage: 'agentTandem.refreshStorage', revealStorage: 'agentTandem.revealStorage', previewHistoryDeletion: 'agentTandem.previewHistoryDeletion', previewCleanAll: 'agentTandem.previewCleanAll', scanConversations: 'agentTandem.scanConversationCleanup', previewConversationCleanup: 'agentTandem.previewConversationCleanup', deleteConversations: 'agentTandem.deleteConversations', deleteHistory: 'agentTandem.deleteHistory' };
         commands.previewReviewCleanup = 'agentTandem.previewReviewCleanup';
+        commands.claudeLimitResets = 'agentTandem.openClaudeLimitResets';
         commands.antivirusTip = 'agentTandem.antivirusTip';
         commands.setAutoCleanReview = 'agentTandem.setAutoCleanReview'; commands.autoCleanNow = 'agentTandem.autoCleanNow'; commands.compressTokenHistory = 'agentTandem.compressTokenHistory';
         commands.purgeRetainedUsage = 'agentTandem.purgeRetainedUsage'; commands.setStorageLimit = 'agentTandem.setStorageLimit';

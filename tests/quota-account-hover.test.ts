@@ -128,6 +128,16 @@ describe('Account status hover', () => {
     expect(menu).not.toContain('command:agentTandem.resetCodexUsage');
     expect(menu).not.toContain('%5B%22two%22%5D');
   });
+  it('links Claude subscriptions to limit resets on claude.ai without claiming a count', () => {
+    const state = fixture(), account = { ...identity, method: 'Claude account' };
+    state.accounts!.Claude = { status: 'ready', account };
+    const menu = quotaAccountHover('Claude', state).value;
+    expect(menu).toContain('command:agentTandem.openClaudeLimitResets?'); expect(menu).toContain('LIMIT RESETS'); expect(menu).not.toContain('earned reset');
+    expect(quotaAccountHoverHtml('Claude', state, 'webview')).not.toMatch(/<a\b|command:/);
+    expect(quotaAccountHover('Codex', state).value).not.toContain('openClaudeLimitResets');
+    state.accounts!.Claude = { status: 'ready', account: { ...account, method: 'API key' } };
+    expect(quotaAccountHover('Claude', state).value).not.toContain('openClaudeLimitResets');
+  });
   it('does not repeat an email used as the saved profile name and labels cached quota', () => {
     const state = fixture(), profile = state.managedAccounts![1]!;
     profile.label = profile.identity!.email!;

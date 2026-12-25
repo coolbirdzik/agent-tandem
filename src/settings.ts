@@ -1,3 +1,4 @@
+import { canOpenClaudeLimitResets, claudeLimitResetsHint, claudeLimitResetsLabel } from './core/claude-limit-resets';
 import { CLIManagerView } from './cli-manager-view';
 import { hoverHints } from './ui/hover-hints';
 import { autoHideScrollbars } from './ui/scrollbars';
@@ -929,6 +930,13 @@ function table(root: HTMLElement, headers: string[], rows: Array<Array<string | 
   }
   table.append(head, body); root.append(table);
 }
+function claudeResetControls(provider: string, status?: ProviderAccountStatus) {
+  if (provider !== 'Claude' || !canOpenClaudeLimitResets(status?.account)) return undefined;
+  const root = node('div', undefined, 'quota-reset-controls'), button = node('button', claudeLimitResetsLabel, 'quiet');
+  button.dataset.claudeLimitResets = ''; button.onclick = () => send('claudeLimitResets');
+  root.append(button, node('p', claudeLimitResetsHint(status?.account), 'muted'));
+  return root;
+}
 function codexResetControls(provider: string, status?: ProviderAccountStatus) {
   const identity = usageAccount('Codex', status?.account), current = usageAccount('Codex', state?.accounts?.Codex?.account);
   if (provider !== 'Codex' || !identity || identity.id !== current?.id) return undefined;
@@ -1128,6 +1136,7 @@ function renderManagedAccounts() {
     if (windows.children.length && profile.status?.status === 'error' && profile.status.error) windows.append(node('p', profile.status.error, 'account-error'));
     const reset = profile.active && codexResetControls(profile.provider, profile.status); if (reset) windows.append(reset);
     if (!windows.children.length) windows.append(node('p', profile.status?.error || (isKeyAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check this API key' : isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to check Antigravity quota via agy CLI' : 'Quota cached when active · switch to refresh') : 'Sign-in saved locally · quota in app'), 'muted'));
+    const limitResets = profile.active && claudeResetControls(profile.provider, profile.status); if (limitResets) windows.append(limitResets);
     item.append(windows);
     const deadline = signInDeadline(profile.signInExpiresAt); if (deadline) item.append(deadline);
     const actions = node('div', undefined, 'actions'), keyed = isKeyAccount(profile.provider);

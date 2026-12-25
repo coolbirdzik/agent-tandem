@@ -8,6 +8,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- **Open limit resets on claude.ai** in the Claude Code quota hover, the account picker and the active account's card in **Accounts** opens the page where you can use a Claude limit reset. Claude does not allow using resets from an IDE, so you confirm in the browser and then refresh quota in AgentTandem.
+
 ## [0.1.70] - 2026-12-22
 
 ### Added

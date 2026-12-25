@@ -868,6 +868,17 @@ describe('Settings usage dashboard', () => {
     render({ ...value, accountsBusy: true, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
     expect(managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!.disabled).toBe(true);
   });
+  it('links only the active Claude subscription card to limit resets on claude.ai', () => {
+    const status = { status: 'ready' as const, account: { signedIn: true, email: 'claude@test', method: 'Claude account' }, quota: { status: 'available' as const, windows: [] } };
+    const profile = { id: 'claude-profile', provider: 'Claude' as const, label: 'Work', createdAt: 1, status, active: true };
+    render({ ...value, accounts: { Claude: status }, managedAccounts: [profile] });
+    const button = document.querySelector<HTMLButtonElement>('#managed-accounts [data-claude-limit-resets]')!;
+    expect(button.parentElement!.textContent).toContain('claude@test');
+    button.click(); expect(postMessage.mock.calls.at(-1)![0].type).toBe('claudeLimitResets');
+    for (const selector of ['#accounts', '#account-groups']) expect(document.querySelector(`${selector} [data-claude-limit-resets]`)).toBeNull();
+    render({ ...value, accounts: { Claude: status }, managedAccounts: [{ ...profile, active: false }] });
+    expect(document.querySelector('[data-claude-limit-resets]')).toBeNull();
+  });
   it('reopens banked reset details on focus and hover after Escape, including when opened without a click', () => {
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 1, credits: [{ title: 'Earned reset', expiresAt: Date.now() + 3600000 }] } } };
     render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });

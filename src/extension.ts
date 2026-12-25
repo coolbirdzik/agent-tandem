@@ -75,6 +75,7 @@ import { canUseBankedReset, quotaAccountActionsBlocked } from './core/quota-acco
 import { codexSessionMetadata } from './providers/conversations';
 import { AccountManager } from './host/account-manager';
 import { QuickAccounts } from './host/quick-accounts';
+import { claudeLimitResetsUrl } from './core/claude-limit-resets';
 import { resetCodexUsage } from './providers/codex-usage-reset';
 import { isAccountProvider, isChatAccount, isKeyAccount } from './core/account-providers';
 import { readKimiAccount } from './providers/kimi-quota';
@@ -490,6 +491,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     },
     switch: id => accountManager.action({ action: 'switch', id }),
     resetUsage: () => accountManager.action({ action: 'resetUsage', provider: 'Codex' }),
+    openClaudeLimitResets: async () => { await vscode.commands.executeCommand('agentTandem.openClaudeLimitResets'); },
     reload: restartExtensionHost,
     open: async page => { await vscode.commands.executeCommand(page === 'dashboard' ? 'agentTandem.openSettings' : 'agentTandem.manageAccounts'); }, report });
   context.subscriptions.push(quickAccounts, accountManager);
@@ -1367,6 +1369,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     const dashboard = dashboardState();
     if (!canUseBankedReset(dashboard) || (expectedAccount != null && expectedAccount !== profileIdentityKey('Codex', dashboard.accounts?.Codex?.account))) return;
     await accountManager.action({ action: 'resetUsage', provider: 'Codex' });
+  });
+  register('agentTandem.openClaudeLimitResets', async () => {
+    if (!await vscode.env.openExternal(vscode.Uri.parse(claudeLimitResetsUrl))) throw new Error(`Could not open the browser. Go to ${claudeLimitResetsUrl} to use a Claude limit reset.`);
   });
   // Saved accounts must not wait behind storage measurement or the usage-history scan.
   register('agentTandem.refreshQuotaAccounts', async () => {
