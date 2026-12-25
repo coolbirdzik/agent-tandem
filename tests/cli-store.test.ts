@@ -104,7 +104,7 @@ describe('managed CLI list', () => {
 describe('extension upgrades', () => {
   const file = (root: string, version: string) => path.join(root, `anthropic.claude-code-${version}-darwin-arm64`, 'resources/native-binary/claude.exe');
   it('treats only older versions in the same extension folder as superseded', () => {
-    const current = '/home/a/.vscode/extensions/anthropic.claude-code-2.1.358-darwin-arm64';
+    const current = path.join('/home/a/.vscode/extensions', 'anthropic.claude-code-2.1.358-darwin-arm64');
     expect(supersededExtensionCLI(file('/home/a/.vscode/extensions', '2.1.99'), current)).toBe(true);
     for (const other of [file('/home/a/.vscode/extensions', '2.1.358'), file('/home/a/.vscode/extensions', '2.1.400'), file('/home/a/.cursor/extensions', '2.1.99'), '/home/a/.local/bin/claude',
       '/home/a/.vscode/extensions/openai.chatgpt-1.0.0-darwin-arm64/bin/macos-aarch64/codex']) expect(supersededExtensionCLI(other, current)).toBe(false);
