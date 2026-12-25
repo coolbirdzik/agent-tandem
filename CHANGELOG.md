@@ -11,7 +11,8 @@ Historical release dates and boundaries are reconstructed from package version c
 ### Added
 
 - **Open limit resets on claude.ai** in the Claude Code quota hover, the account picker and the active account's card in **Accounts** opens the page where you can use a Claude limit reset. Claude does not allow using resets from an IDE, so you confirm in the browser and then refresh quota in AgentTandem.
-- Daily and monthly quota windows now have their own badges next to the 5-hour and weekly ones, in the status bar, chat panel, dashboard and account picker.
+- Daily and monthly quota windows now have their own badges next to the 5-hour and weekly ones, in the status bar, chat panel, dashboard and account picker. The monthly badge covers the **Kimi Code** monthly quota, monthly **Codex** limits and the **Claude Code** extra usage limit, which is now labeled as monthly.
+- **Codex** accounts billed by credits or spend, such as some Business and Enterprise seats, now show their monthly spend limit and when it resets.
 
 ### Changed
 
