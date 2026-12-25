@@ -49,6 +49,7 @@ import { CLIStore, type CLIRegistration } from './core/cli-store';
 import { cliRequest, cliPathKey, emptyCLIRegistry, isChatCLI, CLI_PROVIDERS, TOOL_CLI_PROVIDERS, type CLIEntry, type CLIProvider, type ToolCLIProvider, type CLIRegistry, type CLIActive } from './providers/cli-registry';
 import { installedToolCLIs, quotaExecutable, toolCLIExecutables, toolCLIInfo } from './providers/tool-cli';
 import { readAntigravityQuota } from './providers/antigravity-quota';
+import { readCursorAccountQuota } from './providers/cursor-dashboard';
 import { addCLIInput } from './host/quick-cli';
 import { ContextStore } from './core/context-store';
 import { ChatQueue } from './core/chat-queue';
@@ -134,6 +135,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       catch (error) { return { quota: { status: 'error', windows: [], detail: error instanceof Error ? error.message : String(error) } }; }
       return readAntigravityQuota(signal, { find: async () => executable });
     },
+    (signIn, signal) => readCursorAccountQuota(signIn, signal, { find: async () => quotaExecutable(await cliStore.read(), 'Cursor') }),
   );
   const accountProfiles = new AccountProfiles(path.join(context.globalStorageUri.fsPath, 'accounts'), undefined, desktopAccounts);
   const sharedReads = new SharedAccountReads(path.join(context.globalStorageUri.fsPath, 'accounts', 'shared-reads'));
