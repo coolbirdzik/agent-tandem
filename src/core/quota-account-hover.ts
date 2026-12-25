@@ -6,7 +6,7 @@ import { profileIdentityKey } from './account-identity';
 import { bankedResetCountdown } from './banked-resets';
 import { canOpenClaudeLimitResets, claudeLimitResetsHint, claudeLimitResetsLabel } from './claude-limit-resets';
 import { resetSummary, quotaUsageTone } from './quota-status';
-import { uniqueQuotaWindows } from './quota-windows';
+import { quotaWindowText, uniqueQuotaWindows } from './quota-windows';
 import { accountDisplayProfile, accountHeading, uniqueAccountProfiles, accountProfileStatus } from './account-display';
 import codexIcon from '../../media/codex.svg?raw';
 import claudeIcon from '../../media/claude.svg?raw';
@@ -60,7 +60,7 @@ export function quotaAccountHoverHtml(provider: AccountProvider, state: QuotaAcc
     const attributes = webview ? 'class="quota-hover-plan"' : 'style="color:var(--vscode-descriptionForeground);background-color:var(--vscode-editor-inactiveSelectionBackground);border-radius:4px;"';
     return `<span ${attributes}>&nbsp;${text}&nbsp;</span>`;
   };
-  const windowLabel = (label: string) => escape(label.replace(/\b(5h|7d)\b/g, period => period === '5h' ? '5-hour' : 'weekly'));
+  const windowLabel = (label: string) => escape(quotaWindowText(label));
   const resetTime = (at: number) => {
     const text = escape(resetSummary(at, now));
     return webview ? `<span class="quota-hover-reset">$(clock) <span>${text}</span></span>` : `$(clock) ${text}`;

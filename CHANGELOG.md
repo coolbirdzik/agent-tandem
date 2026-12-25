@@ -11,6 +11,11 @@ Historical release dates and boundaries are reconstructed from package version c
 ### Added
 
 - **Open limit resets on claude.ai** in the Claude Code quota hover, the account picker and the active account's card in **Accounts** opens the page where you can use a Claude limit reset. Claude does not allow using resets from an IDE, so you confirm in the browser and then refresh quota in AgentTandem.
+- Daily and monthly quota windows now have their own badges next to the 5-hour and weekly ones, in the status bar, chat panel, dashboard and account picker.
+
+### Changed
+
+- Quota window badges, such as 5-hour and weekly, now use bolder lettering at the same size, so they are easier to read.
 
 ## [0.1.70] - 2026-12-22
 
