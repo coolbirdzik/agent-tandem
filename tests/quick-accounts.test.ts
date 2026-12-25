@@ -24,7 +24,7 @@ function fixture() {
     { id: 'second', provider: 'Codex', label: 'Work', identity: { ...identity, email: 'two@example.test' }, status: { ...status, account: { ...identity, email: 'two@example.test' }, quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 61.5 }] } }, createdAt: 1 },
     { id: 'cursor', provider: 'Cursor', label: 'Studio', identity: { signedIn: true, method: 'Cursor account', email: 'studio@example.test' }, createdAt: 1 },
   ] };
-  const deps = { state: () => state, publish: vi.fn(async () => {}), refresh: vi.fn(async (_signal: AbortSignal) => {}), switch: vi.fn(async (_id: string) => {}), resetUsage: vi.fn(async () => {}), open: vi.fn(async (_page: string) => {}), report: vi.fn() };
+  const deps = { state: () => state, publish: vi.fn(async () => {}), refresh: vi.fn(async (_signal: AbortSignal) => {}), switch: vi.fn(async (_id: string) => {}), resetUsage: vi.fn(async () => {}), openClaudeLimitResets: vi.fn(async () => {}), open: vi.fn(async (_page: string) => {}), report: vi.fn() };
   const popup = new QuickAccounts(deps); return { state, deps, popup, picker: () => host.pickers.at(-1)! };
 }
 describe('Quick quota/account popup', () => {
@@ -161,6 +161,16 @@ describe('Quick quota/account popup', () => {
     const f = fixture(); f.state.managedAccounts = []; await f.popup.show('Codex');
     expect(f.picker().items.find((i: any) => i.label.includes('one@example.test')).action).toBeUndefined();
     expect(quickQuota()).toBe('Quota unavailable'); expect(quickQuota({ status: 'loading' })).toBe('Loading quota…'); f.popup.dispose();
+  });
+  it('links to Claude limit resets for a signed-in Claude account and never redeems a Codex reset', async () => {
+    const f = fixture();
+    await f.popup.show('Claude'); expect(f.picker().items.some((item: any) => item.action === 'claudeResets')).toBe(false); f.popup.dispose();
+    f.state.accounts!.Claude = { status: 'ready', account: { signedIn: true, method: 'Claude account', email: 'claude@example.test' } };
+    await f.popup.show(); expect(f.picker().items.filter((item: any) => item.label === 'Usage')).toHaveLength(1); f.popup.dispose();
+    await f.popup.show('Claude'); const picker = f.picker(), item = picker.items.find((row: any) => row.action === 'claudeResets');
+    expect(item.detail).toContain('claude@example.test');
+    picker.accept('Claude limit resets');
+    expect(f.deps.openClaudeLimitResets).toHaveBeenCalledOnce(); expect(f.deps.resetUsage).not.toHaveBeenCalled(); expect(picker.dispose).toHaveBeenCalledOnce();
   });
   it('redeems only available active Codex resets and prevents duplicate clicks', async () => {
     const f = fixture(); f.state.accounts!.Codex!.quota!.bankedResets = { availableCount: 2 };

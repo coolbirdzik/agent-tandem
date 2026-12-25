@@ -182,6 +182,7 @@ export class DesktopAccounts {
     private credential?: AntigravityCredentialBridge,
     private running = desktopRunning,
     private antigravityQuota: (signal?: AbortSignal) => Promise<{ quota: AccountQuota; plan?: string }> = readAntigravityQuota,
+    private cursorQuota?: (signIn: { email?: string; token?: string }, signal?: AbortSignal) => Promise<{ quota: AccountQuota; plan?: string }>,
   ) {}
   async snapshot(provider: DesktopAccountProvider, home: string, system = true): Promise<DesktopSignIn> {
     const entries: Record<string, string> = {}, file = desktopDatabase(home);
@@ -223,7 +224,12 @@ export class DesktopAccounts {
       if (result.plan && !account.plan) account.plan = result.plan;
       return { status: 'ready', account, updatedAt: Date.now(), quota: result.quota };
     }
-    return { status: 'ready', account, updatedAt: Date.now(), quota: { status: 'unavailable', windows: [], detail: 'View quota in the app. Sign-in is read from native storage.' } };
+    // Never send a saved account's token: those accounts keep the quota last read while they were active.
+    if (!options.active) return { status: 'ready', account, updatedAt: Date.now() };
+    if (!this.cursorQuota) return { status: 'ready', account, updatedAt: Date.now(), quota: { status: 'unavailable', windows: [], detail: 'View quota in the app. Sign-in is read from native storage.' } };
+    const result = await this.cursorQuota({ email: account.email, token: data.entries['cursorAuth/accessToken'] }, options.signal);
+    if (result.plan && !account.plan) account.plan = result.plan;
+    return { status: 'ready', account, updatedAt: Date.now(), quota: result.quota };
   }
   async apply(data: DesktopSignIn, home: string, onRollback?: RollbackProgress): Promise<() => Promise<void>> {
     validateDesktopSignIn(data, data.provider);

@@ -57,7 +57,7 @@ it('keeps separate agent items with independent quota colors, commands and full 
       'command:agentTandem.manageAccounts?%5B%5D',
     ]);
     expect(item.tooltip.isTrusted).toEqual({ enabledCommands: [
-      'agentTandem.quickAccounts', 'agentTandem.quickSwitchAccount', 'agentTandem.resetCodexUsage', 'agentTandem.manageAccounts',
+      'agentTandem.quickAccounts', 'agentTandem.quickSwitchAccount', 'agentTandem.resetCodexUsage', 'agentTandem.openClaudeLimitResets', 'agentTandem.manageAccounts',
     ] });
   }
   bar.dispose(); expect(host.items.every(item => item.disposed)).toBe(true);

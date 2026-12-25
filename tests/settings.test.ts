@@ -100,6 +100,24 @@ describe('Settings usage dashboard', () => {
     expect(document.activeElement).toBe(tab('Codex'));
     expect(document.querySelector<HTMLInputElement>('[data-cli-draft="cx:name"]')!.value).toBe('Unsaved Codex');
   });
+  it('lists every provider and shows only the choices that affect it', () => {
+    const registry = { ...cliState.cliManager!.registry, entries: [...cliState.cliManager!.registry.entries,
+      { id: 'ag', provider: 'Antigravity' as const, name: 'Antigravity 1.1.10', executable: '/home/a/.local/bin/agy', version: '1.1.10', enabled: true },
+      { id: 'km', provider: 'Kimi Code' as const, name: 'Kimi Code 2.11.0', executable: '/home/a/.kimi-code/bin/kimi', version: '2.11.0', enabled: true }] };
+    renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, registry } });
+    const tabs = [...document.querySelectorAll<HTMLElement>('.cli-tabs [role="tab"]')];
+    expect(tabs.map(tab => tab.id)).toEqual(['cli-tab-Codex', 'cli-tab-Claude', 'cli-tab-Antigravity', 'cli-tab-Cursor', 'cli-tab-Kimi-Code']);
+    tabs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(document.activeElement!.id).toBe('cli-tab-Kimi-Code');
+    document.querySelector<HTMLButtonElement>('#probe')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'probe', value: { provider: 'Kimi Code' } });
+    const antigravity = document.getElementById('cli-panel-Antigravity')!, kimi = document.getElementById('cli-panel-Kimi-Code')!;
+    expect([...antigravity.querySelectorAll('select')].map(select => select.id)).toEqual(['cli-default-Antigravity']);
+    expect(kimi.hidden).toBe(false);
+    expect(kimi.querySelector('select')).toBeNull();
+    expect(kimi.textContent).toContain('2.11.0');
+    expect([...kimi.querySelectorAll('.cli-row-actions button')].map(button => button.textContent)).toEqual(['Edit', 'Remove']);
+  });
   it('keeps drafts and focus through state updates and page changes, and clears edits after saving', () => {
     renderCLI(cliState);
     document.querySelector<HTMLElement>('[data-cli-id="cx"] summary')!.click();
@@ -138,7 +156,7 @@ describe('Settings usage dashboard', () => {
     renderCLI(cliState); postMessage.mockClear();
     expect(document.getElementById('clis')!.hidden).toBe(false); expect(document.getElementById('dashboard')!.hidden).toBe(true);
     expect(document.querySelectorAll('.cli-entry')).toHaveLength(2);
-    expect([...document.querySelectorAll('select[id^="cli-default-"]')].map(select => select.getAttribute('aria-label'))).toEqual(['Default', 'Default']);
+    expect([...document.querySelectorAll('select[id^="cli-default-"]')].map(select => select.id)).toEqual(['cli-default-Codex', 'cli-default-Claude', 'cli-default-Antigravity', 'cli-default-Cursor']);
     expect(document.querySelector('[data-cli-id="cx"] .cli-entry-heading > .meta')!.textContent).toBe('In use · Default · Enabled');
     const claude = document.querySelector<HTMLSelectElement>('#cli-project-Claude')!;
     for (const id of ['cli-default-Claude', 'cli-project-Claude']) {
@@ -159,6 +177,9 @@ describe('Settings usage dashboard', () => {
     ['/usr/local/bin/codex', 'Global installation', 'terminal-compact'],
     ['/home/user/.vscode/extensions/openai.chatgpt-1.0/bin/codex', 'VS Code extension', 'extensions'],
     ['/home/user/.cursor/extensions/openai.chatgpt-1.0/bin/codex', 'Cursor extension', 'extensions'],
+    ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', 'Desktop app', 'device-desktop'],
+    ['/Users/a/Library/Application Support/Claude/claude-code/2.1.358/2e91/claude.app/Contents/MacOS/claude', 'Desktop app', 'device-desktop'],
+    ['/home/user/.nvm/versions/node/v24.1.0/bin/codex', 'Global installation', 'terminal-compact'],
     ['/custom/bin/codex', 'Local executable', undefined],
   ])('shows the installation origin for %s in the CLI row heading', (executable, label, icon) => {
     const manager = cliState.cliManager!;
@@ -188,6 +209,12 @@ describe('Settings usage dashboard', () => {
     expect(machine.closest('.cli-selections')!.nextElementSibling!.matches('.cli-entry')).toBe(true);
     expect(document.querySelector(`#cli-project-${provider} option[value="path"]`)).toBeNull();
   });
+  it('adds the source to CLIs that share a name in the dropdowns', () => {
+    const manager = cliState.cliManager!, codex = manager.registry.entries[0]!;
+    const entries = [{ ...codex, executable: '/usr/local/bin/codex' }, { ...codex, id: 'app', executable: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex' }];
+    renderCLI({ ...cliState, cliManager: { ...manager, registry: { ...manager.registry, entries } } });
+    expect([...document.querySelectorAll('#cli-default-Codex option')].map(option => option.textContent)).toEqual(['Automatic', 'My Codex · Global installation', 'My Codex · Desktop app']);
+  });
   it('keeps an automatic PATH selection in the dropdowns', () => {
     renderCLI({ ...cliState, cliManager: { ...cliState.cliManager!, active: { Codex: { executable: '/terminal/codex', version: 'codex-cli 0.150.0', source: 'automatic-path' } }, registry: { ...cliState.cliManager!.registry, defaults: { Codex: '', Claude: '' } } } });
     expect(document.querySelector('.cli-selections')!.nextElementSibling!.matches('.cli-entry')).toBe(true);
@@ -195,16 +222,16 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector<HTMLSelectElement>('#cli-default-Codex option[value="cx"]')!.textContent).toBe('My Codex');
     expect(document.querySelector<HTMLSelectElement>('#cli-project-Codex option[value="cx"]')!.textContent).toBe('My Codex');
   });
-  it('checks the selected CLIs and displays both results in Manage CLIs', () => {
+  it('checks the selected provider and shows only its result in Manage CLIs', () => {
     renderCLI(cliState);
     const probe = document.querySelector<HTMLButtonElement>('#clis #probe')!;
-    expect(probe.textContent).toBe('Check providers');
+    expect(probe.textContent).toBe('Check');
     expect(document.getElementById('screen-tools')).toBeNull();
     probe.click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: 'probe', value: 'inline' });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'probe', value: { provider: 'Codex' } });
     renderCLI({ ...cliState, checkingProviders: true });
     expect(probe.disabled).toBe(true);
-    expect(probe.textContent).toBe('Checking providers…');
+    expect(probe.textContent).toBe('Checking…');
     renderCLI({ ...cliState, providers: [
       { provider: 'Codex', available: true, executable: '/cli/codex', version: 'codex-cli 0.150.0', detail: 'App-server handshake succeeded.' },
       { provider: 'Claude', available: false, detail: 'Executable unavailable.' },
@@ -260,7 +287,7 @@ describe('Settings usage dashboard', () => {
   it('requests the native Add wizard for the selected provider', () => {
     renderCLI(cliState); postMessage.mockClear();
     const codex = () => document.querySelector<HTMLElement>('.cli-group-actions[data-cli-provider="Codex"]')!;
-    expect([...document.querySelectorAll('.cli-toolbar button.primary')].map(button => button.textContent)).toEqual(['Add', 'Add']);
+    expect([...document.querySelectorAll('.cli-toolbar button.primary')].map(button => button.textContent)).toEqual(['Add', 'Add', 'Add', 'Add', 'Add']);
     expect([...codex().querySelectorAll('button')].map(button => button.textContent)).toEqual(['Scan', 'Check versions', 'Add']);
     codex().querySelector<HTMLButtonElement>('button.primary')!.click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: { provider: 'Codex', action: 'add', revision: 'cli1', project: '/project' } });
@@ -867,6 +894,17 @@ describe('Settings usage dashboard', () => {
     expect(managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!.disabled).toBe(true);
     render({ ...value, accountsBusy: true, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
     expect(managed.querySelector<HTMLButtonElement>('[data-reset-usage]')!.disabled).toBe(true);
+  });
+  it('links only the active Claude subscription card to limit resets on claude.ai', () => {
+    const status = { status: 'ready' as const, account: { signedIn: true, email: 'claude@test', method: 'Claude account' }, quota: { status: 'available' as const, windows: [] } };
+    const profile = { id: 'claude-profile', provider: 'Claude' as const, label: 'Work', createdAt: 1, status, active: true };
+    render({ ...value, accounts: { Claude: status }, managedAccounts: [profile] });
+    const button = document.querySelector<HTMLButtonElement>('#managed-accounts [data-claude-limit-resets]')!;
+    expect(button.parentElement!.textContent).toContain('claude@test');
+    button.click(); expect(postMessage.mock.calls.at(-1)![0].type).toBe('claudeLimitResets');
+    for (const selector of ['#accounts', '#account-groups']) expect(document.querySelector(`${selector} [data-claude-limit-resets]`)).toBeNull();
+    render({ ...value, accounts: { Claude: status }, managedAccounts: [{ ...profile, active: false }] });
+    expect(document.querySelector('[data-claude-limit-resets]')).toBeNull();
   });
   it('reopens banked reset details on focus and hover after Escape, including when opened without a click', () => {
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 1, credits: [{ title: 'Earned reset', expiresAt: Date.now() + 3600000 }] } } };

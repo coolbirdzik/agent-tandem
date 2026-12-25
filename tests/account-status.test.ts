@@ -46,10 +46,20 @@ describe('account and quota data', () => {
     expect(codexQuota({ rateLimits: { credits: { balance: '0' } } }).credits).toBe('Credits: 0');
     expect(codexQuota({ ordinaryUsageAllowed: false }).detail).toContain('unavailable');
   });
+  it('reads the monthly spend limit of credit-based Codex seats', () => {
+    const read = (limit: object, reached: boolean | null = false) => codexQuota({ rateLimits: { limitId: 'codex', primary: null, secondary: null, individualLimit: limit, spendControlReached: reached } });
+    const limit = { limit: '25000', used: '8000', remainingPercent: 68, resetsAt: 1791580550 };
+    expect(read(limit)).toEqual({ status: 'available', windows: [{ id: 'codex:spend', label: 'Spend limit · Monthly', usedPercent: 32, resetsAt: 1791580550000 }] });
+    expect(read({ ...limit, remainingPercent: 0 }).windows[0]!.usedPercent).toBe(99.5);
+    expect(read({ ...limit, remainingPercent: 0 }, true)).toMatchObject({ windows: [{ usedPercent: 100 }], detail: 'The spend limit for this account has been reached.' });
+    expect(read({ ...limit, limit: 'unlimited' })).toEqual({ status: 'available', windows: [], credits: 'No monthly spend limit' });
+    expect(codexQuota({ rateLimits: { individualLimit: null } }).status).toBe('unavailable');
+    expect(codexQuota({ rateLimits: { limitId: 'codex' }, rateLimitsByLimitId: { codex: { individualLimit: limit } } }).windows).toHaveLength(1);
+  });
   it('does not turn missing quota into zero usage', () => {
     expect(codexQuota({ rateLimits: { primary: { usedPercent: null }, secondary: { usedPercent: -1 } } }).status).toBe('unavailable');
     const quota = claudeQuota({ rate_limits: { five_hour: { utilization: 0, resets_at: '2026-10-10T00:00:00Z' }, seven_day: null, seven_day_opus: { utilization: 100 }, model_scoped: [{ display_name: 'Model', utilization: 20 }], extra_usage: { is_enabled: true, utilization: 10 } } });
-    expect(quota.windows.map(row => [row.label, row.usedPercent])).toEqual([['5h', 0], ['Opus · 7d', 100], ['Model · 7d', 20], ['Extra usage', 10]]);
+    expect(quota.windows.map(row => [row.label, row.usedPercent])).toEqual([['5h', 0], ['Opus · 7d', 100], ['Model · 7d', 20], ['Extra usage · Monthly', 10]]);
     expect(quota.windows[0]!.resetsAt).toBe(Date.parse('2026-10-10T00:00:00Z'));
     expect(claudeQuota({ rate_limits_available: false, rate_limits: { five_hour: { utilization: 0 } } }).status).toBe('unavailable');
     expect(claudeQuota({}).windows).toEqual([]);

@@ -4,8 +4,9 @@ import { isKeyAccount } from './account-providers';
 import type { ProviderAccountStatus } from '../providers/account-status';
 import { profileIdentityKey } from './account-identity';
 import { bankedResetCountdown } from './banked-resets';
+import { canOpenClaudeLimitResets, claudeLimitResetsHint, claudeLimitResetsLabel } from './claude-limit-resets';
 import { resetSummary, quotaUsageTone } from './quota-status';
-import { uniqueQuotaWindows } from './quota-windows';
+import { quotaWindowText, uniqueQuotaWindows } from './quota-windows';
 import { accountDisplayProfile, accountHeading, uniqueAccountProfiles, accountProfileStatus } from './account-display';
 import codexIcon from '../../media/codex.svg?raw';
 import claudeIcon from '../../media/claude.svg?raw';
@@ -23,7 +24,7 @@ const row = (...cells: string[]) => `<tr height="24">${cells.join('')}</tr>`;
 const table = (...rows: string[]) => block(`<table width="100%">${rows.join('')}</table>`);
 const headerTable = (...rows: string[]) => block(`<table width="460">${rows.join('')}</table>`);
 const section = (title: string) => `<hr>\n\n<h5>${title}</h5>\n\n`;
-export const quotaHoverCommands = ['agentTandem.quickAccounts', 'agentTandem.quickSwitchAccount', 'agentTandem.resetCodexUsage', 'agentTandem.manageAccounts'] as const;
+export const quotaHoverCommands = ['agentTandem.quickAccounts', 'agentTandem.quickSwitchAccount', 'agentTandem.resetCodexUsage', 'agentTandem.openClaudeLimitResets', 'agentTandem.manageAccounts'] as const;
 /** Sanitized spans cannot be sized, so the meter is an SVG with the same slim track as Accounts. */
 const meterFill = { green: '#2ea043', yellow: '#d29922', red: '#e5534b' } as const;
 const meter = (remaining: number, tone: keyof typeof meterFill, webview: boolean) => {
@@ -59,7 +60,7 @@ export function quotaAccountHoverHtml(provider: AccountProvider, state: QuotaAcc
     const attributes = webview ? 'class="quota-hover-plan"' : 'style="color:var(--vscode-descriptionForeground);background-color:var(--vscode-editor-inactiveSelectionBackground);border-radius:4px;"';
     return `<span ${attributes}>&nbsp;${text}&nbsp;</span>`;
   };
-  const windowLabel = (label: string) => escape(label.replace(/\b(5h|7d)\b/g, period => period === '5h' ? '5-hour' : 'weekly'));
+  const windowLabel = (label: string) => escape(quotaWindowText(label));
   const resetTime = (at: number) => {
     const text = escape(resetSummary(at, now));
     return webview ? `<span class="quota-hover-reset">$(clock) <span>${text}</span></span>` : `$(clock) ${text}`;
@@ -109,6 +110,9 @@ export function quotaAccountHoverHtml(provider: AccountProvider, state: QuotaAcc
     const details = count ? credits.slice(0, 5).map(credit => row(`<td colspan="2">${color(`&nbsp;&nbsp;${escape(credit.title || 'Banked reset')} · ${credit.expiresAt ? escape(bankedResetCountdown(credit.expiresAt, now)) : 'Expiry unavailable'}`, 'muted')}</td>`)) : [];
     if (count && (credits.length > 5 || credits.length < count)) details.push(row(`<td colspan="2">${color(credits.length > 5 ? `+${credits.length - 5} more earned resets` : credits.length ? 'Expiry details shown for some resets' : 'Expiry details unavailable', 'muted')}</td>`));
     blocks.push(section(color('BANKED RESETS', 'muted')), table(row(`<td>${reset}</td>`, `<td align="right">${resetAction}</td>`), ...details));
+  }
+  if (provider === 'Claude' && canOpenClaudeLimitResets(account)) {
+    blocks.push(section(color('LIMIT RESETS', 'muted')), block(`<div>${action(`$(link-external) ${claudeLimitResetsLabel}`, 'agentTandem.openClaudeLimitResets')}<br>${color(escape(claudeLimitResetsHint(account)), 'muted')}</div>`));
   }
   const currentId = profileIdentityKey(provider, account);
   const profiles = uniqueAccountProfiles((state.managedAccounts ?? []).filter(row => row.provider === provider)

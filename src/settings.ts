@@ -1,3 +1,4 @@
+import { canOpenClaudeLimitResets, claudeLimitResetsHint, claudeLimitResetsLabel } from './core/claude-limit-resets';
 import { CLIManagerView } from './cli-manager-view';
 import { hoverHints } from './ui/hover-hints';
 import { autoHideScrollbars } from './ui/scrollbars';
@@ -40,7 +41,7 @@ const api = acquireVsCodeApi(), send = (type: string, value?: unknown) => api.po
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const dropdowns = new Dropdowns(document.body);
 const datePickers = new DatePickers(document.body);
-const cliManagerView = new CLIManagerView(el('cli-manager'), el('cli-manager-status'), request => send('cliAction', request), executable => send('copyCLIPath', executable), () => dropdowns.sync(), () => { dropdowns.close(); renderCLIs(); });
+const cliManagerView = new CLIManagerView(el('cli-manager'), el('cli-manager-status'), request => send('cliAction', request), executable => send('copyCLIPath', executable), () => dropdowns.sync(), () => { dropdowns.close(); renderCLIs(); }, accountAppIcon);
 const savedViewState = api.getState();
 let sidebarCollapsed = savedViewState?.sidebarCollapsed ?? window.innerWidth <= 600;
 function syncSidebar() {
@@ -366,11 +367,11 @@ function renderCLIs() {
   el<HTMLButtonElement>('cli-refresh').disabled = !!clis?.cliManager?.busy;
   const probe = el<HTMLButtonElement>('probe');
   probe.disabled = !!clis?.checkingProviders || !!clis?.cliManager?.busy || clis?.cliManager?.trusted === false;
-  probe.textContent = clis?.checkingProviders ? 'Checking providers…' : 'Check providers';
+  probe.textContent = clis?.checkingProviders ? 'Checking…' : 'Check';
   el('providers').replaceChildren(...(clis?.providers ?? []).map(provider => {
     const item = node('article', undefined, 'provider-check-result');
     item.hidden = provider.provider !== cliManagerView.selectedProvider;
-    item.append(node('h3', provider.provider === 'Claude' ? 'Claude Code' : 'Codex'), node('p', `${provider.available ? 'Available' : 'Unavailable'}${provider.version ? ` · ${provider.version}` : ''}`, 'muted'));
+    item.append(node('h3', accountProviderName(provider.provider)), node('p', `${provider.available ? 'Available' : 'Unavailable'}${provider.version ? ` · ${provider.version}` : ''}`, 'muted'));
     if (provider.executable) item.append(node('p', provider.executable, 'provider-check-path'));
     item.append(node('p', provider.detail));
     return item;
@@ -578,7 +579,7 @@ el('storage-clean-review').onclick = () => {
 };
 el('storage-history-delete').onclick = () => { if (state?.storage?.historyPlan) send('deleteHistory', { token: state.storage.historyPlan.token }); };
 el('cli-refresh').onclick = () => send('refreshCLIs');
-el('probe').onclick = () => send('probe', 'inline');
+el('probe').onclick = () => send('probe', { provider: cliManagerView.selectedProvider });
 el('open-vscode-settings').onclick = () => send('vscodeSettings'); el('refresh').onclick = () => send('refresh');
 el<HTMLInputElement>('show-status-quota').onchange = () => { renderStatusBarPreview(); send('preferences', { showQuotaInStatusBar: el<HTMLInputElement>('show-status-quota').checked }); };
 el<HTMLSelectElement>('claude-conversation-target').onchange = () => send('preferences', { claudeConversationTarget: el<HTMLSelectElement>('claude-conversation-target').value });
@@ -688,7 +689,7 @@ function renderStatusBarHover(target: Element) {
   // Only the shared template emits icon syntax. Account strings are already HTML-escaped.
   content.innerHTML = quotaAccountHoverHtml(provider, { ...(state ?? {}), accounts }, 'webview').replace(/\$\(([\w-]+)(~spin)?\)/g, (reference, name: string, spin?: string) => {
     const glyph = quotaGlyphCharacter(reference);
-    if (glyph) return `<span class="quota-window-badge" role="img" aria-label="${name.endsWith('-5h') ? '5h' : '7d'}">${glyph}</span>`;
+    if (glyph) return `<span class="quota-window-badge" role="img" aria-label="${name.slice(name.lastIndexOf('-') + 1)}">${glyph}</span>`;
     return `<span class="codicon codicon-${name}${spin ? ' codicon-modifier-spin' : ''}" aria-hidden="true"></span>`;
   });
   const avatar = accountAppIcon(provider);
@@ -929,6 +930,13 @@ function table(root: HTMLElement, headers: string[], rows: Array<Array<string | 
   }
   table.append(head, body); root.append(table);
 }
+function claudeResetControls(provider: string, status?: ProviderAccountStatus) {
+  if (provider !== 'Claude' || !canOpenClaudeLimitResets(status?.account)) return undefined;
+  const root = node('div', undefined, 'quota-reset-controls'), button = node('button', claudeLimitResetsLabel, 'quiet');
+  button.dataset.claudeLimitResets = ''; button.onclick = () => send('claudeLimitResets');
+  root.append(button, node('p', claudeLimitResetsHint(status?.account), 'muted'));
+  return root;
+}
 function codexResetControls(provider: string, status?: ProviderAccountStatus) {
   const identity = usageAccount('Codex', status?.account), current = usageAccount('Codex', state?.accounts?.Codex?.account);
   if (provider !== 'Codex' || !identity || identity.id !== current?.id) return undefined;
@@ -1127,7 +1135,8 @@ function renderManagedAccounts() {
     // Cached quota must not hide why a refresh failed.
     if (windows.children.length && profile.status?.status === 'error' && profile.status.error) windows.append(node('p', profile.status.error, 'account-error'));
     const reset = profile.active && codexResetControls(profile.provider, profile.status); if (reset) windows.append(reset);
-    if (!windows.children.length) windows.append(node('p', profile.status?.error || (isKeyAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check this API key' : isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to check Antigravity quota via agy CLI' : 'Quota cached when active · switch to refresh') : 'Sign-in saved locally · quota in app'), 'muted'));
+    if (!windows.children.length) windows.append(node('p', profile.status?.error || (isKeyAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check this API key' : isChatAccount(profile.provider) ? profile.status?.quota?.detail || 'Refresh to check sign-in and quota' : profile.provider === 'Antigravity' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to check Antigravity quota via agy CLI' : 'Quota cached when active · switch to refresh') : profile.provider === 'Cursor' ? profile.status?.quota?.detail || (profile.active ? 'Refresh to check Cursor quota' : 'Quota cached when active · switch to refresh') : 'Sign-in saved locally · quota in app'), 'muted'));
+    const limitResets = profile.active && claudeResetControls(profile.provider, profile.status); if (limitResets) windows.append(limitResets);
     item.append(windows);
     const deadline = signInDeadline(profile.signInExpiresAt); if (deadline) item.append(deadline);
     const actions = node('div', undefined, 'actions'), keyed = isKeyAccount(profile.provider);
@@ -1135,7 +1144,7 @@ function renderManagedAccounts() {
       const switching = action === 'switch' && state?.accountSwitch?.status === 'running' && state.accountSwitch.profileId === profile.id;
       const renewingRow = action === 'refreshAccount' && renewing === profile.id;
       const button = node('button', switching ? 'Switching…' : renewingRow ? 'Refreshing…' : label, action === 'switch' ? '' : 'quiet'); button.disabled = busy || (action === 'switch' && (!!profile.active || !!state?.accountSwitchBlocked)) || (action === 'refreshAccount' && !!renewing);
-      if (action === 'refreshAccount') button.title = keyed ? 'Read quota with this API key' : profile.active ? (profile.provider === 'Antigravity' ? 'Refresh active Antigravity quota via agy CLI' : 'Read this account from the active CLI sign-in') : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : profile.provider === 'Antigravity' ? 'Check this saved sign-in locally (inactive accounts are never polled)' : 'Check this saved sign-in';
+      if (action === 'refreshAccount') button.title = keyed ? 'Read quota with this API key' : profile.active ? (profile.provider === 'Antigravity' ? 'Refresh active Antigravity quota via agy CLI' : profile.provider === 'Cursor' ? 'Refresh active Cursor quota' : 'Read this account from the active CLI sign-in') : isChatAccount(profile.provider) ? 'Renew this saved sign-in now and refresh its quota' : profile.provider === 'Antigravity' ? 'Check this saved sign-in locally (inactive accounts are never polled)' : 'Check this saved sign-in';
       if (switching || renewingRow) { const spinner = node('span', undefined, 'codicon codicon-loading account-switch-spinner'); spinner.setAttribute('aria-hidden', 'true'); button.prepend(spinner); }
       button.onclick = () => send('accountAction', { action, id: profile.id });
       if (action === 'switch') button.title = state?.accountSwitchBlocked || (keyed ? 'Show this API key in the status bar' : isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : profile.provider === 'Claude Desktop' ? 'Quit Claude Desktop (including its tray icon), switch, then reopen' : profile.provider === 'Antigravity' ? 'Close all Antigravity windows and CLI sessions, switch, then reopen' : 'Close all app windows, switch, then reopen');

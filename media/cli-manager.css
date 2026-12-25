@@ -1,7 +1,8 @@
 #cli-manager { display: grid; }
 .cli-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .cli-tabs { min-width: 0; overflow-x: auto; }
-.cli-tabs .provider-icon { width: 16px; height: 16px; }
+.cli-tabs .provider-icon, .cli-tabs .account-app-mark[data-provider] { width: 16px; height: 16px; font-size: 15px; }
+.cli-provider-note { margin: 0 0 12px; }
 .cli-group { min-width: 0; }
 .cli-group-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
 .cli-selections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }

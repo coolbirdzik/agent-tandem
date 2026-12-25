@@ -8,6 +8,24 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- **Open limit resets on claude.ai** in the Claude Code quota hover, the account picker and the active account's card in **Accounts** opens the page where you can use a Claude limit reset. Claude does not allow using resets from an IDE, so you confirm in the browser and then refresh quota in AgentTandem.
+- Daily and monthly quota windows now have their own badges next to the 5-hour and weekly ones, in the status bar, chat panel, dashboard and account picker. The monthly badge covers the **Kimi Code** monthly quota, monthly **Codex** limits and the **Claude Code** extra usage limit, which is now labeled as monthly.
+- **Codex** accounts billed by credits or spend, such as some Business and Enterprise seats, now show their monthly spend limit and when it resets.
+- **Cursor** accounts now show their weekly or monthly quota, reset time and capped extra usage in the status bar and **Accounts**. AgentTandem reads it from `cursor-agent` when that runs Grok Build with the same account, and otherwise from the Cursor dashboard with the app's saved sign-in, which is sent only to `cursor.com`. The dashboard cannot be used when Cursor encrypts its saved sign-in, as newer versions do on macOS. Choose which `cursor-agent` to use in **Dashboard → CLIs**.
+- **Dashboard → CLIs** now also lists the **Antigravity** (`agy`), **Cursor** (`cursor-agent`) and **Kimi Code** (`kimi`) CLIs, with their versions and locations. Installed ones are found the first time you open the page. For Antigravity you can also choose which `agy` reads your quota, and quota now works with the official installer's folder on Windows.
+- **Scan** in **Dashboard → CLIs** now finds **Codex** in the ChatGPT desktop app, **Claude Code** in Claude Desktop, and global installs that are missing from the editor's PATH. Each entry shows whether it comes from a global installation, an editor extension or a desktop app.
+
+### Changed
+
+- Quota window badges, such as 5-hour and weekly, now use bolder lettering at the same size, so they are easier to read.
+- **Codex** and **Claude Code** CLIs found by **Scan** are now enabled right away. CLIs you disabled stay disabled, and one that fails its version check shows **Unavailable**.
+- When the Codex or Claude Code extension upgrades, its entry in **Dashboard → CLIs** now moves to the new version, keeping your default and project choices, and older versions leave the list.
+- **Check providers** in **Dashboard → CLIs** is now **Check** and tests only the provider whose tab is open.
+- **Scan** looks for bundled CLIs only in the extension folder of the editor you are using, not in those of other editors. Entries you already have stay listed.
+- **Dashboard → CLIs** now removes entries whose executable no longer exists, such as versions left behind by an editor extension update, when you open or refresh the page, **Scan** or **Check versions**. A missing CLI that is your default or selected in an open project stays listed so you can choose a replacement.
+
 ## [0.1.70] - 2026-12-22
 
 ### Added
