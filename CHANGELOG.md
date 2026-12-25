@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.71] - 2026-12-25
+
 ### Added
 
 - **Open limit resets on claude.ai** in the Claude Code quota hover, the account picker and the active account's card in **Accounts** opens the page where you can use a Claude limit reset. Claude does not allow using resets from an IDE, so you confirm in the browser and then refresh quota in AgentTandem.
@@ -751,7 +753,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.70...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.71...HEAD
+[0.1.71]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.70...v0.1.71
 [0.1.70]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.69...v0.1.70
 [0.1.69]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.68...v0.1.69
 [0.1.68]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.67...v0.1.68
