@@ -291,6 +291,8 @@ body { --settings-dock-clearance: 84px; }
 .settings-sidebar::-webkit-scrollbar { display: none; }
 .settings-header { display: flex; align-items: center; margin: 0; padding-right: 4px; border-right: 1px solid color-mix(in srgb, var(--line) 75%, transparent); min-height: 0; }
 #sidebar-toggle { flex: none; width: var(--tandem-control-height); height: var(--tandem-control-height); padding: 4px; border: 0; border-radius: 999px; }
+/* Codicons has no matching horizontal fold/unfold pair, so turn the vertical one. */
+#sidebar-toggle > .codicon { transform: rotate(90deg); }
 .settings-pages { flex-direction: row; align-items: center; gap: 2px; border: 0; background: transparent; padding: 0; }
 .settings-pages > button { justify-content: center; width: auto; padding: 6px 12px; gap: 6px; border-radius: 999px; white-space: nowrap; text-align: center; }
 .settings-pages > button > .codicon { flex: none; width: 16px; font-size: 16px; }

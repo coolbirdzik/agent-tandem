@@ -8,6 +8,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Changed
+
+- The button that collapses the dashboard's bottom navigation now uses horizontal fold and unfold icons, and its tooltip says **Hide tab labels** or **Show tab labels**.
+
 ## [0.1.71] - 2026-12-25
 
 ### Added
