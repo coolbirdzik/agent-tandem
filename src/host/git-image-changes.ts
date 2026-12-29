@@ -1,3 +1,4 @@
+import path from 'node:path';
 import * as vscode from 'vscode';
 import { imageMime } from '../core/media-preview';
 import type { ChangeComparison } from './change-navigation';
@@ -5,10 +6,10 @@ import type { ChangeComparison } from './change-navigation';
 // Subset of the built-in Git extension API (version 1) used here.
 interface GitChange { uri: vscode.Uri; originalUri: vscode.Uri }
 interface GitRepository { state: { indexChanges: GitChange[]; workingTreeChanges: GitChange[]; untrackedChanges?: GitChange[] } }
-interface GitAPI { toGitUri(uri: vscode.Uri, ref: string): vscode.Uri; getRepository(uri: vscode.Uri): GitRepository | null }
+interface GitAPI { repositories: GitRepository[]; toGitUri(uri: vscode.Uri, ref: string): vscode.Uri; getRepository(uri: vscode.Uri): GitRepository | null }
 
 /** Git's ResourceGroupType: Merge, Index, WorkingTree, Untracked. */
-const indexGroup = 1;
+const indexGroup = 1, workingTreeGroup = 2;
 
 async function gitApi(): Promise<GitAPI> {
   const extension = vscode.extensions.getExtension<{ getAPI(version: 1): GitAPI }>('vscode.git');
@@ -26,12 +27,42 @@ function targetUri(target: unknown): vscode.Uri | undefined {
 /** The Source Control resource behind a Git diff tab: working tree when the right side is the file, else staged. */
 export function gitDiffResource(original: vscode.Uri, modified: vscode.Uri): { resourceUri: vscode.Uri; resourceGroupType: number } | undefined {
   if (original.scheme !== 'git' || !imageMime(modified.path)) return;
-  if (modified.scheme === 'file') return { resourceUri: modified, resourceGroupType: 2 };
+  if (modified.scheme === 'file') return { resourceUri: modified, resourceGroupType: workingTreeGroup };
   if (modified.scheme !== 'git') return;
   try {
-    const { path } = JSON.parse(modified.query) as { path?: unknown };
-    return typeof path === 'string' ? { resourceUri: vscode.Uri.file(path), resourceGroupType: indexGroup } : undefined;
+    const { path: file } = JSON.parse(modified.query) as { path?: unknown };
+    return typeof file === 'string' ? { resourceUri: vscode.Uri.file(file), resourceGroupType: indexGroup } : undefined;
   } catch { return; }
+}
+
+/**
+ * Recent VS Code versions open image diffs as custom editors, whose tabs expose no URIs (`input` is undefined).
+ * Git's title still names the file and the side: "a.png (Working Tree)" or "a.png (Index)". Titles in other
+ * display languages do not match, and those diffs stay in VS Code's view.
+ */
+export function gitDiffTitle(label: string): { name: string; resourceGroupType: number } | undefined {
+  const match = /^(.+) \((Index|Working Tree)\)$/.exec(label);
+  return match && imageMime(match[1]!) ? { name: match[1]!, resourceGroupType: match[2] === 'Index' ? indexGroup : workingTreeGroup } : undefined;
+}
+
+/** The one changed image a Git diff title can refer to; undefined when none matches yet, null when several do. */
+export function gitTitledChange(title: { name: string; resourceGroupType: number }, repositories: readonly GitRepository[]) {
+  const matches = new Map(repositories.flatMap(({ state }) => title.resourceGroupType === indexGroup ? state.indexChanges : [...state.workingTreeChanges, ...state.untrackedChanges ?? []])
+    .filter(change => path.posix.basename(change.uri.path) === title.name).map(change => [change.uri.toString(), change.uri]));
+  if (matches.size > 1) return null;
+  return matches.size ? { resourceUri: [...matches.values()][0]!, resourceGroupType: title.resourceGroupType } : undefined;
+}
+
+const isOpen = (tab: vscode.Tab) => vscode.window.tabGroups.all.some(group => group.tabs.includes(tab));
+async function titledResource(tab: vscode.Tab) {
+  const title = gitDiffTitle(tab.label);
+  if (!title) return;
+  // After a window reload the tab is restored before Git has read its repositories.
+  for (const end = Date.now() + 10_000; isOpen(tab); await new Promise(resolve => setTimeout(resolve, 250))) {
+    const resource = await gitApi().then(api => gitTitledChange(title, api.repositories), () => undefined);
+    // Several matches stay unresolved: a later change could leave only the wrong one.
+    if (resource !== undefined || Date.now() > end) return isOpen(tab) ? resource ?? undefined : undefined;
+  }
 }
 
 /**
@@ -45,8 +76,8 @@ export function redirectGitImageDiffs(open: (resource: { resourceUri: vscode.Uri
   const redirect = async (tab: vscode.Tab) => {
     if (!vscode.workspace.getConfiguration('agentTandem').get<boolean>('openGitImageDiffs', true)) return;
     const input = tab.input;
-    if (!(input instanceof vscode.TabInputTextDiff)) return;
-    const resource = gitDiffResource(input.original, input.modified), key = resource && `${resource.resourceGroupType}:${resource.resourceUri}`;
+    const resource = input instanceof vscode.TabInputTextDiff ? gitDiffResource(input.original, input.modified)
+      : input === undefined ? await titledResource(tab) : undefined, key = resource && `${resource.resourceGroupType}:${resource.resourceUri}`;
     if (!resource || !key || pending.has(key)) return;
     pending.add(key);
     try {

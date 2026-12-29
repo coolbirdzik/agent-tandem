@@ -1,4 +1,4 @@
-import { shortcutAttributes, shortcuts } from '../ui/keyboard-shortcuts';
+import { shortcutAttributes, shortcuts } from '../ui/foundation/keyboard-shortcuts';
 
 export interface PanelResources { script: string; style: string; icons: string; claude: string; codex: string; cspSource: string; nonce: string }
 const attribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

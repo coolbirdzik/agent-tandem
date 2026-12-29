@@ -1,4 +1,4 @@
-import { shortcutAttributes, shortcuts } from '../ui/keyboard-shortcuts';
+import { shortcutAttributes, shortcuts } from '../ui/foundation/keyboard-shortcuts';
 
 export interface ReviewEditorResources { script: string; style: string; icons: string; monacoStyle: string; worker: string; cspSource: string; nonce: string }
 const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

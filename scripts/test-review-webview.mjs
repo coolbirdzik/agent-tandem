@@ -1,12 +1,12 @@
 import path from 'node:path';
 import { mkdir, writeFile, readFile, cp } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { runTests } from '@vscode/test-electron';
+import { emulateFocus, freePort, isolateHostEnvironment, vscodeExecutable } from './vscode-host.mjs';
 import { marketplaceManifest } from './marketplace-manifest.mjs';
 import { verifyReviewWebview } from './verify-review-webview.mjs';
-delete process.env.ELECTRON_RUN_AS_NODE;
+isolateHostEnvironment();
 const root = process.cwd(), manifest = JSON.parse(await readFile('package.json', 'utf8'));
 const packaged = process.argv.includes('--packaged');
 const editions = packaged || process.argv.includes('--marketplace-only') ? ['marketplace'] : ['local', 'marketplace'];
@@ -36,11 +36,12 @@ for (const edition of editions) {
   }
   // Use the workbench renderer so CDP can inspect and select VS Code menu items on every platform.
   await writeFile(path.join(profile, 'User', 'settings.json'), JSON.stringify({ 'window.restoreWindows': 'none', 'window.menuStyle': 'custom', 'files.hotExit': 'off', 'window.zoomLevel': 0, 'editor.accessibilitySupport': 'off', 'workbench.startupEditor': 'none', 'agentTandem.autoTrackExternalChanges': false, 'agentTandem.codexExecutable': path.join(runtime, 'missing-codex.exe'), 'agentTandem.claudeExecutable': path.join(runtime, 'missing-claude.exe') }));
-  const server = createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const port = server.address().port; await new Promise(resolve => server.close(resolve));
+  const port = await freePort();
   console.log(`Review Webview runtime (${edition}): ${runtime}`);
   // No --enable-proposed-api: both editions exercise only the stable Webview APIs.
-  const tests = runTests({ vscodeExecutablePath: process.env.VSCODE_EXECUTABLE_PATH || path.join(process.env.LOCALAPPDATA, 'Programs/Microsoft VS Code/Code.exe'), extensionDevelopmentPath: extensionPath, extensionTestsPath: path.join(root, 'dist/review-webview-tests.js'),
+  const tests = runTests({ vscodeExecutablePath: vscodeExecutable(), extensionDevelopmentPath: extensionPath, extensionTestsPath: path.join(root, 'dist/review-webview-tests.js'),
     extensionTestsEnv: { AGENT_TANDEM_EXTENSION_ID: `${extensionManifest.publisher}.${extensionManifest.name}`, AGENT_TANDEM_REVIEW_RUNTIME: runtime, AGENT_TANDEM_REVIEW_EDITION: edition, AGENT_TANDEM_README_SCREENSHOTS: process.argv.includes('--readme') ? '1' : '', CODEX_HOME: path.join(runtime, 'codex'), CLAUDE_CONFIG_DIR: path.join(runtime, 'claude') },
     launchArgs: [project, '--user-data-dir', profile, '--extensions-dir', path.join(runtime, 'extensions'), '--new-window', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'] });
-  await Promise.all([tests, verifyReviewWebview(runtime, port, edition)]);
+  // Focus first: a focus change closes the menus that the verification opens.
+  await Promise.all([tests, emulateFocus(port).then(() => verifyReviewWebview(runtime, port, edition))]);
 }

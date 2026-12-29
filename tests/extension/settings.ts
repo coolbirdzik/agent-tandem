@@ -66,11 +66,11 @@ export async function run() {
   assert.equal(api.usageDashboard().managedAccounts?.length, 0, 'A fresh profile opens functional Accounts without importing native credentials');
   await vscode.commands.executeCommand('agentTandem.openSettings'); assert.equal(tabs().length, 1, 'Reuses the settings tab');
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { showQuotaInStatusBar: false, grouping: 'month' });
-  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: false, grouping: 'month', statusBar: { providers: 'both', fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '' } });
+  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: false, grouping: 'month', claudeConversationTarget: 'official', statusBar: { providers: 'both', fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '', apps: ['Codex', 'Claude'] } });
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { showQuotaInStatusBar: true, grouping: 'week' });
-  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: true, grouping: 'week', statusBar: { providers: 'both', fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '' } });
+  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: true, grouping: 'week', claudeConversationTarget: 'official', statusBar: { providers: 'both', fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '', apps: ['Codex', 'Claude'] } });
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { statusBar: { providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons' } });
-  assert.deepEqual(api.usageDashboard().preferences.statusBar, { providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons', codexColor: '', claudeColor: '' });
+  assert.deepEqual(api.usageDashboard().preferences.statusBar, { providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons', codexColor: '', claudeColor: '', apps: ['Codex', 'Claude'] });
   const statusConfig = vscode.workspace.getConfiguration('agentTandem');
   assert.equal(statusConfig.inspect('statusBarProviders')?.globalValue, 'claude');
   assert.deepEqual(statusConfig.inspect('statusBarFields')?.globalValue, ['account', 'quota', 'reset']);
@@ -190,7 +190,17 @@ export async function run() {
   assert.deepEqual(nativePlan.conversations.flatMap(row => row.files.map(file => file.path)), [nativeFile]);
   await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before: Date.now() + 86400000 })), /valid past cutoff/);
   assert.ok(await readFile(nativeFile), 'An invalid date cannot delete native history');
-  await vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before: Date.now() - 30 * 86400000 });
+  // VS Code refuses modal dialogs in test windows, so answer the confirmation here.
+  const deleteNative = async (answer: string | undefined) => {
+    const prompts: string[] = [], showWarningMessage = vscode.window.showWarningMessage;
+    vscode.window.showWarningMessage = (async (message: string) => { prompts.push(message); return answer; }) as typeof showWarningMessage;
+    try { await vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before: Date.now() - 30 * 86400000 }); }
+    finally { vscode.window.showWarningMessage = showWarningMessage; }
+    assert.deepEqual(prompts, ['Delete 1 conversation permanently?']);
+  };
+  await deleteNative(undefined);
+  assert.ok(await readFile(nativeFile), 'Dismissing the confirmation keeps native history');
+  await deleteNative('Delete conversations');
   assert.deepEqual(api.usageDashboard().conversationCleanup!.result?.removed, [nativeKey]);
   assert.deepEqual(api.usageDashboard().conversationCleanup!.result?.failures, []);
   await assert.rejects(readFile(nativeFile), { code: 'ENOENT' });

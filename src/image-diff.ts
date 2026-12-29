@@ -1,5 +1,5 @@
-import { hoverHints } from './ui/hover-hints';
-import { renderImageComparison } from './image-comparison';
+import { hoverHints } from './ui/foundation/hover-hints';
+import { renderImageComparison } from './ui/organisms/image-comparison';
 import type { ImageComparison } from './core/media-preview';
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
 hoverHints();

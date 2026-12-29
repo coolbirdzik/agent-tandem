@@ -1,15 +1,17 @@
 import path from 'node:path';
-import { mkdir, writeFile, mkdtemp, readFile, access } from 'node:fs/promises';
+import { mkdir, writeFile, mkdtemp, readFile } from 'node:fs/promises';
 import { runTests } from '@vscode/test-electron';
+import { isolateHostEnvironment, vscodeExecutable } from './vscode-host.mjs';
 const root = process.cwd();
 // Codex can itself be hosted in Electron; do not launch Code in Node-only mode.
-delete process.env.ELECTRON_RUN_AS_NODE;
+isolateHostEnvironment();
 await mkdir(path.join(root, '.test-runtime'), { recursive: true });
 const runtime = await mkdtemp(path.join(root, '.test-runtime', 'extension-'));
 const packaged = !!process.env.AGENT_TANDEM_EXTENSION_PATH;
 const extensionManifest = JSON.parse(await readFile(path.join(process.env.AGENT_TANDEM_EXTENSION_PATH || root, 'package.json'), 'utf8'));
 const extensionId = `${extensionManifest.publisher}.${extensionManifest.name}`;
-const profile = path.join(runtime, 'test-profiles', `${packaged ? 'packaged' : 'source'}-${Date.now()}`);
+// VS Code opens a socket in the profile folder; macOS limits socket paths to 103 characters.
+const profile = path.join(runtime, 'p');
 await mkdir(path.join(profile, 'User'), { recursive: true });
 // This suite covers the native editor option; test-review-webview covers the default.
 await writeFile(path.join(profile, 'User/settings.json'), JSON.stringify({ 'window.restoreWindows': 'none', 'files.hotExit': 'off', 'agentTandem.reviewEditor': 'native' }));
@@ -43,14 +45,9 @@ await writeFile(claudeFile, jsonl([
   { uuid: '44444444-4444-4444-8444-444444444444', parentUuid: '33333333-3333-4333-8333-333333333333', type: 'assistant', sessionId: claudeId, cwd: workspace, timestamp: stamp, isSidechain: false, message: { role: 'assistant', content: [{ type: 'text', text: 'Claude reply' }] } },
 ]));
 // Use a separate profile. Existing windows/extensions and the user's profile stay untouched.
-let executable = process.env.VSCODE_EXECUTABLE_PATH || (process.platform === 'win32' && process.env.LOCALAPPDATA
-  ? path.join(process.env.LOCALAPPDATA, 'Programs/Microsoft VS Code/Code.exe') : undefined);
-if (executable && !process.env.VSCODE_EXECUTABLE_PATH) {
-  try { await access(executable); } catch { executable = undefined; }
-}
 try {
   const options = {
-    vscodeExecutablePath: executable || undefined,
+    vscodeExecutablePath: vscodeExecutable(),
     extensionDevelopmentPath: process.env.AGENT_TANDEM_EXTENSION_PATH || root,
     extensionTestsPath: path.join(root, 'dist/extension-tests.js'),
     extensionTestsEnv: { AGENT_TANDEM_EXTENSION_ID: extensionId, AGENT_TANDEM_REPORT_DIR: reportDirectory, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeHome, AGENT_TANDEM_CODEX_FIXTURE: codexFile, AGENT_TANDEM_CLAUDE_FIXTURE: claudeFile },

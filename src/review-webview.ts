@@ -1,11 +1,13 @@
-import { hoverHints } from './ui/hover-hints';
-import { isMacKeyboard, shortcuts } from './ui/keyboard-shortcuts';
-import { autoHideScrollbars } from './ui/scrollbars';
+import { hoverHints } from './ui/foundation/hover-hints';
+import { isMacKeyboard, shortcuts } from './ui/foundation/keyboard-shortcuts';
+import { autoHideScrollbars } from './ui/foundation/scrollbars';
 import { ReviewCodeEditor } from './review-monaco';
 import type { ReviewEditorState } from './core/review-webview';
 import type { ReviewHunk } from './core/review-hunks';
-import { renderImageComparison } from './image-comparison';
-import { Dropdowns } from './ui/dropdown';
+import { renderImageComparison } from './ui/organisms/image-comparison';
+import { Dropdowns } from './ui/molecules/dropdown';
+import { createElement as create } from './ui/foundation/dom';
+import { icon } from './ui/atoms/icon';
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void; getState(): { file?: string; line?: number; scroll?: number } | undefined; setState(value: unknown): void };
 autoHideScrollbars();
@@ -16,10 +18,6 @@ const element = <T extends HTMLElement = HTMLElement>(id: string) => document.ge
 const dropdowns = new Dropdowns(document.body);
 const filePicker = element<HTMLSelectElement>('files');
 const mac = isMacKeyboard(navigator.platform);
-const create = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') => {
-  const node = document.createElement(tag); node.textContent = text; node.className = className; return node;
-};
-const icon = (name: string) => { const node = create('span', '', `codicon codicon-${name}`); node.setAttribute('aria-hidden', 'true'); return node; };
 let state: ReviewEditorState = { files: [], busy: true }, signature = '', listSignature = '', active = 0;
 // Rendered actions share this binding. A new revision that leaves the shown
 // file's snapshots unchanged updates it in place instead of rebuilding the diff.

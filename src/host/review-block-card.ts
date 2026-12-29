@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
 import type { ReviewHunk } from '../core/review-hunks';
-import { shortcutMarkup, shortcuts } from '../ui/keyboard-shortcuts';
+import { shortcutMarkup, shortcuts } from '../ui/foundation/keyboard-shortcuts';
 import { webviewResource } from './webview-resource';
 
 export type BlockAction = 'accept' | 'revert' | 'next';
