@@ -61,11 +61,20 @@ export function codexQuota(value: unknown): AccountQuota {
     windows.push({ id: `${id}:${name}`, label: scope + windowLabel(data.windowDurationMins, name === 'primary' ? 'Primary' : 'Secondary'), usedPercent,
       ...(seconds(data.resetsAt) ? { resetsAt: seconds(data.resetsAt) } : {}) });
   }
+  // Seats billed by credits or spend have no rolling window; Codex reports their effective monthly limit here.
+  const main = rows.get(primaryId) ?? primary, reached = primary.spendControlReached ?? main.spendControlReached;
+  const spend = object(primary.individualLimit ?? main.individualLimit), unlimitedSpend = spend.limit === 'unlimited';
+  if (!unlimitedSpend && typeof spend.remainingPercent === 'number' && Number.isFinite(spend.remainingPercent)) {
+    const used = 100 - Math.max(0, Math.min(100, spend.remainingPercent));
+    // The percentage is a rounded integer: 0 left is exhausted only once Codex says the limit was reached.
+    windows.push({ id: `${primaryId}:spend`, label: 'Spend limit · Monthly', usedPercent: reached === false ? Math.min(used, 99.5) : used,
+      ...(seconds(spend.resetsAt) ? { resetsAt: seconds(spend.resetsAt) } : {}) });
+  }
   const credits = object(primary.credits);
-  const creditLabel = credits.unlimited === true ? 'Unlimited credits' : text(credits.balance) ? `Credits: ${text(credits.balance)}` : undefined;
+  const creditLabel = credits.unlimited === true ? 'Unlimited credits' : text(credits.balance) ? `Credits: ${text(credits.balance)}` : unlimitedSpend ? 'No monthly spend limit' : undefined;
   const bankedResets = codexBankedResets(result.rateLimitResetCredits);
   return { status: windows.length || creditLabel || bankedResets ? 'available' : 'unavailable', windows, ...(creditLabel ? { credits: creditLabel } : {}), ...(bankedResets ? { bankedResets } : {}),
-    ...(result.ordinaryUsageAllowed === false ? { detail: 'Included usage is currently unavailable.' } : !windows.length && !creditLabel && !bankedResets ? { detail: 'This account does not report subscription quota.' } : {}) };
+    ...(result.ordinaryUsageAllowed === false ? { detail: 'Included usage is currently unavailable.' } : reached === true ? { detail: 'The spend limit for this account has been reached.' } : !windows.length && !creditLabel && !bankedResets ? { detail: 'This account does not report subscription quota.' } : {}) };
 }
 export function claudeAccount(value: unknown): AccountIdentity {
   const account = object(value), source = text(account.tokenSource), key = text(account.apiKeySource);
@@ -89,7 +98,7 @@ export function claudeQuota(value: unknown): AccountQuota {
     if (label && usedPercent !== undefined) windows.push({ id: `model:${index}`, label: `${label} · 7d`, usedPercent, ...(timestamp(data.resets_at) ? { resetsAt: timestamp(data.resets_at) } : {}) });
   });
   const extra = object(limits.extra_usage), usedPercent = percent(extra.utilization);
-  if (extra.is_enabled === true && usedPercent !== undefined) windows.push({ id: 'extra_usage', label: 'Extra usage', usedPercent });
+  if (extra.is_enabled === true && usedPercent !== undefined) windows.push({ id: 'extra_usage', label: 'Extra usage · Monthly', usedPercent });
   return windows.length ? { status: 'available', windows } : unavailable('Claude Code did not return quota windows. Refresh to try again.');
 }
 

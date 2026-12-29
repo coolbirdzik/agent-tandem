@@ -18,7 +18,7 @@ describe('Settings host updates', () => {
     await host.receive({ type: 'ready' }); expect(host.post).toHaveBeenLastCalledWith({ type: 'page', page: 'clis' });
     view.open('clis'); expect(host.post).toHaveBeenCalledWith({ type: 'page', page: 'clis' });
     const request = { provider: 'Codex', action: 'scan', project: '/project', revision: 'r1' };
-    for (const [type, command, value] of [['cliAction', 'cliAction', request], ['refreshCLIs', 'refreshCLIs', undefined], ['probe', 'checkProviders', 'inline']] as const) {
+    for (const [type, command, value] of [['cliAction', 'cliAction', request], ['refreshCLIs', 'refreshCLIs', undefined], ['probe', 'checkProviders', { provider: 'Codex' }]] as const) {
       await host.receive({ type, value }); expect(invoke).toHaveBeenLastCalledWith(`agentTandem.${command}`, value);
     }
     await host.receive({ type: 'copyCLIPath', value: '/cli/codex' });

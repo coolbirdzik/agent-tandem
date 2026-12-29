@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findExecutable, installedCLIExecutables } from '../src/providers/probe';
+import { installedCLICandidates } from '../src/providers/cli-locations';
 
 const temporary: string[] = [];
 afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(temporary.splice(0).map(folder => rm(folder, { recursive: true, force: true }))); });
@@ -169,5 +170,18 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, ''); return file;
     }));
     expect(await installedCLIExecutables('codex')).toEqual([f.extension, ...files]);
+    // With a known editor, only its own extension folder is scanned.
+    expect(await installedCLIExecutables('codex', [path.join(roots[1]!, 'agent-tandem')])).toEqual([files[1]]);
+  });
+  it('covers global installs and desktop app copies outside PATH', async () => {
+    const f = await extensionFixture(), data = path.join(f.root, process.platform === 'darwin' ? 'Library/Application Support' : '.config', 'Claude');
+    const build = path.join(data, 'claude-code', '2.1.358', '2e91923ba1d1'); await mkdir(build, { recursive: true });
+    await mkdir(path.join(data, 'claude-code-fixed', 'a'), { recursive: true });
+    await mkdir(path.join(f.root, '.nvm/versions/node/v24.1.0/bin'), { recursive: true });
+    const claude = await installedCLICandidates('claude');
+    expect(claude).toContain(path.join(build, process.platform === 'darwin' ? 'claude.app/Contents/MacOS/claude' : 'claude'));
+    expect(claude).toContain(path.join(f.root, '.nvm/versions/node/v24.1.0/bin/claude'));
+    expect(claude.some(file => file.includes('claude-code-fixed'))).toBe(false);
+    if (process.platform === 'darwin') expect(await installedCLICandidates('codex')).toContain('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex');
   });
 });

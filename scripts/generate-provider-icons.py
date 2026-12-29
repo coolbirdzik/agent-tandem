@@ -116,7 +116,7 @@ def quota_level(eighths):
 
 QUOTA_GLYPHS = {f'quota-ring-{n}': (0xE010 + n, quota_ring(n), 1024) for n in range(9)}
 QUOTA_GLYPHS.update({f'quota-level-{n}': (0xE020 + n, quota_level(n), 512) for n in range(9)})
-QUOTA_GLYPHS.update({f'quota-window-{label}': (0xE030 + index, glyph(f'quota-{label}', (64, 0, 0, -64, 0, 1024)), 1024) for index, label in enumerate(['5h', '7d'])})
+QUOTA_GLYPHS.update({f'quota-window-{label}': (0xE030 + index, glyph(f'quota-{label}', (64, 0, 0, -64, 0, 1024)), 1024) for index, label in enumerate(['5h', '7d', '1d', '30d'])})
 
 
 font = FontBuilder(1024, isTTF=True)
@@ -145,7 +145,7 @@ def save_font(font, family, identifier, filename):
     font.save(ROOT / 'media' / filename)
 
 
-save_font(font, 'AgentTandem Providers v3', 'AgentTandemProvidersV3-Regular', 'status-bar-icons-v3.ttf')
+save_font(font, 'AgentTandem Providers v4', 'AgentTandemProvidersV4-Regular', 'status-bar-icons-v4.ttf')
 
 # Conversation rows use a 12px drawing area aligned toward the label to match file icon spacing.
 row_transform = (32, 0, 0, -32, 256, 896)

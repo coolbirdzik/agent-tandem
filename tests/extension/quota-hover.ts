@@ -32,10 +32,11 @@ export async function activate(context: vscode.ExtensionContext) {
   const update = () => { bar.update({ sessions: [], providers: [], running: false, composeProvider: 'Codex', accounts: state.accounts }, state); popup.update(); };
   const record = async (action: string) => { actions.push(action); await save(); };
   const reset = async () => { status.quota.bankedResets.availableCount--; state.accountsNotice = 'Codex usage reset. One earned reset was used.'; update(); await record('reset'); };
-  const popup = new QuickAccounts({ state: () => state, publish: async () => {}, refresh: async () => {}, switch: id => record(`switch:${id}`), resetUsage: reset, open: page => record(page), report: error => { void record(`error:${String(error)}`); } });
+  const popup = new QuickAccounts({ state: () => state, publish: async () => {}, refresh: async () => {}, switch: id => record(`switch:${id}`), resetUsage: reset, openClaudeLimitResets: () => record('claude-limit-resets'), open: page => record(page), report: error => { void record(`error:${String(error)}`); } });
   for (const [id, callback] of Object.entries({
     'agentTandem.quickAccounts': (provider: string) => provider === 'Codex' ? popup.show('Codex') : record(`error:unexpected provider ${provider}`), 'agentTandem.quickSwitchAccount': (id: string) => record(`switch:${id}`),
     'agentTandem.resetCodexUsage': (key: string) => key === profileIdentityKey('Codex', identity) ? reset() : record('error:unexpected reset account'), 'agentTandem.openSettings': () => record('dashboard'),
+    'agentTandem.openClaudeLimitResets': () => record('claude-limit-resets'),
     'agentTandem.manageAccounts': () => record('accounts'), 'agentTandem.refreshQuotaAccounts': () => record('refresh'),
     'agentTandem.openExtensionStorage': () => record('storage'),
     'agentTandem.previewReviewCleanup': (value: { scope: string }) => record(`review-preview:${value.scope}`),

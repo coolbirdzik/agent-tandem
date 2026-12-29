@@ -1,11 +1,13 @@
 import type { ViewState } from './core/types';
-import { projectCLIChoices, projectCLISelection, type CLIEntry, type CLIRequest } from './providers/cli-registry';
-import type { ConversationProvider } from './providers/conversations';
+import { accountProviderName } from './core/account-providers';
+import { CLI_PROVIDERS, isChatCLI, isRunnableCLI, projectCLIChoices, projectCLISelection, type CLIEntry, type CLIProvider, type CLIRequest } from './providers/cli-registry';
 
 const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) => {
   const el = document.createElement(tag); if (text !== undefined) el.textContent = text; if (className) el.className = className; return el;
 };
 const cliVersion = (version: string) => version.replace(/^codex-cli\s+/i, '').replace(/\s*\(Claude Code\)$/i, '').trim() || 'Version unavailable';
+/** Provider names can contain spaces, which element ids and ARIA references cannot. */
+const slug = (provider: CLIProvider) => provider.replace(/\s+/g, '-');
 /** Describe recognizable installation locations without assuming every custom executable is global. */
 const cliOrigin = (executable: string) => {
   const file = executable.replace(/\\/g, '/');
@@ -13,7 +15,8 @@ const cliOrigin = (executable: string) => {
     const editor = /\/\.cursor\//i.test(file) ? 'Cursor' : /\/\.vscode-insiders\//i.test(file) ? 'VS Code Insiders' : 'Editor';
     return { label: `${/\/\.vscode\//i.test(file) ? 'VS Code' : editor} extension`, icon: 'extensions' };
   }
-  if (/\/(?:lib\/node_modules\/(?:@openai\/codex|@anthropic-ai\/claude-code)|\.local\/(?:bin|share\/(?:claude|codex))|\.claude\/local|\.codex\/bin)(?:\/|$)/i.test(file) || /^(?:\/usr\/(?:local\/)?bin\/|\/opt\/homebrew\/|[a-z]:\/Users\/[^/]+\/AppData\/(?:Roaming\/npm|Local\/(?:Programs|Microsoft\/WinGet))\/)/i.test(file)) return { label: 'Global installation', icon: 'terminal-compact' };
+  if (/\.app\/Contents\/Resources\/|\/Claude(?:-3p)?\/claude-code\/|\/AppData\/Local\/(?:Programs\/)?OpenAI\/Codex\//i.test(file)) return { label: 'Desktop app', icon: 'device-desktop' };
+  if (/\/(?:lib\/node_modules\/(?:@openai\/codex|@anthropic-ai\/claude-code)|\.local\/(?:bin|share\/(?:claude|codex))|\.claude\/local|\.codex\/(?:bin|packages)|\.kimi-code\/bin|\.(?:bun|volta)\/bin|\.nvm\/versions\/node\/[^/]+\/bin)(?:\/|$)/i.test(file) || /^(?:\/usr\/(?:local\/)?bin\/|\/opt\/homebrew\/|[a-z]:\/Users\/[^/]+\/AppData\/(?:Roaming\/npm|Local\/(?:agy|cursor-agent|Programs|Microsoft\/WinGet))\/)/i.test(file)) return { label: 'Global installation', icon: 'terminal-compact' };
   return { label: 'Local executable' };
 };
 export type CLIManagerViewState = Pick<ViewState, 'project' | 'cliManager' | 'error'> & { busy?: boolean; visible?: boolean };
@@ -24,18 +27,19 @@ export class CLIManagerView {
   private signature = '';
   private editing = new Set<string>();
   private drafts = new Map<string, string>();
-  private provider: ConversationProvider = 'Codex';
+  private provider: CLIProvider = 'Codex';
   get selectedProvider() { return this.provider; }
   private pending?: { revision: string; project?: string; seenBusy: boolean; action: CLIRequest['action']; id?: string };
   constructor(private root: HTMLElement, private status: HTMLElement, private send: (request: CLIRequest) => void,
-    private copyPath: (executable: string) => void, private syncControls: () => void = () => {}, private providerChanged: () => void = () => {}) {}
-  private selectProvider(provider: ConversationProvider, focus = false) {
+    private copyPath: (executable: string) => void, private syncControls: () => void = () => {}, private providerChanged: () => void = () => {},
+    private icon: (provider: CLIProvider) => HTMLElement = () => node('span')) {}
+  private selectProvider(provider: CLIProvider, focus = false) {
     this.provider = provider;
     if (this.state) this.render(this.state);
     this.providerChanged();
-    if (focus) this.root.querySelector<HTMLElement>(`#cli-tab-${provider}`)?.focus({ preventScroll: true });
+    if (focus) this.root.querySelector<HTMLElement>(`#cli-tab-${slug(provider)}`)?.focus({ preventScroll: true });
   }
-  private request(provider: ConversationProvider, action: CLIRequest['action'], details: Partial<CLIRequest> = {}) {
+  private request(provider: CLIProvider, action: CLIRequest['action'], details: Partial<CLIRequest> = {}) {
     const state = this.state, manager = state?.cliManager;
     if (!manager || manager.busy || this.pending || state.busy || !manager.trusted || !manager.registry.initialized) return;
     this.pending = { revision: manager.registry.revision, project: state.project, seenBusy: false, action, id: details.id };
@@ -72,19 +76,21 @@ export class CLIManagerView {
     const toolbar = node('div', undefined, 'cli-toolbar settings-subnav');
     const tabs = node('div', undefined, 'cli-tabs tandem-segments'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'CLI providers');
     toolbar.append(tabs); this.root.append(toolbar);
-    for (const provider of ['Codex', 'Claude'] as const) {
-      const tab = this.button(provider === 'Claude' ? 'Claude Code' : 'Codex', () => this.selectProvider(provider), false);
-      tab.id = `cli-tab-${provider}`; tab.dataset.focusKey = tab.id; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', `cli-panel-${provider}`);
+    for (const [index, provider] of CLI_PROVIDERS.entries()) {
+      const tab = this.button(accountProviderName(provider), () => this.selectProvider(provider), false);
+      tab.id = `cli-tab-${slug(provider)}`; tab.dataset.focusKey = tab.id; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', `cli-panel-${slug(provider)}`);
       tab.setAttribute('aria-selected', String(this.provider === provider)); tab.tabIndex = this.provider === provider ? 0 : -1;
-      const icon = node('img', undefined, 'provider-icon'); icon.alt = ''; icon.dataset.provider = provider; icon.src = provider === 'Codex' ? document.body.dataset.codexIcon! : document.body.dataset.claudeIcon!; tab.prepend(icon);
+      tab.prepend(this.icon(provider));
       tab.onkeydown = event => {
         if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
-        this.selectProvider(event.key === 'Home' ? 'Codex' : event.key === 'End' ? 'Claude' : provider === 'Codex' ? 'Claude' : 'Codex', true);
+        const last = CLI_PROVIDERS.length - 1;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? last : event.key === 'ArrowRight' ? (index === last ? 0 : index + 1) : index === 0 ? last : index - 1;
+        this.selectProvider(CLI_PROVIDERS[next]!, true);
       };
       tabs.append(tab);
-      const group = node('section', undefined, 'cli-group'); group.setAttribute('aria-label', `${provider} CLI installations`);
-      group.id = `cli-panel-${provider}`; group.setAttribute('role', 'tabpanel'); group.setAttribute('aria-labelledby', tab.id); group.hidden = this.provider !== provider;
+      const group = node('section', undefined, 'cli-group'); group.setAttribute('aria-label', `${accountProviderName(provider)} CLI installations`);
+      group.id = `cli-panel-${slug(provider)}`; group.setAttribute('role', 'tabpanel'); group.setAttribute('aria-labelledby', tab.id); group.hidden = this.provider !== provider;
       const actions = node('div', undefined, 'cli-group-actions');
       actions.dataset.cliProvider = provider; actions.hidden = this.provider !== provider;
       actions.append(
@@ -96,13 +102,18 @@ export class CLIManagerView {
       this.root.append(group);
       if (!manager) continue;
       const rows = manager.registry.entries.filter(row => row.provider === provider), active = manager.active[provider];
+      // The same version is often installed by an app and an extension, so add the source to repeated names.
+      const choices = rows.map(row => rows.some(other => other !== row && other.name === row.name) ? { ...row, name: `${row.name} · ${cliOrigin(row.executable).label}` } : row);
       const selections = node('div', undefined, 'cli-selections');
-      const defaultSelect = this.select('Default', `cli-default-${provider}`, [['', 'Automatic'], ...rows.map(row => [row.id, row.name, !row.enabled || !!row.error] as [string, string, boolean])], manager.registry.defaults[provider], locked,
-        id => this.request(provider, 'default', { id }));
-      const selected = projectCLISelection(active);
-      const projectSelect = this.select('This project', `cli-project-${provider}`, projectCLIChoices(rows, selected).map(choice => [choice.id, choice.label, choice.disabled]), selected, locked || !state.project,
-        id => this.request(provider, 'use', { id }));
-      selections.append(defaultSelect, projectSelect); group.append(selections);
+      if (isRunnableCLI(provider)) selections.append(this.select('Default', `cli-default-${provider}`, [['', 'Automatic'], ...choices.map(row => [row.id, row.name, !row.enabled || !!row.error] as [string, string, boolean])], manager.registry.defaults[provider] ?? '', locked,
+        id => this.request(provider, 'default', { id })));
+      if (isChatCLI(provider)) {
+        const selected = projectCLISelection(active);
+        selections.append(this.select('This project', `cli-project-${provider}`, projectCLIChoices(choices, selected).map(choice => [choice.id, choice.label, choice.disabled]), selected, locked || !state.project,
+          id => this.request(provider, 'use', { id })));
+      }
+      if (selections.children.length) group.append(selections);
+      if (!isChatCLI(provider)) group.append(node('p', isRunnableCLI(provider) ? `AgentTandem uses this CLI to read ${accountProviderName(provider)} quota.` : `Listed for version and location only. AgentTandem does not run the ${accountProviderName(provider)} CLI.`, 'meta cli-provider-note'));
       if (active?.error) group.append(node('p', active.error, 'cli-entry-error'));
       if (!rows.length) group.append(node('p', 'No CLI entries. Add an executable or scan installed CLIs.', 'meta'));
       for (const row of rows) group.append(this.entry(row, locked, active?.id === row.id, manager.registry.defaults[provider] === row.id, expanded.has(row.id)));
@@ -165,7 +176,8 @@ export class CLIManagerView {
     const installation = node('span', undefined, 'cli-entry-installation');
     installation.append(node('span', cliVersion(entry.version), 'cli-entry-version'), node('span', origin.label, 'meta'));
     identity.append(installation);
-    const status = [active ? 'In use' : '', defaultCLI ? 'Default' : '', entry.enabled ? 'Enabled' : 'Disabled'].filter(Boolean).join(' · ');
+    const runnable = isRunnableCLI(entry.provider);
+    const status = !runnable ? '' : [active ? 'In use' : '', defaultCLI ? 'Default' : '', entry.error ? 'Unavailable' : entry.enabled ? 'Enabled' : 'Disabled'].filter(Boolean).join(' · ');
     const chevron = node('span', undefined, 'cli-entry-chevron codicon codicon-chevron-down');
     chevron.setAttribute('aria-hidden', 'true');
     heading.append(identity, node('span', status, 'meta'), chevron);
@@ -193,8 +205,8 @@ export class CLIManagerView {
       this.renderAndFocus(`cli:${entry.id}:name`);
     }, locked);
     edit.dataset.focusKey = editButtonKey;
-    actions.append(this.button(entry.enabled ? 'Disable' : 'Enable', () => this.request(entry.provider, 'toggle', { id: entry.id, enabled: !entry.enabled }), locked),
-      edit,
+    if (runnable) actions.append(this.button(entry.enabled ? 'Disable' : 'Enable', () => this.request(entry.provider, 'toggle', { id: entry.id, enabled: !entry.enabled }), locked));
+    actions.append(edit,
       this.button('Remove', () => this.request(entry.provider, 'remove', { id: entry.id }), locked));
     row.append(actions);
     actions.lastElementChild?.setAttribute('title', 'Remove from this list; keep the executable on disk');

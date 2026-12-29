@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { emptyCLIRegistry, cliPathKey, type CLIEntry, type CLIRegistry } from '../providers/cli-registry';
-import type { ConversationProvider } from '../providers/conversations';
+import { emptyCLIRegistry, cliPathKey, isChatCLI, isRunnableCLI, TOOL_CLI_PROVIDERS, type CLIEntry, type CLIProvider, type CLIRegistry, type ToolCLIProvider } from '../providers/cli-registry';
 
 export function nativeCLIPath(file: string) {
   if (!file || !path.isAbsolute(file) || /[\x00-\x1f]/.test(file) || (process.platform === 'win32' && path.extname(file).toLowerCase() !== '.exe')) throw new Error('Choose an absolute native CLI executable path (.exe on Windows).');
   return path.resolve(file);
+}
+/** Only a missing path counts: permission and other errors can be temporary or repairable. */
+async function executableMissing(file: string) {
+  try { await stat(file); return false; }
+  catch (error) { return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''); }
 }
 export type CLIRegistration = Omit<CLIEntry, 'id' | 'enabled'>;
 export class CLIStore {
@@ -17,14 +21,19 @@ export class CLIStore {
     const job = this.queue.then(operation); this.queue = job.catch(() => undefined); return job;
   }
   private async load(): Promise<CLIRegistry> {
-    let data;
+    let data: any;
     try { data = JSON.parse(await readFile(this.filename, 'utf8')); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyCLIRegistry(); throw new Error('Could not read the managed CLI list. Restore its registry file before running agents.'); }
     try {
       if (data.version !== 1 || data.initialized !== true || typeof data.revision !== 'string' || !data.revision || !Array.isArray(data.entries) || !data.defaults || ['Codex', 'Claude'].some(provider => typeof data.defaults[provider] !== 'string')) throw new Error();
+      // Earlier versions reject a list with other providers in `entries`, so those are stored under `tools`.
+      const { tools, ...registry } = data;
+      const known = (provider: unknown) => TOOL_CLI_PROVIDERS.includes(provider as ToolCLIProvider);
+      data = { ...registry, entries: [...data.entries, ...(Array.isArray(tools?.entries) ? tools.entries : []).filter((entry: CLIEntry) => known(entry?.provider))],
+        defaults: { ...Object.fromEntries(Object.entries(tools?.defaults ?? {}).filter(([provider, id]) => known(provider) && typeof id === 'string')), ...data.defaults } };
       const ids = new Set<string>(), paths = new Set<string>();
       for (const entry of data.entries) {
-        if (!entry || typeof entry.id !== 'string' || !entry.id || ids.has(entry.id) || (entry.provider !== 'Codex' && entry.provider !== 'Claude') || typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 80 || typeof entry.version !== 'string' || typeof entry.executable !== 'string' || typeof entry.enabled !== 'boolean') throw new Error();
+        if (!entry || typeof entry.id !== 'string' || !entry.id || ids.has(entry.id) || (!isChatCLI(entry.provider) && !known(entry.provider)) || typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 80 || typeof entry.version !== 'string' || typeof entry.executable !== 'string' || typeof entry.enabled !== 'boolean') throw new Error();
         const key = `${entry.provider}:${cliPathKey(nativeCLIPath(entry.executable))}`;
         if (paths.has(key)) throw new Error(); ids.add(entry.id); paths.add(key);
       }
@@ -33,9 +42,12 @@ export class CLIStore {
   }
   private async write(value: CLIRegistry) {
     value.revision = randomUUID(); value.initialized = true;
+    const { Codex, Claude, ...toolDefaults } = value.defaults;
+    const stored = { ...value, entries: value.entries.filter(row => isChatCLI(row.provider)), defaults: { Codex, Claude },
+      tools: { entries: value.entries.filter(row => !isChatCLI(row.provider)), defaults: toolDefaults } };
     await mkdir(this.directory, { recursive: true });
     const temporary = `${this.filename}.${randomUUID()}.tmp`;
-    try { await writeFile(temporary, JSON.stringify(value), { flag: 'wx' }); await rename(temporary, this.filename); }
+    try { await writeFile(temporary, JSON.stringify(stored), { flag: 'wx' }); await rename(temporary, this.filename); }
     finally { await unlink(temporary).catch(() => undefined); }
     return value;
   }
@@ -43,6 +55,14 @@ export class CLIStore {
   initialize(entries: CLIRegistration[]) { return this.serial(async () => {
     const value = await this.load(); if (value.initialized) return value;
     for (const entry of entries) this.register(value, entry, true);
+    return this.write(value);
+  }); }
+  /** Add the CLIs of providers this list has never covered. Removed entries are not added back. */
+  discover(providers: readonly ToolCLIProvider[], entries: CLIRegistration[]) { return this.serial(async () => {
+    const value = await this.load(), missing = providers.filter(provider => value.defaults[provider] === undefined);
+    if (!value.initialized || !missing.length) return value;
+    for (const entry of entries) if (missing.some(provider => provider === entry.provider)) this.register(value, entry, true);
+    for (const provider of missing) value.defaults[provider] = '';
     return this.write(value);
   }); }
   private register(value: CLIRegistry, entry: CLIRegistration, enabled: boolean) {
@@ -64,7 +84,7 @@ export class CLIStore {
   }); }
   scan(revision: string, entries: CLIRegistration[]) { return this.mutate(revision, value => {
     for (const entry of entries) {
-      const row = this.register(value, entry, false);
+      const row = this.register(value, entry, true);
       // Keep user names, selections and enabled flags when an install updates in place.
       row.version = entry.version; row.error = entry.error;
     }
@@ -84,7 +104,34 @@ export class CLIStore {
     value.entries = value.entries.filter(row => row.id !== id);
     // Keep a removed default unresolved instead of switching to another binary.
   }); }
-  setDefault(revision: string, provider: ConversationProvider, id: string) { return this.mutate(revision, value => {
+  /** Drop entries whose executable is gone, except defaults and entries the caller still uses. */
+  pruneMissing(selected: (entry: CLIEntry) => boolean) { return this.serial(async () => {
+    const value = await this.load(); if (!value.initialized) return value;
+    const missing = await Promise.all(value.entries.map(row => value.defaults[row.provider] !== row.id && !selected(row) && executableMissing(row.executable)));
+    if (!missing.some(Boolean)) return value;
+    value.entries = value.entries.filter((_, index) => !missing[index]);
+    return this.write(value);
+  }); }
+  /** Move entries of older extension versions to the current one, so defaults and project choices follow the upgrade.
+   * Entries that a project selects by path only are left alone, because that setting would not follow. */
+  followUpgrade(provider: CLIProvider, current: { executable: string; version: string }, options: {
+    superseded: (executable: string) => boolean; selection: (entry: CLIEntry) => 'id' | 'path' | undefined; name: (version: string) => string;
+  }) { return this.serial(async () => {
+    const value = await this.load(); if (!value.initialized) return value;
+    const executable = nativeCLIPath(current.executable), rows = value.entries.filter(row => row.provider === provider);
+    const old = rows.filter(row => options.superseded(row.executable) && options.selection(row) !== 'path'); if (!old.length) return value;
+    const listed = rows.find(row => cliPathKey(row.executable) === cliPathKey(executable)), group = listed ? [listed, ...old] : old;
+    const kept = group.find(row => options.selection(row) === 'id') ?? group.find(row => row.id === value.defaults[provider]) ?? listed ?? old.at(-1)!;
+    // Two open projects can select different old entries by id; only one can take the new path.
+    const merged = group.filter(row => row === kept || row === listed || options.selection(row) !== 'id');
+    if (merged.some(row => row.id === value.defaults[provider])) value.defaults[provider] = kept.id;
+    if (kept.name === options.name(kept.version)) kept.name = options.name(current.version);
+    Object.assign(kept, { executable, version: current.version, error: undefined, enabled: merged.some(row => row.enabled) });
+    value.entries = value.entries.filter(row => row === kept || !merged.includes(row));
+    return this.write(value);
+  }); }
+  setDefault(revision: string, provider: CLIProvider, id: string) { return this.mutate(revision, value => {
+    if (!isRunnableCLI(provider)) throw new Error(`AgentTandem does not run the ${provider} CLI.`);
     if (id && !value.entries.some(row => row.id === id && row.provider === provider && row.enabled && !row.error)) throw new Error('Choose an enabled CLI under Default.');
     value.defaults[provider] = id;
   }); }
