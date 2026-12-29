@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { runTests } from '@vscode/test-electron';
-delete process.env.ELECTRON_RUN_AS_NODE;
+import { isolateHostEnvironment, vscodeExecutable } from './vscode-host.mjs';
+isolateHostEnvironment();
 const root = process.cwd(), runtime = path.join(root, '.test-runtime', `checkpoints-${Date.now()}`);
 const workspace = path.join(runtime, 'workspace'), profile = path.join(runtime, 'profile');
 // Fixture-only histories: no login material, inference, or writes to native user homes.
@@ -19,9 +21,12 @@ await writeFile(path.join(codexHome, 'sessions', `rollout-${codexId}.jsonl`), js
 ]));
 const uuids = ['33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444', '55555555-5555-4555-8555-555555555555', '66666666-6666-4666-8666-666666666666'];
 await writeFile(path.join(claudeProject, `${claudeId}.jsonl`), jsonl(uuids.map((uuid, i) => ({ uuid, parentUuid: uuids[i - 1] ?? null, type: i % 2 ? 'assistant' : 'user', sessionId: claudeId, cwd: workspace, timestamp, isSidechain: false, message: { role: i % 2 ? 'assistant' : 'user', content: i % 2 ? [{ type: 'text', text: `Updated ${i}` }] : 'Update file' } }))));
-await writeFile(path.join(profile, 'User/settings.json'), JSON.stringify({ 'window.restoreWindows': 'none', 'files.hotExit': 'off' }));
+// The enclosing checkout ignores .test-runtime, so without its own repository the workspace would list no files.
+execFileSync('git', ['init', '-q'], { cwd: workspace, windowsHide: true });
+// This suite owns explicit capture boundaries; external tracking has its own suite.
+await writeFile(path.join(profile, 'User/settings.json'), JSON.stringify({ 'window.restoreWindows': 'none', 'files.hotExit': 'off', 'agentTandem.autoTrackExternalChanges': false }));
 const options = {
-  vscodeExecutablePath: process.env.VSCODE_EXECUTABLE_PATH || path.join(process.env.LOCALAPPDATA, 'Programs/Microsoft VS Code/Code.exe'),
+  vscodeExecutablePath: vscodeExecutable(),
   extensionDevelopmentPath: root, extensionTestsPath: path.join(root, 'dist/checkpoint-tests.js'),
   extensionTestsEnv: { CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeHome, AGENT_TANDEM_CHECKPOINT_STORAGE: path.join(profile, 'User/globalStorage/agent-tandem-local.agent-tandem'), AGENT_TANDEM_CHECKPOINT_REPORT: path.join(root, 'artifacts/checkpoint-extension-test.json') },
   launchArgs: [workspace, '--user-data-dir', profile, '--extensions-dir', path.join(runtime, 'extensions'), '--new-window', '--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust'],

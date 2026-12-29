@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { runTests } from '@vscode/test-electron';
+import { isolateHostEnvironment, vscodeExecutable } from './vscode-host.mjs';
 
-delete process.env.ELECTRON_RUN_AS_NODE;
+isolateHostEnvironment();
 const root = process.cwd(), runtime = path.join(root, '.test-runtime', `context-history-${Date.now()}`);
 const workspace = path.join(runtime, 'workspace'), profile = path.join(runtime, 'profile'), codexHome = path.join(runtime, 'codex'), claudeHome = path.join(runtime, 'claude');
 for (const directory of [workspace, path.join(profile, 'User'), path.join(codexHome, 'sessions'), claudeHome]) await mkdir(directory, { recursive: true });
@@ -18,7 +19,7 @@ await writeFile(fixture, [
 ].map(record => JSON.stringify(record)).join('\n') + '\n');
 await writeFile(path.join(profile, 'User/settings.json'), JSON.stringify({ 'window.restoreWindows': 'none', 'files.hotExit': 'off' }));
 const options = {
-  vscodeExecutablePath: process.env.VSCODE_EXECUTABLE_PATH || path.join(process.env.LOCALAPPDATA, 'Programs/Microsoft VS Code/Code.exe'),
+  vscodeExecutablePath: vscodeExecutable(),
   extensionDevelopmentPath: root, extensionTestsPath: path.join(root, 'dist/context-history-tests.js'),
   extensionTestsEnv: { CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeHome, AGENT_TANDEM_CONTEXT_FIXTURE: fixture, AGENT_TANDEM_CONTEXT_REPORT: path.join(root, 'artifacts/context-history-test.json') },
   launchArgs: [workspace, '--user-data-dir', profile, '--extensions-dir', path.join(runtime, 'extensions'), '--new-window', '--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust'],

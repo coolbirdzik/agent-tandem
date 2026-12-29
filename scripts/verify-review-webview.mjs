@@ -34,6 +34,21 @@ export async function verifyReviewWebview(runtime, port, edition) {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', ...params });
     await call('Input.dispatchKeyEvent', { type: 'keyUp', ...params });
   };
+  // Click first: focus() inside a frame cannot always take focus from the workbench. A page that has just
+  // opened can also lose focus once more, so continue only after the editor has kept it for a moment.
+  const focusEditor = () => until(async () => {
+    const { targetInfos } = await call('Target.getTargets');
+    const url = targetInfos.find(info => sessions.get(info.targetId) === target)?.url;
+    const { result } = await call('Runtime.evaluate', { expression: `(()=>{const f=[...document.querySelectorAll('iframe')].find(f=>f.src===${JSON.stringify(url)});return f?.getBoundingClientRect().toJSON();})()`, returnByValue: true });
+    const line = await evaluate(`const root=d.querySelector('.editor.modified').getBoundingClientRect(),line=[...d.querySelectorAll('.editor.modified .view-line')].map(l=>l.getBoundingClientRect()).find(r=>r.height&&r.top>=root.top&&r.bottom<=root.bottom);return line&&{x:line.x+4,y:line.y+line.height/2};`);
+    if (!result.value || !line) return;
+    const point = { x: result.value.x + line.x, y: result.value.y + line.y, button: 'left', clickCount: 1 };
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point });
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point });
+    await evaluate(`d.querySelector('.editor.modified .native-edit-context,.editor.modified textarea.inputarea').focus();return true;`);
+    for (let i = 0; i < 3; i++) { await pause(); if (!await evaluate(`return d.hasFocus()&&!!d.activeElement?.closest('.editor.modified');`)) return; }
+    return true;
+  }, 'Focus in the Monaco editor');
   const primary = process.platform === 'darwin' ? 4 : 2;
   const chord = async letter => {
     await key({ key: 'k', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: primary });
@@ -47,8 +62,10 @@ export async function verifyReviewWebview(runtime, port, edition) {
   try {
     await stage('menu');
     target = await findTarget('#review-more');
-    await click('#review-more');
+    // The page can still be taking focus right after it loads, which closes the menu; click again until it stays open.
+    let nextClick = 0;
     const labels = await until(async () => {
+      if (Date.now() >= nextClick) { await click('#review-more'); nextClick = Date.now() + 1000; await pause(); }
       const { result } = await call('Runtime.evaluate', {
         expression: `(() => {
           const rows = [...document.querySelectorAll('.context-view .monaco-menu .action-item')];
@@ -70,10 +87,13 @@ export async function verifyReviewWebview(runtime, port, edition) {
     await until(() => evaluate(`const p=d.querySelector('#screen-changes');return p&&!p.hidden&&p.getBoundingClientRect().height>0&&p.querySelectorAll('.review-file').length===${process.argv.includes('--readme') ? 9 : 8};`), 'Extension sidebar shows workspace changes');
     const agentList = await call('Page.captureScreenshot', { format: 'png' });
     await writeFile(path.join(process.cwd(), 'artifacts', `review-agent-changes-${edition}.png`), Buffer.from(agentList.data, 'base64'));
-    await evaluate(`d.querySelector('#focus-chat').focus();`);
+    await evaluate(`d.querySelector('#sidebar-navigation').focus();`);
     await chord('N');
     await until(() => evaluate(`return d.activeElement?.id==='chat-input' && !d.querySelector('#screen-conversations').hidden;`), 'New Chat shortcut');
-    await click('.header-actions [data-screen="changes"]');
+    await until(async () => {
+      const { result } = await call('Runtime.evaluate', { expression: `(()=>{const action=document.querySelector('.part.sidebar .action-label[aria-label^="Review changes"]');action?.click();return !!action;})()`, returnByValue: true });
+      return result.value;
+    }, 'Review changes view action');
     await until(() => evaluate(`return !d.querySelector('#screen-changes').hidden;`), 'Return to workspace changes');
     await click('[data-focus-key="workspace-review:previewRevert"]');
     await until(() => evaluate(`return !!d.querySelector('#revert-preview:modal .revert-scope li');`), 'Revert opens a modal with the affected files');
@@ -111,7 +131,7 @@ export async function verifyReviewWebview(runtime, port, edition) {
     assert.equal(colors[3].background, colors[2].background, 'Both navigation controls share the same style');
     assert.equal(await evaluate(`return d.querySelector('.decision-actions')?.getAttribute('role');`), 'group');
     assert.equal(await evaluate(`return d.querySelector('.block-navigation')?.querySelectorAll('button').length;`), 2);
-    assert.ok(colors.every(button => button.rect.height >= 30));
+    assert.ok(colors.every(button => button.rect.height >= 28), 'Block buttons use the shared control height');
     const screenshot = await call('Page.captureScreenshot', { format: 'png' });
     await writeFile(path.join(process.cwd(), 'artifacts', `review-webview-${edition}.png`), Buffer.from(screenshot.data, 'base64'));
     console.log(`REVIEW_WEBVIEW_COLORS ${edition} ${JSON.stringify({colors,syntax})}`);
@@ -122,7 +142,7 @@ export async function verifyReviewWebview(runtime, port, edition) {
     await writeFile(path.join(process.cwd(), 'artifacts', `review-webview-${edition}-light.png`), Buffer.from(light.data, 'base64')); await done('light');
     await stage('narrow');
     await call('Emulation.setDeviceMetricsOverride', { width: 620, height: 900, deviceScaleFactor: 1, mobile: false });
-    const compactLayout = async (minWidth, maxWidth, pickerIcon, picker) => {
+    const compactLayout = async (minWidth, maxWidth, pickerIcon, pickerWraps) => {
       const layout = await until(() => evaluate(`
         const width=d.defaultView.innerWidth, block=d.querySelector('.diff-block');
         if(!block||width<=${minWidth}||width>${maxWidth})return;
@@ -133,40 +153,45 @@ export async function verifyReviewWebview(runtime, port, edition) {
         });
         return {width, picker:visible(d.querySelector('.file-picker')), pickerIcon:visible(d.querySelector('.file-picker>.codicon')),
           labels:[...d.querySelectorAll('.file-toolbar .action-label,.diff-block .action-label')].some(visible),
-          header:centers(d.querySelectorAll('.file-toolbar button,.file-toolbar #block-count')),
+          trigger:centers(d.querySelectorAll('#files-trigger'))[0],
+          header:centers(d.querySelectorAll('.file-toolbar button:not(#files-trigger),.file-toolbar #block-count')),
           change:centers(block.querySelectorAll('.block-meta,button'))};
       `), 'narrow Webview layout');
-      assert.equal(layout.picker, picker);
+      assert.equal(layout.picker, true, 'The file picker stays visible at every width');
       assert.equal(layout.pickerIcon, pickerIcon);
       assert.equal(layout.labels, false, 'Narrow action buttons show only icons');
-      assert.equal(layout.header.length, picker ? 9 : 8);
+      assert.equal(layout.header.length, 8);
       assert.equal(layout.change.length, 5);
-      for (const row of [layout.header, layout.change]) {
+      if (pickerWraps) assert.ok(layout.trigger.center < layout.header[0].center - 10, 'The file picker takes its own row above the buttons');
+      for (const row of [pickerWraps ? layout.header : [layout.trigger, ...layout.header], layout.change, [layout.trigger]]) {
         assert.ok(row.every(item => Math.abs(item.center - row[0].center) <= 1), 'Toolbar controls stay on one row');
         assert.ok(row.every(item => item.left >= 0 && item.right <= layout.width), `Toolbar controls fit at ${layout.width}px`);
       }
     };
-    await compactLayout(480, 640, true, true);
+    await compactLayout(480, 640, true, false);
     const narrow = await call('Page.captureScreenshot', { format: 'png' });
     await writeFile(path.join(process.cwd(), 'artifacts', `review-webview-${edition}-narrow.png`), Buffer.from(narrow.data, 'base64'));
     await call('Emulation.setDeviceMetricsOverride', { width: 510, height: 900, deviceScaleFactor: 1, mobile: false });
-    await compactLayout(360, 480, false, true);
+    await compactLayout(360, 480, false, false);
     await click('#files-trigger');
     assert.equal(await evaluate(`return d.querySelector('#files-options').hidden;`), false);
     await call('Emulation.setDeviceMetricsOverride', { width: 345, height: 900, deviceScaleFactor: 1, mobile: false });
-    await compactLayout(0, 360, false, false);
-    await until(() => evaluate(`return d.querySelector('#files-options').hidden;`), 'Hiding the picker closes its menu');
+    await compactLayout(0, 360, false, true);
+    await evaluate(`if(!d.querySelector('#files-options').hidden)d.querySelector('#files-trigger').click();`);
+    await until(() => evaluate(`return d.querySelector('#files-options').hidden;`), 'The picker menu closes again');
     await call('Emulation.clearDeviceMetricsOverride'); await done('narrow');
     await stage('accept');
     await click('.diff-block .next-block');
     const markerPosition = `const line=[...d.querySelectorAll('.editor.modified .view-line')].find(line=>line.textContent.replace(/\\s/g,'').includes('reviewviewportanchor'));const top=line?.getBoundingClientRect().top;if(top>=d.querySelector('#diff').getBoundingClientRect().top&&top<d.defaultView.innerHeight)return top;`;
-    const markerTop = process.argv.includes('--readme') ? undefined : await until(() => evaluate(markerPosition), 'Source line below the first block is visible');
+    // Monaco scrolls a frame after the click, so wait for two equal readings.
+    const settledMarker = description => until(async () => { const top = await evaluate(markerPosition); await pause(); return top === await evaluate(markerPosition) ? top : undefined; }, description);
+    const markerTop = process.argv.includes('--readme') ? undefined : await settledMarker('Source line below the first block is visible');
     await evaluate(`d.__staleReject=d.querySelector('.reject').onclick;d.__reviewEditor=d.querySelector('.editor.modified');return true;`);
     await click('.diff-block .accept');
     await until(() => evaluate(`return d.querySelector('#diff')?.dataset.diffReady==='true'&&d.querySelector('#block-count')?.textContent==='1 / 1'&&!d.querySelector('.diff-block .reject')?.disabled;`), 'Accepted block disappears from Monaco');
     assert.equal(await evaluate(`return d.querySelector('.editor.modified')===d.__reviewEditor;`), true, 'Accept keeps the current Monaco editor mounted');
     if (markerTop !== undefined) {
-      const updatedTop = await until(() => evaluate(markerPosition), 'Source line stays visible after Accept');
+      const updatedTop = await settledMarker('Source line stays visible after Accept');
       assert.ok(Math.abs(updatedTop - markerTop) <= 2, `Accept keeps the source line anchored (${markerTop} -> ${updatedTop})`);
     }
     await done('accept');
@@ -185,7 +210,7 @@ export async function verifyReviewWebview(runtime, port, edition) {
     await stage('navigation'); await click('#next');
     await until(() => evaluate(`return d.querySelector('#files')?.value==='02-added.ts';`), 'next file');
     await until(() => evaluate(`return d.querySelector('#diff')?.dataset.diffReady==='true';`), 'large added file diff');
-    await evaluate(`d.querySelector('.editor.modified .native-edit-context,.editor.modified textarea.inputarea').focus();return true;`);
+    await focusEditor();
     const findKey = { key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70, modifiers: process.platform === 'darwin' ? 4 : 2 };
     await call('Input.dispatchKeyEvent', { type: 'keyDown', ...findKey });
     await call('Input.dispatchKeyEvent', { type: 'keyUp', ...findKey });
@@ -238,7 +263,7 @@ export async function verifyReviewWebview(runtime, port, edition) {
     assert.match(await evaluate(`return d.querySelectorAll('.image-side')[1].textContent;`), /file deleted/); await done('saved-deleted-image');
     await stage('edit-file'); target = await findTarget('#accept-all-file');
     await until(() => evaluate(`return d.querySelector('#files')?.value==='01-source.ts'&&d.querySelector('#diff')?.dataset.diffReady==='true';`), 'Editable source in the review diff');
-    await evaluate(`d.querySelector('.editor.modified .native-edit-context,.editor.modified textarea.inputarea').focus();return true;`);
+    await focusEditor();
     await call('Input.insertText', { text: '/* saved review draft */' });
     await until(() => evaluate(`const save=d.querySelector('#save-edit');return !save.hidden&&!save.disabled;`), 'Typing in the Monaco diff exposes an unsaved draft');
     const saveKey = { key: 's', code: 'KeyS', windowsVirtualKeyCode: 83, modifiers: findKey.modifiers };

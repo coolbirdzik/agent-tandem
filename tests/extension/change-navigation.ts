@@ -117,7 +117,7 @@ export async function run() {
   for (let i = 0; i < 10; i++) {
     await vscode.commands.executeCommand('agentTandem.nextChange'); await delay();
     const state = api.changeNavigationState()!; assert.equal(state.total, 4); multiFiles.add(state.file);
-    console.log(`MULTI_FILE_POSITION ${JSON.stringify({ state, uri: vscode.window.activeTextEditor?.document.uri.toString(), line: vscode.window.activeTextEditor?.selection.active.line })}`);
+    console.log(`MULTI_FILE_POSITION ${JSON.stringify({ state, uri: vscode.window.activeTextEditor?.document.uri.toString(), line: vscode.window.activeTextEditor?.selection.active.line, focused: vscode.window.state.focused })}`);
   }
   assert.equal(multiFiles.size, 4, 'Native multi-file navigation reaches every file, including add/delete');
   const plain = await vscode.workspace.openTextDocument({ content: 'untouched\n' });
@@ -163,7 +163,9 @@ export async function run() {
   // Cards take over the editor wherever insets work, so the two styles never stack.
   await settings().update('blockActionsStyle', 'auto', vscode.ConfigurationTarget.Global);
   await openSingle(first, 0);
-  assert.equal((await codeLenses(lensEditor.document.uri)).length, 0, 'Card style replaces the lens row instead of adding to it');
+  // Marketplace builds have no editor insets, so they keep the lens row.
+  const cards = process.env.AGENT_TANDEM_NAV_EDITION !== 'marketplace';
+  assert.equal((await codeLenses(lensEditor.document.uri)).length, cards ? 0 : rendered.length, cards ? 'Card style replaces the lens row instead of adding to it' : 'Without insets, the automatic style keeps the lens row');
   if (!process.env.AGENT_TANDEM_NAV_VISUAL) await settings().update('blockActionsStyle', 'lens', vscode.ConfigurationTarget.Global);
   // Floating review actions decide one hunk, not the entire file.
   const firstBeforeAccept = api.viewState().review!.files.find(file => file.path === first)!.before;
@@ -242,8 +244,8 @@ export async function run() {
   assert.match(api.viewState().error!, /unsaved edits/);
   assert.ok(workspaceEditor.document.getText().startsWith('// my unsaved change'));
   await vscode.window.showTextDocument(workspaceEditor.document);
-  await vscode.commands.executeCommand('undo');
-  await waitFor(() => !workspaceEditor.document.isDirty, 'owned test edit undone');
+  await vscode.commands.executeCommand('workbench.action.files.revert');
+  await waitFor(() => !workspaceEditor.document.isDirty, 'owned test edit reverted');
   await openSingle(last, 21);
   const lastFile = captured.files.find(file => file.path === last)!;
   const report = { success: true, vscode: vscode.version, visited, multiFiles: [...multiFiles], last: { original: reviewSnapshotUri(lastFile.before, last).toString(), modified: reviewSnapshotUri(lastFile.after, last).toString() }, checks: ['Single-file clicks retain all four files', 'Next/Previous cross file boundaries and wrap', 'Added/deleted files and first-line hunks remain reachable', 'Rapid clicks serialize', 'Counter updates and hides in unrelated editors', 'Floating Accept/Revert decide only the selected hunk', 'Old previews and dirty workspace edits block hunk decisions', 'Every block renders an Accept/Reject/Next lens row that decides its own hunk'] };

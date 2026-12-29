@@ -6,6 +6,8 @@ import { ReviewStore } from '../../src/core/review';
 import { CheckpointStore } from '../../src/core/checkpoints';
 import type { ExtensionAPI } from '../../src/extension';
 export async function run() {
+  // Wait for startup first: it closes any open capture as an interrupted turn, including one this test has begun.
+  const api = await vscode.extensions.getExtension<ExtensionAPI>('agent-tandem-local.agent-tandem')!.activate();
   const project = vscode.workspace.workspaceFolders![0]!.uri.fsPath, storage = process.env.AGENT_TANDEM_CHECKPOINT_STORAGE!;
   const file = path.join(project, 'source.ts'), get = () => readFile(file, 'utf8');
   const reviews = new ReviewStore(path.join(storage, 'reviews')), checkpoints = new CheckpointStore(path.join(storage, 'checkpoints'));
@@ -23,7 +25,6 @@ export async function run() {
       const review = await reviews.finish(project, `r${turn}`); await reviews.accept({ project, revision: review.revision });
     }
   }
-  const api = await vscode.extensions.getExtension<ExtensionAPI>('agent-tandem-local.agent-tandem')!.activate();
   const index = await api.syncConversations(); assert.equal(index.errors.length, 0); assert.equal(index.conversations.length, 2);
   for (const provider of ['Codex', 'Claude']) {
     const conversation = index.conversations.find(row => row.provider === provider)!;
@@ -49,7 +50,9 @@ export async function run() {
     assert.equal(await get(), provider === 'Codex' ? 'after turn 2' : 'before first message', 'Preview does not write code');
     await assert.rejects(async () => vscode.commands.executeCommand('agentTandem.restoreCheckpoint', { project, id: saved[1]!.id, token: 'stale' }), /Preview this checkpoint again/);
     const document = await vscode.workspace.openTextDocument(file);
-    const edit = new vscode.WorkspaceEdit(); edit.insert(document.uri, new vscode.Position(0, 0), 'unsaved '); await vscode.workspace.applyEdit(edit);
+    // VS Code drops an edit made while it reloads the file that the previous restore wrote.
+    for (const end = Date.now() + 10_000, saved = await get(); document.getText() !== saved; await new Promise(resolve => setTimeout(resolve, 50))) assert.ok(Date.now() < end, 'The open editor reloads the restored file');
+    const edit = new vscode.WorkspaceEdit(); edit.insert(document.uri, new vscode.Position(0, 0), 'unsaved '); assert.ok(await vscode.workspace.applyEdit(edit));
     await assert.rejects(async () => vscode.commands.executeCommand('agentTandem.restoreCheckpoint', { project, id: saved[1]!.id, token: preview.token }), /unsaved edits/);
     await vscode.window.showTextDocument(document); await vscode.commands.executeCommand('workbench.action.files.revert');
     await restore(saved[1]!.id); assert.equal(await get(), 'after turn 1');

@@ -12,6 +12,7 @@ AgentTandem brings Claude Code and Codex into a VS Code GUI. Send requests from 
 
 - [Implementation plan](PLAN.md): MVP scope, product behavior, implementation order and completion criteria for each phase.
 - [Proposed architecture](ARCHITECTURE.md): provider integration, sessions, checkpoints, worktrees and applying changes.
+- [UI architecture](UI-ARCHITECTURE.md): atomic design layers, component rules, styles and VS Code webview requirements.
 - [VS Code API research](VSCODE-API-RESEARCH.md): diff APIs and clicking individual steps to inspect changes in the editor.
 - [Acceptance plan](ACCEPTANCE.md): required checks before releasing the MVP.
 
@@ -184,7 +185,7 @@ npm run sync:conversations
 npm run package
 ```
 
-`test:extension` runs real VS Code with isolated profiles/workspaces under `.test-runtime`; reports go to `artifacts/extension-test.json`. Override `VSCODE_EXECUTABLE_PATH` for another installation. Packaging creates `artifacts/agent-tandem-0.1.0.vsix`.
+`test:extension` runs real VS Code with isolated profiles/workspaces under `.test-runtime`; reports go to `artifacts/extension-test.json`. The VS Code host tests use the default VS Code installation on Windows and macOS, and download a copy when there is none; set `VSCODE_EXECUTABLE_PATH` for another installation. Give a test workspace its own Git repository when the test captures changes, because this checkout ignores `.test-runtime`. Packaging creates `artifacts/agent-tandem-0.1.0.vsix`.
 
 `test:usage:local` reads real local Codex/Claude history without inference, exporting daily/provider/model totals to `artifacts/usage-local.json`. `test:settings:host` verifies Dashboard in real VS Code with isolated fixture history/profile: tab creation/reuse, both providers' totals, deduplication and preferences; report: `artifacts/settings-host.json`.
 

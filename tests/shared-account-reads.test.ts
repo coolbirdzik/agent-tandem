@@ -58,7 +58,8 @@ describe('Sharing account reads between windows', () => {
     await first.publish('cli:Claude', status(8, Date.now() - 20000));
     const recent = vi.fn(async () => status(9));
     expect((await second.read('cli:Claude', recent, 'recent')).quota!.windows[0]!.usedPercent).toBe(9); expect(recent).toHaveBeenCalledOnce();
-    const forced = vi.fn(async () => status(10));
+    // Within the same millisecond this would not count as newer than the reading above.
+    const forced = vi.fn(async () => status(10, Date.now() + 1));
     await second.read('cli:Claude', forced, 'none'); expect(forced).toHaveBeenCalledOnce();
     await first.publish('cli:Claude', status(2, Date.now() - 60000));
     await first.publish('cli:Claude', { ...status(1), quotaCached: true });

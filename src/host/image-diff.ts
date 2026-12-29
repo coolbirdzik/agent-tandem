@@ -1,4 +1,4 @@
-import { shortcutAttributes, shortcuts } from '../ui/keyboard-shortcuts';
+import { shortcutAttributes, shortcuts } from '../ui/foundation/keyboard-shortcuts';
 import * as vscode from 'vscode';
 import { webviewResource } from './webview-resource';
 import { randomBytes } from 'node:crypto';

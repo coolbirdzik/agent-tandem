@@ -31,7 +31,7 @@ const read = (uri: vscode.Uri) => vscode.workspace.fs.readFile(uri).then(value =
 export async function run() {
   const api = await vscode.extensions.getExtension<ExtensionAPI>(process.env.AGENT_TANDEM_EXTENSION_ID || 'agent-tandem-local.agent-tandem')!.activate();
   const project = vscode.workspace.workspaceFolders![0]!.uri.fsPath, file = (name: string) => vscode.Uri.file(path.join(project, name));
-  await git(project, 'init', '-q'); await git(project, 'config', 'user.email', 'test@example.test'); await git(project, 'config', 'user.name', 'Test');
+  await git(project, 'config', 'user.email', 'test@example.test'); await git(project, 'config', 'user.name', 'Test');
   for (const [name, text] of [['a.png', 'a-head'], ['b.png', 'b-head'], ['note.txt', 'note']] as const) await writeFile(path.join(project, name), name.endsWith('.png') ? bytes(text) : text);
   await git(project, 'add', '.'); await git(project, 'commit', '-qm', 'initial');
   await writeFile(path.join(project, 'a.png'), bytes('a-work'));
@@ -68,16 +68,17 @@ export async function run() {
 
   // Git's own Open Changes (a Source Control click) and a restored staged diff are redirected to the image view.
   const activeImage = (name: string) => { const active = vscode.window.tabGroups.activeTabGroup.activeTab; return active?.input instanceof vscode.TabInputWebview && active.label.startsWith(name) ? active : undefined; };
-  const textDiffs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(item => item.input instanceof vscode.TabInputTextDiff);
+  // VS Code versions differ: Git image diffs are text diff tabs or, more recently, tabs without a known input.
+  const gitDiffs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(item => item.input instanceof vscode.TabInputTextDiff || item.input === undefined);
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   await vscode.commands.executeCommand('git.openChange', file('a.png'));
   await waitFor(() => activeImage('a.png'), 'Source Control Open Changes redirects to the image view');
-  await waitFor(() => !textDiffs().length, 'Git text diff tab is closed');
+  await waitFor(() => !gitDiffs().length, 'Git diff tab is closed');
   assert.deepEqual(api.changeNavigationState(), { file: 'a.png', index: 1, total: 2 });
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   await vscode.commands.executeCommand('vscode.diff', gitApi.toGitUri(file('b.png'), 'HEAD'), gitApi.toGitUri(file('b.png'), ''), 'b.png (Index)');
   await waitFor(() => activeImage('b.png'), 'staged Git image diff redirects to the image view');
-  await waitFor(() => !textDiffs().length, 'staged Git text diff tab is closed');
+  await waitFor(() => !gitDiffs().length, 'staged Git diff tab is closed');
   assert.deepEqual(api.changeNavigationState(), { file: 'b.png', index: 1, total: 1 });
   await new Promise(resolve => setTimeout(resolve, 1500));
   assert.equal(await selectionErrors(), 0, "redirected Git image diffs do not reach VS Code's failing binary image diff");

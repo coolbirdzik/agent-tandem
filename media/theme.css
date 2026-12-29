@@ -60,8 +60,11 @@ input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 /* The same inset and label gap apply to leading, trailing and paired icons. Row controls keep their own layout. */
 button:has(> :is(.codicon, svg, img)):where(:not(.icon-button, .send-button, .date-field-button, .conversation-link, .conversation-change-heading, .cli-entry-heading, .conversation-accordion-heading, .account-summary, .message-toggle, .review-toggle)) { column-gap: var(--tandem-button-icon-gap); padding-inline: var(--tandem-button-icon-padding); }
 body.vscode-light, body.vscode-high-contrast-light { color-scheme: light; }
-body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
+/* VS Code also adds vscode-high-contrast to high contrast light themes, so exclude them from dark rules. */
+body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) { color-scheme: dark; }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+/* VS Code sets this class from its own Reduce Motion setting, which can be on while the system preference is off. */
+body.vscode-reduce-motion, body.vscode-reduce-motion *, body.vscode-reduce-motion *::before, body.vscode-reduce-motion *::after { animation: none !important; transition: none !important; }
 @media (forced-colors: active) {
   :root { --tandem-line: CanvasText; --tandem-control: Canvas; --tandem-hover: Highlight; --tandem-selection-background: Highlight; --tandem-selection-foreground: HighlightText; }
   .tandem-segments > button:is([aria-pressed=true], [aria-selected=true]) { forced-color-adjust: none; }

@@ -25,9 +25,10 @@ For changes you want to test in your existing VS Code installation, `npm run dev
 | `src/core/` | Snapshots, review decisions, checkpoints, queues, storage and usage records |
 | `src/providers/` | Native CLI processes, conversation discovery, models, permissions and account evidence |
 | `src/host/` | Native diff integration, navigation, review controls and webview HTML |
-| `src/webview.ts`, `src/ui/`, `media/panel.css` | Chat, history and review interface |
-| `src/settings.ts`, `media/settings.css` | Usage dashboard, preferences and storage interface |
-| `tests/`, `tests/extension/` | Unit/regression tests and real VS Code host scenarios |
+| `src/ui/` | Shared webview components in atomic design layers ([UI architecture](docs/UI-ARCHITECTURE.md)) |
+| `src/webview.ts`, `src/panel/`, `media/panel.css` | Chat, history and review interface |
+| `src/settings.ts`, `src/settings/`, `media/settings.css` | Usage dashboard, preferences and storage interface |
+| `tests/`, `tests/ui/`, `tests/extension/` | Unit/regression tests, component tests and real VS Code host scenarios |
 | `scripts/`, `docs/` | Build/test tools, UI previews and implementation references |
 
 ## Check your change
