@@ -10,8 +10,8 @@ import { el, shared } from './context';
 import { costLabel, percent, providerName } from './labels';
 import { renderUsage } from './usage';
 
-const collapsedPeriods = new Set<string>();
-let periodsCollapsed = false;
+const periodOverrides = new Map<string, boolean>();
+let allPeriodsExpanded: boolean | undefined;
 type UsageResult = ReturnType<typeof usageBreakdown>;
 type ModelRow = UsageResult['models'][number];
 /** Colors follow the model across filters; models beyond the palette share Other. */
@@ -28,6 +28,19 @@ export function modelStack(models: ModelRow[]) {
   return stack;
 }
 function swatch(key: string) { const value = node('i', undefined, 'model-swatch'); value.style.background = modelColor(key); value.setAttribute('aria-hidden', 'true'); return value; }
+/** One period has no timeline to draw, so its models become labelled bars instead of a lone column. */
+export function modelBars(models: ModelRow[], total: number) {
+  const named = models.filter(row => modelSlot(row.key) >= 0), other = models.filter(row => modelSlot(row.key) < 0);
+  const rows = named.map(row => ({ key: row.key, icon: providerIcon(row.provider), name: row.model, tokens: row.totals.total, cost: costLabel(row.cost), title: modelLines([row]) }));
+  if (other.length) rows.push({ key: '', icon: node('span'), name: `${other.length} other ${other.length === 1 ? 'model' : 'models'}`, tokens: other.reduce((sum, row) => sum + row.totals.total, 0), cost: '', title: modelLines(other) });
+  rows.sort((a, b) => b.tokens - a.tokens);
+  return rows.map(row => {
+    const line = node('div', undefined, 'model-bar'), track = node('div', undefined, 'model-bar-track'), fill = node('span'); line.title = row.title;
+    fill.style.width = `${row.tokens / Math.max(1, rows[0]!.tokens) * 100}%`; fill.style.background = modelColor(row.key); track.append(fill);
+    const name = node('div', undefined, 'model-label'); name.append(row.icon, node('span', row.name));
+    line.append(name, track, node('strong', compact(row.tokens)), node('span', `${total ? Math.round(row.tokens / total * 100) : 0}%`, 'muted'), node('span', row.cost, 'muted')); return line;
+  });
+}
 export function renderModelLegend(models: ModelRow[], total: number) {
   const root = el('chart-legend'); root.replaceChildren();
   const share = (value: number) => total ? `${Math.round(value / total * 100)}%` : '0%';
@@ -41,7 +54,8 @@ export function renderModelLegend(models: ModelRow[], total: number) {
     item.append(swatch(''), node('span', `${other.length} other ${other.length === 1 ? 'model' : 'models'}`), node('small', share(other.reduce((sum, row) => sum + row.totals.total, 0)))); root.append(item);
   }
 }
-const periodExpanded = (key: string) => periodsCollapsed ? collapsedPeriods.has(key) : !collapsedPeriods.has(key);
+/** Several periods start as one line each; a single period opens straight to its models. */
+const periodExpanded = (key: string, count: number) => periodOverrides.get(key) ?? allPeriodsExpanded ?? count === 1;
 /** Quota windows the breakdown can convert tokens to, per provider. A provider without an entry has no trustworthy rate. */
 export type QuotaRates = Map<UsageProvider, QuotaTrend[]>;
 const quotaShare = (value: number) => value > 0 && value < 0.05 ? '<0.1%' : percent(value);
@@ -68,25 +82,30 @@ function quotaCell(models: ModelRow[], rates: QuotaRates, label: QuotaCycleWindo
 export function renderPeriods(periods: UsageResult['periods'], rates: QuotaRates, window: QuotaCycleWindow | undefined) {
   const quotaLabel = quotaColumn(rates, window);
   const root = el('period-breakdown'); root.replaceChildren();
-  const toggleAll = el('period-toggle-all'); toggleAll.textContent = periodsCollapsed ? 'Expand all' : 'Collapse all'; toggleAll.hidden = !periods.length;
+  const toggleAll = el('period-toggle-all'), expandAll = !periods.every(period => periodExpanded(period.key, periods.length));
+  toggleAll.textContent = expandAll ? 'Expand all' : 'Collapse all'; toggleAll.hidden = periods.length < 2;
+  toggleAll.onclick = () => { allPeriodsExpanded = expandAll; periodOverrides.clear(); renderUsage(); };
   if (!periods.length) { root.append(node('p', 'No recorded usage matches these filters.', 'empty')); return; }
   const table = node('table', undefined, 'period-table'), head = node('thead'), heading = node('tr'), body = node('tbody');
-  ['Period / model', 'Model mix', 'Input', 'Output', 'Cache read', 'Cache write', 'Total', 'Requests', 'API USD', `${quotaLabel} quota (est.)`].forEach((text, index) => { const cell = node('th', text, index >= 2 ? 'numeric' : ''); cell.scope = 'col'; heading.append(cell); });
+  // Codex and Gemini never report cache writes, so the column appears only when it has something to say.
+  const cacheWrites = periods.some(period => period.totals.cacheWrite > 0);
+  ['Period / model', 'Model mix', 'Total', 'Input', 'Output', 'Cache read', ...(cacheWrites ? ['Cache write'] : []), 'Requests', 'API USD', `${quotaLabel} quota (est.)`].forEach((text, index) => { const cell = node('th', text, index >= 2 ? 'numeric' : ''); cell.scope = 'col'; heading.append(cell); });
   head.append(heading);
   const numbers = (line: HTMLElement, totals: TokenTotals, cost: ApiCost, models: ModelRow[]) => {
-    for (const [value, total] of [[totals.input], [totals.output], [totals.cacheRead], [totals.cacheWrite], [totals.total, true], [totals.requests]] as Array<[number, boolean?]>) {
+    for (const [value, total] of [[totals.total, true], [totals.input], [totals.output], [totals.cacheRead], ...(cacheWrites ? [[totals.cacheWrite]] : []), [totals.requests]] as Array<[number, boolean?]>) {
       const cell = node('td', compact(value), `numeric${total ? ' total-cell' : ''}`); cell.title = number(value); line.append(cell);
     }
-    line.append(node('td', costLabel(cost), 'numeric'), quotaCell(models, rates, quotaLabel));
+    const usd = node('td', costLabel(cost), 'numeric'); usd.title = `${cost.usd.toFixed(6)} USD`;
+    line.append(usd, quotaCell(models, rates, quotaLabel));
   };
   for (const [index, period] of periods.entries()) {
-    const expanded = periodExpanded(period.key), line = node('tr', undefined, 'period-row'), name = node('td', undefined, 'period-name');
+    const expanded = periodExpanded(period.key, periods.length), line = node('tr', undefined, 'period-row'), name = node('td', undefined, 'period-name');
     const toggle = node('button', undefined, 'period-toggle'); toggle.setAttribute('aria-expanded', String(expanded));
     const chevron = node('span', undefined, `codicon codicon-chevron-${expanded ? 'down' : 'right'}`); chevron.setAttribute('aria-hidden', 'true');
     toggle.append(chevron, node('span', period.key), node('small', `${period.models.length} ${period.models.length === 1 ? 'model' : 'models'}`, 'muted'));
     line.onclick = () => {
       const restoreFocus = document.activeElement === toggle;
-      if (collapsedPeriods.has(period.key)) collapsedPeriods.delete(period.key); else collapsedPeriods.add(period.key);
+      periodOverrides.set(period.key, !expanded);
       renderUsage();
       if (restoreFocus) root.querySelectorAll<HTMLButtonElement>('.period-toggle')[index]?.focus({ preventScroll: true });
     };
@@ -103,9 +122,4 @@ export function renderPeriods(periods: UsageResult['periods'], rates: QuotaRates
     }
   }
   table.append(head, body); root.append(table);
-}
-
-/** Attach this section's controls. The page calls it once at startup. */
-export function bindUsageModels() {
-  el('period-toggle-all').onclick = () => { periodsCollapsed = !periodsCollapsed; collapsedPeriods.clear(); renderUsage(); };
 }

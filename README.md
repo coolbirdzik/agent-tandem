@@ -84,11 +84,11 @@ Run **AgentTandem: Open Dashboard**, or use **Open Dashboard** in the sidebar to
 
 - **Filter bar & navigation** — flat single-row toolbar with primary date chips (**Today**, **Week**, **Month**, **All**), a grouped **More** picker (**Custom**, **5h cycle**, **Weekly cycle**), searchable **Account** and **Model** comboboxes grouped by platform (**Codex**, **Claude Code**, **Gemini**), grouping by day, week or month, and an auto-hiding **Reset** button. A centered floating bottom pill dock (with a compact icon-only toggle) switches between Dashboard, Accounts, Preferences, Storage, and CLIs.
 - **Summary** — tokens, API-equivalent cost, quota and **Unknown account** tokens for the current selection, with **Assign** when some history has no account.
-- **Tabs** — **Overview** (activity chart and account cards), **Quota** (current quota, burn-down and tokens per 1% quota), **Conversations**, and **Details** (API activity, token totals and cost, period and account tables, history assignment and data notes).
+- **Tabs** — **Overview** (activity chart and accounts), **Quota** (current quota, burn-down and tokens per 1% quota), **Conversations**, and **Details** (token totals and cost, period and account tables, API activity, history assignment and data notes).
 
 ![Dashboard with date chips, the summary strip, tabs, today's activity and account cards](media/screenshots/dashboard.png)
 
-**View usage** on an account card filters the whole dashboard to that account. Choose **All accounts** in the toolbar account picker to return to all accounts.
+Click an account in **Overview** to filter the whole dashboard to it. Choose **All accounts** in the toolbar account picker to return to all accounts.
 
 ![Account detail for a fictional Codex Personal profile with the toolbar account picker and its activity](media/screenshots/account-detail.png)
 
@@ -108,7 +108,7 @@ Cycles are known only from quota AgentTandem has read, so cycles from before it 
 
 ### Token details
 
-**Details** shows API token activity (lifetime tokens, peak day, longest turn and streaks), Local input/output/cache totals, the API-equivalent cost split, the period breakdown by model and usage by account.
+**Details** shows Local input/output/cache totals with the API-equivalent cost of each, the period breakdown by model, usage by account and API token activity (lifetime tokens, peak day, longest turn and streaks). With several periods in the range, click one to see its models or use **Expand all**. Hover a cost for the exact USD amount.
 
 ![Details tab with separate API activity, local input/output/cache totals, the cost split and the daily breakdown by model](media/screenshots/token-dashboard.png)
 
@@ -118,15 +118,15 @@ Account attribution preserves native per-response and per-turn evidence across a
 
 ### Quota burn-down
 
-On the **Quota** tab, each quota window (Codex, Claude Code, and Gemini / Antigravity) gets a card plotting **remaining quota** in the current reset cycle against an **even pace** to reset, plus a **projection** from the recent burn rate. The card says whether the window is **On track** (and how much will be left at reset) or **Runs out ≈ time · before reset**, with even-pace, per-cycle and last-hour rates.
+On the **Quota** tab, each quota window (Codex, Claude Code, and Gemini / Antigravity) gets a card plotting **remaining quota** in the current reset cycle against an **even pace** to reset, plus a **projection** from the recent burn rate. The card says whether the window is **On track** (and how much will be left at reset) or **Runs out ≈ time · before reset**, with the last-hour rate. Hover it for the even-pace and per-cycle rates.
 
 ![Quota burn-down cards for Codex and Claude Code 5h and 7d windows with remaining, even-pace and projection lines](media/screenshots/quota-burn-down.png)
 
 ### Tokens per 1% quota
 
-Each provider has separate **5h** and **Weekly** windows. Every window starts with four figures side by side: the **tokens per 1%** rate (with its source, cycle count and change against earlier cycles), the **estimated full cycle**, the **tokens left** in this cycle and the current cycle's quota interval. The full cycle is approximately how many tokens a full reset cycle represents: recorded tokens ÷ quota percentage points used × 100. It uses the current cycle's recorded ratio when available, or the weighted average of recorded cycles, with the basis shown below the estimate.
+Each provider has separate **5h** and **Weekly** windows. Every window shows three figures side by side: **Tokens per 1%** (with its source, cycle count and change against earlier cycles), the estimated **Full cycle** and what is **Left in this cycle**. The full cycle is approximately how many tokens a full reset cycle represents: recorded tokens ÷ quota percentage points used × 100. It uses the current cycle's recorded ratio when available, or the weighted average of recorded cycles, with the basis shown below the estimate.
 
-The interval figure shows the quota readings and their recorded tokens, such as **100% → 75% remaining: 804,531 tokens**. Recording that starts partway through a cycle shows that actual interval, such as **84% → 82%**. Older API records without a saved starting reading show **Start unknown**.
+Open **Cycle history** for the current cycle's quota readings, the charts, every recorded cycle and the calculation. The interval shows the quota readings and their recorded tokens, such as **100% → 75% remaining: 804,531 tokens**. Recording that starts partway through a cycle shows that actual interval, such as **84% → 82%**. Older API records without a saved starting reading show **Start unknown**.
 
 ![Codex 5h and Weekly figures in columns, with a token-per-percent line chart and a table of every cycle aligned under it](media/screenshots/tokens-per-quota.png)
 
@@ -212,7 +212,8 @@ The **Extension data** tab lists each kind of data AgentTandem keeps with its si
 - **Review snapshots** are **cleaned automatically**. Snapshots and blobs that no tracking baseline, pending change, Undo, active capture or restore point refers to, for example after you accept changes, are removed once they are at least an hour old. A pass runs shortly after VS Code starts, every few hours and after you accept or revert, never during an agent turn or other storage work, and holds the storage lock only briefly. The first run can free a lot of space, so it shows one notification with the amount and a **Turn off auto-clean** button. Switch it off with **Clean automatically** here or `agentTandem.autoCleanReviewData`; **Clean now** runs it once, and **Preview unused files…** lists them first (the preview includes files from ten minutes old, the automatic pass only those over an hour).
 - **Restore points** follow a rolling **Size limit** for AgentTandem's data folder, 5 GB by default (`agentTandem.storageLimitGB`, 0 turns it off). Above it, unused review snapshots and then the oldest restore points are removed, oldest first, until the data is back to about 90% of the limit. Pending changes, tracking baselines, the last restore backup, token usage history, accounts and attachments are never removed to meet it. Codex and Claude Code chats are not counted.
 - **Token usage history** is never deleted automatically. **Compress** shrinks the saved token counts without changing them (each compressed file is read back and compared before the original is removed), and **Delete kept history…** removes the counts of conversations whose transcripts are gone, after asking. Counts kept only because their chat was deleted are the sole copy.
-- **Chat attachments** and **Accounts and other data** are always kept.
+- **CLI cache & tools** shows how much each saved account uses. Open **Manage CLI data** and choose individual items or **Select caches** for plugin and model catalogs and temporary plugin downloads at least 24 hours old. The CLI can download catalogs again. Deleted skills at least seven days old can be selected separately for permanent removal. **Clear selected…** shows the file count, sizes and accounts before asking for confirmation. Changed groups are skipped and **Freed so far** counts only files actually removed. Installed plugins, active skills, sign-ins and your default CLI folders stay untouched.
+- **Chat attachments** and **Accounts and other data** are always kept. Account backups and temporary sign-in copies appear separately under **Accounts and other data** when present.
 
 The **Restore history** tab filters saved restore history by project/type; select entries and **Review deletion** before removing them.
 

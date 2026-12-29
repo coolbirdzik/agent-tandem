@@ -8,8 +8,9 @@ import { usageAccount, UNKNOWN_ACCOUNT } from '../src/core/usage-account';
 import { codexTokenActivity } from '../src/core/api-token-activity';
 import { quotaMeters, type QuotaObservation } from '../src/core/quota-estimate';
 const getState = vi.fn(), setState = vi.fn();
-const postMessage = vi.fn(), listeners: [string, EventListenerOrEventListenerObject, boolean | AddEventListenerOptions | undefined][] = [];
+const postMessage = vi.fn();
 const resources = { script: '/settings.js', style: '/settings.css', icons: '/codicon.css', claude: '/claude.svg', codex: '/codex.svg', cspSource: 'https://test.invalid', nonce: 'nonce' };
+const markup = settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
 const row = (day: string, provider: 'Codex' | 'Claude', model: string, total: number): UsageDay => ({ ...emptyTotals(), day, provider, model, input: total - 20, output: 20, cacheRead: 100, total, requests: 1 });
 const value: UsageDashboardState = { status: 'ready', preferences: { showQuotaInStatusBar: true, grouping: 'day' }, data: {
   days: [row('2026-09-30', 'Codex', 'codex-model', 200), row('2026-10-01', 'Claude', 'claude-model', 400), row('2026-10-09', 'Codex', 'codex-model', 600)],
@@ -24,15 +25,47 @@ function pickScope(value: string) {
   [...document.querySelectorAll<HTMLElement>('#filter-scope-options [role=option]')].find(option => option.dataset.value === value)!.click();
 }
 function choose(id: string, value: string) { const element = document.getElementById(id) as HTMLSelectElement; element.value = value; element.dispatchEvent(new Event('change')); }
-beforeEach(async () => {
-  vi.resetModules(); postMessage.mockClear(); getState.mockReset(); setState.mockReset();
-  document.write(settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, ''));
-  vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage, getState, setState }));
-  const add = window.addEventListener.bind(window);
-  vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => { if (['message', 'scroll', 'resize', 'click', 'focusin'].includes(type)) listeners.push([type, listener, options]); add(type, listener, options); });
+function trackListeners(target: EventTarget) {
+  const add = vi.spyOn(target, 'addEventListener');
+  return () => {
+    for (const [type, listener, options] of add.mock.calls) target.removeEventListener(type, listener, options);
+    add.mockRestore();
+  };
+}
+let disposeSettings: (() => void) | undefined;
+async function mountSettings() {
+  disposeSettings?.();
+  document.write(markup);
+  const removeWindowListeners = trackListeners(window);
+  const removeDocumentListeners = trackListeners(document);
+  const observe = vi.spyOn(window.MutationObserver.prototype, 'observe');
+  const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
+  const startInterval = vi.spyOn(globalThis, 'setInterval');
+  // Each import creates a webview, but Vitest reuses the document and window for the whole file.
+  disposeSettings = () => {
+    removeWindowListeners();
+    removeDocumentListeners();
+    for (const observer of new Set(observe.mock.contexts)) {
+      if (observer instanceof window.MutationObserver) observer.disconnect();
+    }
+    for (const result of requestFrame.mock.results) if (result.type === 'return') window.cancelAnimationFrame(result.value);
+    for (const result of startInterval.mock.results) if (result.type === 'return') clearInterval(result.value);
+    observe.mockRestore();
+    requestFrame.mockRestore();
+    startInterval.mockRestore();
+  };
+  vi.resetModules();
   await import('../src/settings.js');
+}
+beforeEach(async () => {
+  postMessage.mockClear(); getState.mockReset(); setState.mockReset();
+  vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage, getState, setState }));
+  await mountSettings();
 });
-afterEach(() => { for (const [type, listener, options] of listeners.splice(0)) window.removeEventListener(type, listener, options); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
+afterEach(() => {
+  disposeSettings?.(); disposeSettings = undefined;
+  vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren();
+});
 describe('Settings usage dashboard', () => {
   it('collapses navigation with accessible names and hover titles, and keeps page actions working', () => {
     render();
@@ -332,11 +365,8 @@ describe('Settings usage dashboard', () => {
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ action: 'remove', provider: 'Claude', id: 'cl' }) });
   });
   it('restores a collapsed sidebar when the webview is recreated', async () => {
-    for (const [type, listener, options] of listeners.splice(0)) window.removeEventListener(type, listener, options);
-    document.write(settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, ''));
     getState.mockReturnValue({ sidebarCollapsed: true });
-    vi.resetModules();
-    await import('../src/settings.js');
+    await mountSettings();
     expect(document.body.dataset.sidebarCollapsed).toBe('true');
     expect(document.querySelector('#sidebar-toggle')!.getAttribute('aria-expanded')).toBe('false');
     expect(document.querySelector<HTMLButtonElement>('[data-page="preferences"]')!.title).toBe('Preferences');
@@ -610,6 +640,38 @@ describe('Settings usage dashboard', () => {
     expect(row('review').textContent).toContain('Automatic cleanup off');
     expect(document.querySelector<HTMLButtonElement>('#token-compress')!.disabled).toBe(true);
     expect(document.querySelector('#token-purge')).toBeNull();
+  });
+  it('chooses CLI caches by profile, keeps trash opt-in and drops stale selections', () => {
+    const profile = { id: 'personal', provider: 'Claude' as const, label: 'Personal', createdAt: 1 };
+    const catalog = { profileId: profile.id, kind: 'modelCatalog' as const, label: 'Model catalog', bytes: 1024, files: 1, available: 1024, availableFiles: 1, key: 'cache' };
+    const storage = { status: 'ready' as const, root: 'test', categories: [
+      { label: 'CLI cache & tools', bytes: 4096, files: 4 }, { label: 'Account staging', bytes: 1024, files: 1 },
+    ], cliData: [catalog,
+      { ...catalog, kind: 'trash' as const, label: 'Deleted skills', key: 'trash', bytes: 2048, files: 2 },
+      { ...catalog, profileId: 'other', kind: 'plugins' as const, label: 'Installed plugins', key: undefined, available: 0, availableFiles: 0 },
+    ] };
+    const dashboard = { ...value, managedAccounts: [profile], storage };
+    render(dashboard);
+    const panel = () => document.querySelector<HTMLDetailsElement>('#cli-storage')!;
+    const clear = () => document.querySelector<HTMLButtonElement>('#cli-cache-clear')!;
+    panel().open = true;
+    expect(panel().textContent).toContain('Claude Code · Personal');
+    expect(panel().textContent).toContain('Installed plugins');
+    expect(panel().querySelectorAll('input')).toHaveLength(2);
+    expect(clear().disabled).toBe(true);
+    document.querySelector<HTMLButtonElement>('#cli-cache-select')!.click();
+    clear().click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'clearCliCaches', value: { keys: ['cache'] } });
+    render({ ...dashboard, accountsRefreshing: true });
+    expect(panel().open).toBe(true); expect(clear().disabled).toBe(true);
+    render(dashboard);
+    panel().querySelector<HTMLInputElement>('input[value=trash]')!.click();
+    clear().click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'clearCliCaches', value: { keys: ['trash', 'cache'] } });
+    render({ ...dashboard, storage: { ...storage, cliData: [{ ...catalog, key: 'changed' }], cliResult: { bytes: 1024, removed: 1, skipped: 1, failed: 0 } } });
+    expect(clear().disabled).toBe(true);
+    expect(document.querySelector('[data-policy=cli]')!.textContent).toContain('1 kept because the selection changed');
+    expect(document.querySelector('[data-policy=other]')!.textContent).toContain('Account staging');
   });
   it('shows storage errors and Refresh on the Restore history tab, and says when automatic cleanup is blocked', () => {
     render({ ...value, storage: { status: 'error', root: 'root', error: 'Saved history changed. Preview deletion again.' } });
@@ -1323,7 +1385,7 @@ describe('Settings usage dashboard', () => {
     render({ ...value, data: { ...value.data!, updatedAt: now, recent }, accounts: { Codex: account }, quotaHistory: [sample] });
     const root = document.getElementById('quota-estimates')!;
     expect(root.textContent).toContain('Device estimate · 2 cycles');
-    expect(root.textContent).toContain('Includes history without native turn identity');
+    expect(root.querySelector('.quota-estimate-source')!.getAttribute('title')).toContain('Local history includes unknown, inferred');
     expect(root.querySelector('.quota-local-warning')?.textContent).toContain('used only on this device');
     expect(root.querySelector('.quota-estimate-value')!.getAttribute('title')).toBe('37,500 tokens per percentage point');
     expect(root.querySelector('.quota-cycle-capacity')?.getAttribute('data-basis')).toBe('current');
@@ -1335,7 +1397,7 @@ describe('Settings usage dashboard', () => {
     expect(latestCell(root, 'capacity').getAttribute('title')).toBe('5,000,000'); expect(latestCell(root, 'change').textContent).toBe('+100%');
     expect(root.querySelector('.quota-calculation')?.textContent).toContain('1,500,000 recorded tokens ÷ 40 quota percentage points');
     expect(latestCell(root, 'start').getAttribute('title')).toContain(new Date(now).toLocaleString());
-    expect(root.querySelector('.quota-stats')!.children).toHaveLength(4);
+    expect(root.querySelector('.quota-stats')!.children).toHaveLength(3);
     expect(recent[0]).not.toHaveProperty('accountId');
     expect(document.querySelector('.quota-estimate-note details[open]')).toBeNull();
     expect(document.querySelector('.quota-estimate-note')?.tagName).toBe('DETAILS');
@@ -1464,7 +1526,7 @@ describe('Settings usage dashboard', () => {
     expect([...document.querySelectorAll('.quota-chart-axis span')].map(label => label.textContent)).toEqual(['0%', '100% remaining']);
     expect(document.querySelector<HTMLElement>('.quota-interval-remaining')?.style.width).toBe('60%');
     expect(document.querySelector<HTMLElement>('.quota-interval-delta')?.style.width).toBe('10%');
-    expect(document.querySelector('#quota-estimates')?.textContent).toMatch(/≈ 6[kK] tokens left/);
+    expect(document.querySelector('#quota-estimates')?.textContent).toMatch(/Left in this cycle≈ 6[kK]/);
   });
   it('shows persisted API baseline progress and then the API ratio without local attribution', () => {
     const now = Date.parse('2026-10-13T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -1488,8 +1550,8 @@ describe('Settings usage dashboard', () => {
     expect(latestCell(root, 'tokens').textContent).toBe('200,000');
     expect(latestCell(root, 'used').textContent).toBe('2');
     expect(latestCell(root, 'rate').getAttribute('title')).toBe('200,000 tokens ÷ 2 percentage points');
-    expect(root.textContent).toContain('8.2M tokens left');
-    expect(root.querySelector('.quota-cycle-capacity')?.textContent).toContain('≈ 10M tokens / cycle');
+    expect(root.textContent).toContain('Left in this cycle≈ 8.2M');
+    expect(root.querySelector('.quota-cycle-capacity')?.textContent).toContain('Full cycle≈ 10M');
     expect(root.querySelector('.quota-cycle-capacity')?.getAttribute('data-basis')).toBe('current');
     const before = root.textContent; choose('filter-provider', 'Claude'); expect(root.textContent).toBe(before);
   });
@@ -1673,7 +1735,7 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector<HTMLInputElement>('.storage-history-row input')!.disabled).toBe(true);
   });
   it('keeps history rows on quota/status updates and rebuilds them after a usage refresh', () => {
-    render(); choose('filter-range', 'all');
+    render(); choose('filter-range', 'all'); document.getElementById('period-toggle-all')!.click();
     const row = document.querySelector('#period-breakdown tr.model-row')!;
     expect(row).toBeTruthy();
     render({ ...value, accounts: { Claude: { ...value.accounts!.Claude!, status: 'loading' } } });
@@ -1740,7 +1802,7 @@ describe('Settings usage dashboard', () => {
     expect([...api.querySelectorAll('strong')].map(node => node.getAttribute('title'))).toContain('9,000,000');
     expect(api.textContent).toContain('Not reported by API'); expect(api.textContent).toContain('Current streak0');
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('1,200');
-    expect(document.querySelector('#api-cost-caption')!.textContent).toContain('Local tokens × API prices');
+    expect(document.querySelector('#totals [data-cost=total]')!.getAttribute('title')).toContain('Local tokens × API prices');
     choose('filter-model', 'codex-model');
     expect(api.textContent).toContain('Model filter: Local only');
     expect(api.querySelector('strong')?.getAttribute('title')).toBe('700,000');
@@ -1811,7 +1873,7 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('200');
     expect(document.querySelector('#period-breakdown')!.textContent).toContain('one-model');
     expect(document.querySelector('#period-breakdown')!.textContent).not.toContain('two-model');
-    expect(document.querySelector('#chart-legend')!.textContent).toContain('one-model');
+    expect(document.querySelector('#usage-chart')!.textContent).toContain('one-model');
     expect(document.querySelectorAll('#account-breakdown tbody tr')).toHaveLength(1);
     expect(document.querySelector('#quota-estimates')!.textContent).not.toBe(quotaBefore);
     expect(document.querySelector('#quota-estimates')!.textContent).toContain('one@test.invalid');
@@ -1840,7 +1902,7 @@ describe('Settings usage dashboard', () => {
   it('shows skeletons before data arrives, preserves data during refresh and clears loading on an error', () => {
     const dashboard = document.getElementById('dashboard')!;
     expect(dashboard.getAttribute('aria-busy')).toBe('true');
-    expect(document.querySelectorAll('#totals .skeleton-value')).toHaveLength(4);
+    expect(document.querySelectorAll('#totals .skeleton-value')).toHaveLength(5);
     expect(document.querySelector('#totals strong')).toBeNull();
     expect(document.querySelectorAll('#usage-chart .skeleton-bar')).toHaveLength(9);
     expect(document.querySelector('#accounts .skeleton')).not.toBeNull();
@@ -1866,18 +1928,18 @@ describe('Settings usage dashboard', () => {
     render({ ...value, data: { ...value.data!, updatedAt: now, days: [codex, claude], recent: [{ timestamp: now - 3600000, provider: 'Codex', accountId: usageAccount('Codex', { signedIn: true, email: 'codex@test.invalid', method: 'ChatGPT' })!.id, total: codex.total }] }, accounts: {
       Codex: { status: 'ready', account: { signedIn: true, email: 'codex@test.invalid', method: 'ChatGPT' }, updatedAt: now, quota: { status: 'available', windows: [{ id: '5h', label: '5h', usedPercent: 25, resetsAt: now + 3600000 }] } },
     } });
-    expect(document.querySelector('#api-cost-total')!.getAttribute('title')).toBe('4.965000 USD for priced token usage');
-    expect(document.querySelector('#api-cost-parts')!.textContent).toContain('Cache write');
+    expect(document.querySelector('#totals [data-cost=total] strong')!.getAttribute('title')).toBe('4.965000 USD for priced token usage');
+    expect(document.querySelector('#totals')!.textContent).toContain('Cache write');
     expect(document.querySelector('#period-breakdown')!.textContent).toContain('API USD');
     const quota = document.querySelector('#quota-estimates')!;
     expect(quota.textContent).toContain('tokens / 1%');
     expect(quota.querySelector('.quota-estimate-value')!.getAttribute('title')).toBe('44,000 tokens per percentage point');
     const before = quota.textContent;
     choose('filter-provider', 'Claude');
-    expect(document.querySelector('#api-cost-total')!.getAttribute('title')).toBe('3.075000 USD for priced token usage');
+    expect(document.querySelector('#totals [data-cost=total] strong')!.getAttribute('title')).toBe('3.075000 USD for priced token usage');
     expect(quota.textContent).toBe(before);
     choose('filter-provider', 'Codex');
-    expect(document.querySelector('#api-cost-total')!.getAttribute('title')).toBe('1.890000 USD for priced token usage');
+    expect(document.querySelector('#totals [data-cost=total] strong')!.getAttribute('title')).toBe('1.890000 USD for priced token usage');
   });
   it('shows the weighted lifetime ratio and changes across cycles independent of dashboard filters', () => {
     const now = Date.parse('2026-10-11T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -1889,7 +1951,7 @@ describe('Settings usage dashboard', () => {
     ] });
     const root = document.getElementById('quota-estimates')!;
     expect(root.querySelector('.quota-estimate-value')?.getAttribute('title')).toBe('60,000 tokens per percentage point');
-    expect(root.querySelector('.quota-trend-change')?.textContent).toContain('+100% vs earlier cycles');
+    expect(root.querySelector('.quota-trend-change')?.textContent).toBe('+100% vs earlier');
     expect(root.textContent).toContain('Local · 2 cycles');
     expect(cycleCells(root, 'tokens')).toHaveLength(2);
     expect(latestCell(root, 'tokens').getAttribute('title')).toBe('2,000,000');
@@ -1898,6 +1960,26 @@ describe('Settings usage dashboard', () => {
     const before = root.textContent;
     choose('filter-provider', 'Claude'); choose('filter-range', 'all');
     expect(root.textContent).toBe(before);
+  });
+  it('keeps cycle history closed until asked for and leaves it open across quota refreshes', () => {
+    const now = Date.parse('2026-10-11T06:00:00Z'); vi.spyOn(Date, 'now').mockReturnValue(now);
+    const identity = { signedIn: true, email: 'codex@test.invalid', method: 'ChatGPT', plan: 'plus' };
+    const sample: QuotaObservation = { provider: 'Codex', accountId: usageAccount('Codex', identity)!.id, plan: 'plus', label: '5h',
+      from: now - 6 * 3600000, resetsAt: now - 3600000, to: now - 2 * 3600000, observedTokens: 2000000, usedPercent: 25 };
+    const fixture = { ...value, accounts: { Codex: { status: 'ready' as const, account: identity } }, quotaHistory: [sample] };
+    const history = () => document.querySelector<HTMLDetailsElement>('#quota-estimates .quota-history')!;
+    render(fixture); expect(history().open).toBe(false); expect(history().querySelector('.quota-cycle-table')).not.toBeNull();
+    history().open = true; history().dispatchEvent(new Event('toggle')); render(fixture); expect(history().open).toBe(true);
+    history().open = false; history().dispatchEvent(new Event('toggle')); render(fixture); expect(history().open).toBe(false);
+  });
+  it('opens an account from anywhere on its row, except the other buttons inside it', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 9, 9, 12).getTime()); render(); choose('filter-range', 'all');
+    const unknown = () => [...document.querySelectorAll<HTMLElement>('.account-group')].find(item => item.textContent?.includes('Unknown account'))!;
+    expect(unknown().querySelector('.account-group-open')!.getAttribute('aria-label')).toBe('View usage: Unknown account');
+    unknown().querySelector<HTMLButtonElement>('button:not(.account-group-open)')!.click();
+    expect(document.querySelector<HTMLDialogElement>('#attribution-dialog')!.open).toBe(true); expect(document.querySelector<HTMLSelectElement>('#filter-account')!.value).toBe('');
+    unknown().querySelector<HTMLElement>('.account-heading-identity')!.click();
+    expect(document.querySelector<HTMLSelectElement>('#filter-account')!.value).toBe(UNKNOWN_ACCOUNT);
   });
   it('filters Yesterday as the previous local calendar date across month and year boundaries', () => {
     const clock = vi.spyOn(Date, 'now');
@@ -1921,7 +2003,9 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('600');
     expect(document.querySelectorAll('#period-breakdown tr.period-row')).toHaveLength(1);
     expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(1);
-    expect(document.querySelectorAll('.chart-column')).toHaveLength(2);
+    // A single day has no timeline, so its models are labelled bars and need no legend or column chart.
+    expect(document.querySelectorAll('.chart-column')).toHaveLength(0); expect(document.querySelector('#chart-legend')!.children).toHaveLength(0);
+    expect([...document.querySelectorAll('.model-bar')].map(bar => bar.querySelector('strong')!.textContent)).toEqual(['600']);
     expect(document.querySelector('#period-breakdown td.total-cell')!.getAttribute('title')).toBe('600');
     choose('filter-range', 'all'); expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('1,200');
     document.getElementById('reset-filters')!.click();
@@ -1934,7 +2018,8 @@ describe('Settings usage dashboard', () => {
   it('opens dashboard first, renders global totals/accounts, and filters provider/model without losing controls on refresh', () => {
     render(); choose('filter-range', 'all'); expect(document.getElementById('dashboard')!.hidden).toBe(false); expect(document.getElementById('preferences')!.hidden).toBe(true);
     expect(document.querySelector('#totals strong')!.getAttribute('title')).toBe('1,200');
-    expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(3);
+    expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(0);
+    document.getElementById('period-toggle-all')!.click(); expect(document.querySelectorAll('#period-breakdown tr.model-row')).toHaveLength(3);
     expect(document.querySelectorAll('#chart-legend > span')).toHaveLength(2);
     const swatches = () => [...document.querySelectorAll<HTMLElement>('#chart-legend .model-swatch')].map(item => item.style.background);
     const colors = swatches(); expect(new Set(colors).size).toBe(2);
@@ -1953,6 +2038,7 @@ describe('Settings usage dashboard', () => {
     render(); choose('filter-range', 'all'); choose('filter-group', 'month');
     expect(document.querySelector('#period-title')!.textContent).toBe('Monthly breakdown by model');
     expect(document.querySelectorAll('#period-breakdown tr.period-row')).toHaveLength(2);
+    const toggleAll = document.getElementById('period-toggle-all')!; expect(toggleAll.textContent).toBe('Expand all'); toggleAll.click(); expect(toggleAll.textContent).toBe('Collapse all');
     const toggle = document.querySelector<HTMLButtonElement>('#period-breakdown .period-toggle')!, models = document.querySelectorAll('#period-breakdown tr.model-row').length;
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     toggle.closest('tr')!.querySelector<HTMLElement>('.quota-share-cell')!.click();
@@ -2005,11 +2091,13 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#usage-coverage')!.textContent).toContain('Incomplete coverage');
     expect(document.querySelector('#dashboard-error')!.textContent).toBe('History unavailable');
     const days = Array.from({ length: 75 }, (_, i) => row(`2026-${String(Math.floor(i / 25) + 1).padStart(2, '0')}-${String(i % 25 + 1).padStart(2, '0')}`, 'Codex', '<img src=x onerror=alert(1)>', 200));
-    render({ ...value, data: { ...value.data!, days } });
+    render({ ...value, data: { ...value.data!, days } }); document.getElementById('period-toggle-all')!.click();
     expect(document.querySelector('#period-breakdown img:not(.provider-icon)')).toBeNull(); expect(document.querySelector('#period-breakdown .model-name')!.textContent).toContain('<img');
     expect(document.querySelector('#chart-legend img')).toBeNull(); expect(document.querySelector('#chart-legend')!.textContent).toContain('<img');
     expect(document.querySelectorAll('#period-breakdown tr.period-row')).toHaveLength(60);
     document.querySelector<HTMLButtonElement>('#period-breakdown > button')!.click(); expect(document.querySelectorAll('#period-breakdown tr.period-row')).toHaveLength(75);
     expect(document.querySelectorAll('.chart-column')).toHaveLength(30);
+    render({ ...value, data: { ...value.data!, days: days.slice(0, 1) } });
+    expect(document.querySelector('.model-bar')!.textContent).toContain('<img'); expect(document.querySelector('.model-bar img:not(.provider-icon)')).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 // Current quota, burn-down and tokens per 1% estimates.
+import { resetSummary } from '../core/quota-status';
 import { observeQuotaCycleStarts, quotaCycleScope } from '../core/quota-cycle-start';
 import { findQuotaWindow, mergeQuotaObservations, observeQuotaMeters, quotaCycles, quotaEstimates, quotaMeters, quotaObservations, type QuotaTrend, quotaTrends, sameQuotaCycle } from '../core/quota-estimate';
 import { quotaBurnDown, quotaPace, quotaTicks, quotaWindowDuration } from '../core/quota-pace';
@@ -12,16 +13,17 @@ import { createElement as node, createSvgElement as svgNode } from '../ui/founda
 import { formatCompact as compact, formatNumber as number } from '../ui/foundation/format';
 import { loadingAccount, loadingRows } from '../ui/molecules/loading-placeholder';
 import { quotaCycleCharts } from '../ui/organisms/quota-cycle-charts';
-import { accountInScope, currentAccountActive, dashboardAccountStatus, renderAccountHeading } from './account-status';
+import { accountInScope, currentAccountActive, dashboardAccountStatus, missingAntigravity, renderAccountHeading } from './account-status';
 import { dropdowns, el, shared } from './context';
 import { usageDays } from './filters';
 import { percent, providerLabel } from './labels';
 
+const openQuotaHistories = new Set<string>();
 export function renderAccounts() {
   const root = el('accounts'); root.replaceChildren();
   const hasAntigravity = !!shared.state?.desktopAccounts?.Antigravity || !!(shared.state?.managedAccounts ?? []).some(profile => profile.provider === 'Antigravity') || usageDays().some(row => row.provider === 'Antigravity');
   for (const provider of (hasAntigravity ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude']) as UsageProvider[]) {
-    if (!accountInScope(provider)) continue;
+    if (!accountInScope(provider) || missingAntigravity(provider)) continue;
     const status = dashboardAccountStatus(provider), account = status?.account, item = node('article');
     const active = currentAccountActive(provider, account); item.classList.add('account-card'); item.dataset.active = String(active);
     item.append(renderAccountHeading(provider, account, undefined, active ? { text: 'Active', state: 'active' } : undefined, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'));
@@ -32,10 +34,11 @@ export function renderAccounts() {
     const windows = node('div', undefined, 'account-windows');
     for (const window of status?.quota?.windows ?? []) {
       const row = node('div', undefined, 'account-window'); row.dataset.low = String(window.usedPercent >= 90);
-      const remaining = Math.max(0, 100 - window.usedPercent), label = node('div', undefined, 'account-window-label'); label.append(node('span', quotaWindowText(window.label)), node('span', `${Math.round(remaining * 10) / 10}% left`));
+      const remaining = Math.max(0, 100 - window.usedPercent), label = node('div', undefined, 'account-window-label'); const name = node('span', quotaWindowText(window.label));
+      if (window.resetsAt) { name.append(node('span', ` · ${resetSummary(window.resetsAt)}`)); name.title = `Resets ${new Date(window.resetsAt).toLocaleString()}`; }
+      label.append(name, node('strong', `${Math.round(remaining * 10) / 10}% left`));
       const meter = node('progress'); meter.max = 100; meter.value = remaining; meter.setAttribute('aria-label', `${provider} ${window.label} quota remaining`);
-      row.append(label, meter); if (window.resetsAt) row.append(node('span', `Resets ${new Date(window.resetsAt).toLocaleString()}`, 'muted'));
-      windows.append(row);
+      row.append(label, meter); windows.append(row);
     }
     if (!windows.children.length) windows.append(node('span', status?.quota?.detail || status?.error || 'Quota unavailable', 'muted'));
     if (status?.status === 'loading') windows.append(node('span', 'Updating…', 'muted'));
@@ -51,7 +54,7 @@ function currentQuotaCycleStarts(provider: UsageProvider, account = dashboardAcc
 }
 const burnTime = (at: number, long: boolean) => new Date(at).toLocaleString(undefined, long ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
 export function renderQuotaPace() {
-  const root = el('quota-pace'); root.replaceChildren();
+  const root = el('quota-pace'); root.replaceChildren(); let evenPace = false, projected = false;
   for (const provider of ['Codex', 'Claude', 'Antigravity'] as const) if (accountInScope(provider)) for (const tick of quotaTicks(provider, dashboardAccountStatus(provider))) {
     const burn = quotaBurnDown(shared.state?.quotaTicks ?? [], tick), pace = quotaPace(shared.state?.quotaTicks ?? [], tick), measured = quotaWindowDuration(tick.label) !== undefined;
     // The cycle average needs a known window start; the last observed hour is the fallback.
@@ -62,16 +65,16 @@ export function renderQuotaPace() {
     const long = burn.end - burn.start > 36 * 3600000, span = Math.max(1, burn.end - burn.start), name = providerLabel(provider);
     const x = (at: number) => Math.min(1000, Math.max(0, (at - burn.start) / span * 1000)), y = (remaining: number) => 100 - remaining;
     const item = node('article', undefined, 'quota-pace-card'); item.dataset.provider = provider; item.dataset.low = String(beforeReset);
-    const heading = node('div', undefined, 'quota-pace-heading'); heading.append(providerIcon(provider), quotaWindowLabel(`${name} · ${tick.label}`)); item.append(heading);
-    item.append(node('strong', `${percent(burn.remaining)} left`));
+    const heading = node('div', undefined, 'quota-pace-heading'); heading.append(providerIcon(provider), quotaWindowLabel(`${name} · ${tick.label}`), node('strong', `${percent(burn.remaining)} left`)); item.append(heading);
     const verdict = node('p', undefined, 'burn-verdict'), icon = node('span', undefined, 'codicon'); icon.setAttribute('aria-hidden', 'true');
     verdict.dataset.state = rate === undefined || early ? 'pending' : beforeReset ? 'over' : 'ok';
     icon.classList.add(rate === undefined ? 'codicon-history' : early ? 'codicon-info' : beforeReset ? 'codicon-warning' : 'codicon-pass');
     verdict.append(icon, node('span', rate === undefined ? 'Collecting quota samples' : early ? `Early in cycle${exhaustsAt && exhaustsAt < burn.end ? ` · this pace runs out ≈ ${burnTime(exhaustsAt, long)}` : ''}` : beforeReset ? `Runs out ≈ ${burnTime(exhaustsAt!, long)} · before reset` : rate <= 0 ? 'No quota increase observed' : `On track · ≈ ${percent(atReset!)} left at reset`));
-    item.append(verdict);
     const facts = [burn.idealRemaining === undefined ? '' : `Even pace ${percent(burn.idealRemaining)} left`, burn.percentPerHour === undefined ? '' : `Cycle ${percent(burn.percentPerHour)} / hour`,
       pace.percentPerHour === undefined ? '' : `Last hour ${percent(pace.percentPerHour)} / hour`].filter(Boolean);
-    const detail = node('p', facts.join(' · ') || '—', 'muted burn-facts'); detail.title = 'Measured change in API quota. Includes usage outside this conversation and on other devices.'; item.append(detail);
+    // The verdict already follows the cycle's average, so the figure beside it is the current speed, as in Accounts.
+    if (pace.percentPerHour !== undefined) verdict.append(node('span', `${percent(pace.percentPerHour)} / hour`, 'muted burn-rate'));
+    verdict.title = [...facts, 'Measured change in API quota. Includes usage outside this conversation and on other devices.'].join('\n'); item.append(verdict);
     const plot = node('div', undefined, 'burn-plot'); plot.setAttribute('role', 'img');
     plot.setAttribute('aria-label', `${name} ${tick.label} burn-down: ${percent(burn.remaining)} left${burn.idealRemaining === undefined ? '' : `, even pace ${percent(burn.idealRemaining)}`}. ${verdict.textContent}`);
     const svg = svgNode('svg', { viewBox: '0 0 1000 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
@@ -97,17 +100,16 @@ export function renderQuotaPace() {
     plot.onpointerleave = () => { cross.hidden = tip.hidden = true; };
     const axis = node('div', undefined, 'burn-axis-labels'); axis.append(node('span', measured ? burnTime(burn.start, long) : `Since ${burnTime(burn.start, long)}`), node('span', `Reset ${burnTime(burn.end, long)}`));
     item.append(plot, axis);
-    const legend = node('div', undefined, 'chart-legend burn-legend'); legend.setAttribute('aria-hidden', 'true');
-    for (const [label, style, visible] of [['Remaining', 'burn-actual', true], ['Even pace', 'burn-ideal', measured], ['Projection', 'burn-projection', !!rate && rate > 0]] as const) {
-      if (!visible) continue;
-      const key = node('span'), sample = svgNode('svg', { viewBox: '0 0 24 8' });
-      sample.append(svgNode('line', { x1: 1, y1: 4, x2: 23, y2: 4, class: style }));
-      key.append(sample, document.createTextNode(label)); legend.append(key);
-    }
-    item.append(legend);
+    evenPace ||= measured; projected ||= !!rate && rate > 0;
     if (burn.stale) item.append(node('small', 'Quota sample is older than 5 minutes', 'muted'));
     root.append(item);
   }
+  // Every card draws the same lines, so one key above them names each line once.
+  const legend = el('burn-legend'), shown = [['Remaining', 'burn-actual', !!root.children.length], ['Even pace', 'burn-ideal', evenPace], ['Projection', 'burn-projection', projected]] as const;
+  legend.replaceChildren(...shown.filter(([, , visible]) => visible).map(([label, style]) => {
+    const key = node('span'), sample = svgNode('svg', { viewBox: '0 0 24 8' });
+    sample.append(svgNode('line', { x1: 1, y1: 4, x2: 23, y2: 4, class: style })); key.append(sample, document.createTextNode(label)); return key;
+  }));
   if (!root.children.length) root.append(node('p', 'Refresh account quota to start measuring.', 'empty'));
 }
 /**
@@ -128,7 +130,7 @@ export function renderQuotaEstimates() {
   if (shared.state?.quotaHistoryError) root.append(node('p', shared.state.quotaHistoryError, 'quota-history-error'));
   const hasAntigravity = !!shared.state?.desktopAccounts?.Antigravity || !!(shared.state?.managedAccounts ?? []).some(profile => profile.provider === 'Antigravity') || usageDays().some(row => row.provider === 'Antigravity');
   for (const provider of (hasAntigravity ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude']) as UsageProvider[]) {
-    if (!accountInScope(provider)) continue;
+    if (!accountInScope(provider) || missingAntigravity(provider)) continue;
     const item = node('article', undefined, 'quota-estimate-provider account-card');
     const status = dashboardAccountStatus(provider), active = currentAccountActive(provider, status?.account);
     item.dataset.active = String(active);
@@ -160,13 +162,13 @@ export function renderQuotaEstimates() {
         row.append(pending);
       }
       else {
-        // Three figures side by side: the rate, the full-cycle estimate and what is left. The cycles follow in the chart.
+        // Three figures side by side: the rate, the full-cycle estimate and what is left. Earlier cycles open below.
         const stats = node('div', undefined, 'quota-stats'), rateStat = node('div', undefined, 'quota-stat'), capacityStat = node('div', undefined, 'quota-stat'), leftStat = node('div', undefined, 'quota-stat');
-        const amount = node('strong', `≈ ${compact(trend.tokensPerPercent)} tokens / 1%`, 'quota-estimate-value'); amount.title = `${number(Math.round(trend.tokensPerPercent))} tokens per percentage point`;
+        const amount = node('strong', `≈ ${compact(trend.tokensPerPercent)}`, 'quota-estimate-value'); amount.title = `${number(Math.round(trend.tokensPerPercent))} tokens per percentage point`;
         const source = node('p', `${trend.source === 'Device' ? 'Device estimate' : trend.source} · ${trend.observations.length} ${trend.observations.length === 1 ? 'cycle' : 'cycles'}`, 'muted quota-estimate-source');
         source.title = trend.source === 'API' ? 'API counters · token increase ÷ quota percentage-point increase' : trend.source === 'Device'
           ? 'Local history includes unknown, inferred and user-confirmed sessions. Other accounts with native turn evidence are excluded; usage on other devices is not recorded.' : 'Local · account-matched native turn history';
-        rateStat.append(node('span', 'Per 1% of quota', 'quota-stat-label'), amount, source);
+        rateStat.append(node('span', 'Tokens per 1%', 'quota-stat-label'), amount, source);
         const currentReset = findQuotaWindow(account?.quota?.windows, trend.label)?.resetsAt;
         const cycleStart = identity && cycleStarts?.find(start => quotaCycleScope(start) === quotaCycleScope({ provider, accountId: identity.id, plan: account?.account?.plan ?? '', label: trend.label }));
         const allCycles = quotaCycles(trend.observations, Date.now(), currentReset, cycleStart?.from);
@@ -175,36 +177,36 @@ export function renderQuotaEstimates() {
         const cycleRate = current ? current.observedTokens / current.usedPercent : trend.tokensPerPercent;
         const capacity = node('div', undefined, 'quota-cycle-capacity');
         capacity.dataset.basis = current ? 'current' : 'history';
-        capacity.append(node('span', 'Estimated full cycle', 'quota-stat-label'), node('strong', `≈ ${compact(cycleRate * 100)} tokens / cycle`),
-          node('small', current ? 'Based on this cycle’s recorded usage' : 'Based on the weighted average of recorded cycles', 'muted'));
+        capacity.append(node('span', 'Full cycle', 'quota-stat-label'), node('strong', `≈ ${compact(cycleRate * 100)}`),
+          node('small', current ? 'At this cycle’s rate' : 'At the average rate', 'muted'));
         capacity.title = `${number(Math.round(cycleRate * 100))} estimated tokens for 100% quota · ${number(cycleRate)} tokens / 1% × 100`;
         capacityStat.append(capacity);
-        if (trend.source === 'Device') rateStat.append(node('small', 'Includes history without native turn identity', 'muted'));
         if (trend.changePercent !== undefined) {
           const change = Math.round(trend.changePercent * 10) / 10;
           const direction = change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
-          const comparison = node('p', `${change > 0 ? '+' : ''}${change}% vs earlier cycles`, 'quota-trend-change');
+          const comparison = node('span', `${change > 0 ? '+' : ''}${change}% vs earlier`, 'quota-trend-change');
           comparison.dataset.direction = direction;
-          comparison.title = `Earlier cycles: ${number(Math.round(trend.baselineTokensPerPercent!))} tokens / 1%`;
-          rateStat.append(comparison);
+          comparison.title = `Compared with ${number(Math.round(trend.baselineTokensPerPercent!))} tokens / 1% in earlier cycles`;
+          source.append(' · ', comparison);
         }
         leftStat.append(node('span', 'Left in this cycle', 'quota-stat-label'));
         if (trend.source === 'API') {
           if (latestApi) {
             const rate = latestApi.observedTokens / latestApi.usedPercent;
-            leftStat.append(node('strong', `≈ ${compact(rate * (100 - meter!.usedPercent))} tokens left`));
+            leftStat.append(node('strong', `≈ ${compact(rate * (100 - meter!.usedPercent))}`));
           } else leftStat.append(node('p', waiting, 'muted'));
         } else {
-          const detail = current ? node('strong', `≈ ${compact(current.observedTokens / current.usedPercent * Math.max(0, 100 - (current.startUsedPercent ?? 0) - current.usedPercent))} tokens left`) : node('p', 'Waiting for current cycle usage', 'muted');
+          const detail = current ? node('strong', `≈ ${compact(current.observedTokens / current.usedPercent * Math.max(0, 100 - (current.startUsedPercent ?? 0) - current.usedPercent))}`) : node('p', 'Waiting for current cycle usage', 'muted');
           if (current) detail.title = `${number(current.observedTokens)} tokens from ${new Date(current.from).toLocaleString()} to ${new Date(current.to).toLocaleString()}`;
           leftStat.append(detail);
         }
         stats.append(rateStat, capacityStat, leftStat);
-        const charts = quotaCycleCharts(allCycles, trend.tokensPerPercent, JSON.stringify([provider, identity?.id, account?.account?.plan, trend.label, trend.source]));
-        // The current cycle's progress is one more figure beside the others; the cycle chart takes the full width below.
-        const interval = charts.querySelector('.quota-interval-chart');
-        if (interval) { const intervalStat = node('div', undefined, 'quota-stat'); intervalStat.append(interval); stats.append(intervalStat); }
-        row.append(stats, charts);
+        // The chart and its table answer "how did earlier cycles go", so they stay closed until asked for and keep their state across refreshes.
+        const scope = JSON.stringify([provider, identity?.id, account?.account?.plan, trend.label, trend.source]);
+        const history = node('details', undefined, 'usage-details quota-history'); history.open = openQuotaHistories.has(scope);
+        history.ontoggle = () => { if (history.open) openQuotaHistories.add(scope); else openQuotaHistories.delete(scope); };
+        history.append(node('summary', 'Cycle history'), quotaCycleCharts(allCycles, trend.tokensPerPercent, scope));
+        row.append(stats, history);
         const details = node('div', undefined, 'quota-trend-history');
         const calculation = node('details', undefined, 'usage-details quota-calculation');
         calculation.append(node('summary', 'Calculation details'));
@@ -217,7 +219,7 @@ export function renderQuotaEstimates() {
         calculation.append(node('p', 'Full quota = recorded tokens ÷ quota used × 100. This is an extrapolation; model mix, cached tokens and usage on other devices can change the ratio.'));
         details.append(calculation);
         if (trend.observations.length > 30) details.title = 'The chart shows up to the latest 30 cycles; the average includes all recorded cycles.';
-        row.append(details);
+        history.append(details);
       }
       windows.append(row);
       if (trend.source !== 'API' && trend.tokensPerPercent !== undefined) localTrend = true;
@@ -228,7 +230,7 @@ export function renderQuotaEstimates() {
   dropdowns.sync();
 }
 /** Quota counts every device using the account; local history only this one. */
-const LOCAL_QUOTA_WARNING = 'Local and Device estimates assume this account is used only on this device. Quota also counts other devices and CLIs with a separate config folder (CLAUDE_CONFIG_DIR or CODEX_HOME), so if the account is used there, tokens / 1%, full cycle and tokens left read too low.';
+const LOCAL_QUOTA_WARNING = 'Assumes this account is used only on this device; other use makes these read too low.';
 function localQuotaWarning() {
   const warning = node('p', undefined, 'quota-local-warning');
   warning.append(node('span', undefined, 'codicon codicon-warning'), node('span', LOCAL_QUOTA_WARNING));

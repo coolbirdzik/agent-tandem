@@ -8,15 +8,27 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
-### Changed
-
-- The button that collapses the dashboard's bottom navigation now uses horizontal fold and unfold icons, and its tooltip says **Hide tab labels** or **Show tab labels**.
-
 ### Fixed
 
 - The chat panel, dashboard and review editor now follow VS Code's **Reduce Motion** setting (`workbench.reduceMotion`), not only the system preference.
 - In high contrast light themes, the **Codex** icon is no longer white on a light background, native controls no longer use dark colors, and the review editor uses the light theme.
 - Images opened from **Source Control** open in AgentTandem's **Before / After** view again in recent VS Code versions, which no longer tell extensions which files an image diff compares. AgentTandem now finds the image by the tab's title, so the built-in diff stays open when several changed images share a name or VS Code's display language is not English.
+
+## [0.1.73] - 2026-12-29
+
+### Added
+
+- **Storage → Extension data → Manage CLI data** shows cache, plugin and skill sizes for each saved account. Select catalogs and old temporary downloads to clear, review the total and confirm. Deleted skills require a separate selection. Installed plugins, synced skills and sign-ins stay in place.
+
+## [0.1.72] - 2026-12-29
+
+### Changed
+
+- Redesigned the **Dashboard** with less text and more consistent rows. Explanations, exact token counts, exact costs and time zones moved to tooltips, and costs are rounded to cents (`<$0.01` for smaller amounts).
+- **Overview** lists accounts as aligned rows; click anywhere on a row to filter the dashboard to that account. A single day, such as **Today**, shows labelled bars per model instead of one stacked column.
+- **Quota** shows each window on one line with its reset time and what is left. Burn-down cards share one legend and show the verdict and last-hour rate, with the other rates in a tooltip. **Tokens per 1% quota** keeps the rate, full cycle and tokens left in view; open **Cycle history** for the charts, table and calculation.
+- **Details** starts with your Local token totals, each with its API-equivalent cost. When a range has several days, weeks or months, their models start collapsed; use **Expand all** or click a period to see them.
+- The button that collapses the dashboard's bottom navigation now uses horizontal fold and unfold icons, and its tooltip says **Hide tab labels** or **Show tab labels**.
 
 ## [0.1.71] - 2026-12-25
 
@@ -763,7 +775,9 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.71...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.73...HEAD
+[0.1.73]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.72...v0.1.73
+[0.1.72]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.71...v0.1.72
 [0.1.71]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.70...v0.1.71
 [0.1.70]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.69...v0.1.70
 [0.1.69]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.68...v0.1.69

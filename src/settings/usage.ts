@@ -5,7 +5,7 @@ import { apiActivityBreakdown } from '../core/api-token-activity';
 import { compactCountdown, PROVIDER_GLYPHS } from '../core/quota-status';
 import { quotaWindowText } from '../core/quota-windows';
 import { UNKNOWN_ACCOUNT, usageAccount, type UsageAccount, usageAccountLabel } from '../core/usage-account';
-import { emptyTotals, localDay, modelColorSlots, usageBreakdown, type UsageDashboardState, type UsageFilters, type UsageProvider } from '../core/usage-dashboard';
+import { emptyTotals, localDay, modelColorSlots, type TokenTotals, usageBreakdown, type UsageDashboardState, type UsageFilters, type UsageProvider } from '../core/usage-dashboard';
 import type { ConversationProvider } from '../providers/conversations';
 import { providerIcon } from '../ui/atoms/provider-icon';
 import { quotaWindowLabel } from '../ui/atoms/quota-window-label';
@@ -21,10 +21,10 @@ import { openAttribution } from './attribution';
 import { dropdowns, el, shared } from './context';
 import { closeConversationDetails, renderConversations } from './conversations';
 import { type AccountChoice, accountOption, accountProvider, cycleAccount, cycleUsage, cycleWindow, dateRange, localRange, renderCycleBar, renderRangeChips, renderScopeOptions, requestCycleUsage, selectedCycle, selectScope, syncScope, usageDays, usageGrouping } from './filters';
-import { costLabel, money, percent, providerLabel, providerName } from './labels';
+import { COST_BASIS, costLabel, duration, money, percent, providerLabel, providerName, requests } from './labels';
 import { page } from './navigation';
 import { usableQuotaTrends } from './quota';
-import { modelLines, modelStack, type QuotaRates, renderModelLegend, renderPeriods } from './usage-models';
+import { modelBars, modelLines, modelStack, type QuotaRates, renderModelLegend, renderPeriods } from './usage-models';
 
 let modelSignature = '';
 let accountSignature = '';
@@ -32,11 +32,11 @@ let accountSignature = '';
 function renderSummary(filters: UsageFilters, result: ReturnType<typeof usageBreakdown>) {
   const root = el('summary'); root.replaceChildren();
   const card = (label: string, value: string, detail: string | HTMLElement, title?: string) => {
-    const item = node('div', undefined, 'summary-card'), amount = node('strong', value); if (title) amount.title = title;
+    const item = node('div'), amount = node('strong', value); if (title) amount.title = title;
     item.append(node('span', label), amount, typeof detail === 'string' ? node('small', detail) : detail); root.append(item); return item;
   };
-  card('Tokens', compact(result.totals.total), `${number(result.totals.requests)} requests · Local`, number(result.totals.total));
-  card('API equivalent', costLabel(result.cost), 'Estimate · local tokens × API prices', `${result.cost.usd.toFixed(6)} USD`);
+  card('Tokens', compact(result.totals.total), requests(result.totals.requests), number(result.totals.total)).title = 'Recorded by the CLIs on this computer';
+  card('API equivalent', costLabel(result.cost), 'Estimate', `${result.cost.usd.toFixed(6)} USD`).title = COST_BASIS;
   const window = cycleWindow(), { cycle, account } = selectedCycle();
   const accountId = window ? account?.id : filters.accountId && filters.accountId !== UNKNOWN_ACCOUNT ? filters.accountId : undefined;
   const rawProvider = (window ? account?.provider : filters.provider) ?? (accountId ? accountProvider(accountId) : undefined) ?? shared.state?.activeProvider ?? 'Codex';
@@ -54,29 +54,26 @@ function renderSummary(filters: UsageFilters, result: ReturnType<typeof usageBre
   // A selected account hides its provider's unknown history, so show that beside the account's own total.
   const unknownFilters = accountId ? { ...filters, provider, accountId: UNKNOWN_ACCOUNT } : { ...filters, accountId: UNKNOWN_ACCOUNT };
   const unknown = usageBreakdown(usageDays(), unknownFilters).totals.total, base = accountId ? result.totals.total + unknown : result.totals.total;
-  const item = card('Unknown account', compact(unknown), unknown ? `${Math.round(unknown / Math.max(1, base) * 100)}% of ${accountId ? `${providerName(provider)} tokens here` : 'these tokens'} · not attributed` : 'Every token here has an account', number(unknown));
-  item.dataset.unknown = String(unknown > 0);
+  if (!unknown) return;
+  const item = card('Unknown account', compact(unknown), `${Math.round(unknown / Math.max(1, base) * 100)}% of ${accountId ? `${providerName(provider)} tokens` : 'tokens'}`, number(unknown));
+  item.dataset.unknown = 'true'; item.title = 'Tokens without evidence of which account used them';
   // History assignments cover whole days, wider than a cycle, so they are offered outside cycles only.
-  if (unknown && !window && rawProvider !== 'Antigravity') { const assign = node('button', 'Assign', 'quiet'); assign.onclick = () => openAttribution(accountId ? provider : (filters.provider && filters.provider !== 'Antigravity' ? filters.provider : provider)); item.append(assign); }
+  if (!window && rawProvider !== 'Antigravity') { const assign = node('button', 'Assign', 'quiet'); assign.onclick = () => openAttribution(accountId ? provider : (filters.provider && filters.provider !== 'Antigravity' ? filters.provider : provider)); item.querySelector('small')!.append(assign); }
 }
 function renderLoading() {
   const summary = el('summary'); summary.replaceChildren();
-  for (const label of ['Tokens', 'API equivalent', 'Quota', 'Unknown account']) {
-    const item = node('div', undefined, 'summary-card'); item.append(node('span', label), skeleton('value'), skeleton('caption')); summary.append(item);
+  for (const label of ['Tokens', 'API equivalent', 'Quota']) {
+    const item = node('div'); item.append(node('span', label), skeleton('value'), skeleton('caption')); summary.append(item);
   }
   const totals = el('totals'); totals.replaceChildren();
-  for (const label of ['Total tokens', 'Input tokens', 'Output tokens', 'Cache read']) {
-    const item = node('div', undefined, 'usage-total'); item.append(node('span', label), skeleton('value'), skeleton('caption')); totals.append(item);
+  for (const label of ['Total tokens', 'API equivalent', 'Uncached input', 'Cache read', 'Output']) {
+    const item = node('div'); item.append(node('span', label), skeleton('value'), skeleton('caption')); totals.append(item);
   }
-  el('api-cost-total').removeAttribute('title'); el('api-cost-total').replaceChildren(skeleton('value'));
-  el('api-cost-caption').replaceChildren(skeleton('caption'));
-  const parts = el('api-cost-parts'); parts.replaceChildren();
-  for (const label of ['Uncached input', 'Cache read', 'Cache write', 'Output']) { const item = node('div'); item.append(node('span', label, 'muted'), skeleton('line')); parts.append(item); }
   const chart = el('usage-chart'); chart.replaceChildren(); chart.dataset.single = 'false';
   const bars = node('div', undefined, 'skeleton-chart'); bars.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < 9; i++) bars.append(skeleton('bar')); chart.append(bars);
   el('chart-max').textContent = ''; el('chart-mid').textContent = '';
-  el('chart-caption').replaceChildren(skeleton('caption')); loadingRows(el('provider-breakdown'), 2);
+  el('chart-caption').textContent = ''; el('provider-breakdown').replaceChildren();
   el('chart-legend').replaceChildren(); loadingRows(el('period-breakdown')); loadingRows(el('account-breakdown')); loadingRows(el('conversation-breakdown'));
   closeConversationDetails();
 }
@@ -95,11 +92,11 @@ export function renderApiActivity(filters: UsageFilters) {
   const result = apiActivityBreakdown(account, filters);
   if (result.reason) { root.append(node('p', result.reason, 'muted')); return; }
   const identity = usageAccount('Codex', account?.account), usage = result.usage!, summary = usage.summary;
-  root.append(node('p', `Codex · ${usageAccountLabel(identity)} · ${account?.status === 'loading' ? 'Updating · previous snapshot · ' : ''}Updated ${new Date(usage.updatedAt!).toLocaleString()}`, 'muted api-activity-identity'));
-  const coverage = node('div', undefined, 'api-activity-reporting');
+  const identityLine = node('p', `Codex · ${usageAccountLabel(identity)}${account?.status === 'loading' ? ' · Updating, showing the previous snapshot' : ''}`, 'muted api-activity-identity');
+  identityLine.title = `Updated ${new Date(usage.updatedAt!).toLocaleString()}`; root.append(identityLine);
   if (result.latestDay) {
     const pending = (filters.to ?? filters.from ?? '') > result.latestDay;
-    coverage.append(node('p', `API daily history through ${result.latestDay}.${pending ? ' Later dates in this selection have not been reported by the API yet.' : ''}`, 'muted api-activity-coverage'));
+    identityLine.append(node('span', ` · Daily history through ${result.latestDay}${pending ? '; later dates have not been reported yet' : ''}`, 'api-activity-coverage'));
   }
   // Daily server buckets can lag behind active usage. Show the same account's
   // local counts explicitly, without replacing or adding to the API totals.
@@ -111,25 +108,20 @@ export function renderApiActivity(filters: UsageFilters) {
       const amount = node('span', `${compact(local.total)} tokens · ${number(local.requests)} recorded requests in this selection`); amount.title = `${number(local.total)} local tokens`;
       const view = node('button', 'View local breakdown', 'quiet');
       view.onclick = () => el('totals').scrollIntoView({ behavior: document.body.classList.contains('vscode-reduce-motion') ? 'auto' : 'smooth', block: 'start' });
-      notice.append(badge, amount, view); coverage.append(notice);
+      notice.append(badge, amount, view); root.append(notice);
     }
   }
-  if (coverage.childElementCount) root.append(coverage);
-  const metrics = node('div', undefined, 'api-activity-metrics');
-  for (const [label, value, detail] of [
-    ['Selected range tokens', result.total, 'Reported daily buckets only'],
-    ['Lifetime tokens', summary?.lifetimeTokens, 'Server account lifetime · independent of date filters'],
-    ['Peak daily tokens', summary?.peakDailyTokens, 'Server lifetime peak'],
-    ['Longest turn', summary?.longestRunningTurnSec, 'Seconds · server lifetime maximum'],
-    ['Current streak', summary?.currentStreakDays, 'Days · current server activity'],
-    ['Longest streak', summary?.longestStreakDays, 'Days · server lifetime maximum'],
+  const metrics = node('div', undefined, 'stat-strip'), days = (value: number) => `${number(value)} ${value === 1 ? 'day' : 'days'}`;
+  for (const [label, value, detail, format] of [
+    ['Selected range', result.total, 'Reported daily buckets only', compact],
+    ['Lifetime', summary?.lifetimeTokens, 'Server account lifetime · independent of date filters', compact],
+    ['Peak day', summary?.peakDailyTokens, 'Server lifetime peak', compact],
+    ['Longest turn', summary?.longestRunningTurnSec, 'Server lifetime maximum', (value: number) => duration(value * 1000)],
+    ['Current streak', summary?.currentStreakDays, 'Current server activity', days],
+    ['Longest streak', summary?.longestStreakDays, 'Server lifetime maximum', days],
   ] as const) {
-    const item = node('div', undefined, 'usage-total'), amount = node('strong', value === undefined ? '—' : compact(value));
-    amount.title = value === undefined ? 'Not reported by API' : number(value);
-    item.title = detail;
-    item.append(node('span', label, 'muted'), amount);
-    if (value === undefined) item.append(node('small', 'Not reported by API', 'muted'));
-    metrics.append(item);
+    const item = usageMetric(label, value === undefined ? '—' : format(value), value === undefined ? 'Not reported by API' : '', value === undefined ? 'Not reported by API' : number(value));
+    item.title = detail; metrics.append(item);
   }
   root.append(metrics);
   const details = node('details', undefined, 'usage-details'); details.append(node('summary', 'API details'));
@@ -141,25 +133,33 @@ export function renderApiActivity(filters: UsageFilters) {
     const rows = node('div', undefined, 'table-wrap');
     usageTable(rows, ['API period', 'Tokens', 'Reported days'], result.periods.slice(-60).reverse().map(row => [row.key, row.tokens, row.days])); details.append(rows);
     if (result.periods.length > 60) details.append(node('p', 'Latest 60 periods shown.', 'muted'));
-  } else root.append(node('p', 'No API daily buckets were reported for the selected range. Local token usage below shows recorded activity on this device.', 'muted'));
+  } else root.append(node('p', 'The API reported no daily buckets for this range. Local token usage shows what this device recorded.', 'muted'));
   details.append(node('p', 'Claude: local token history, native API quota.', 'muted'));
 }
 export function renderAccountGroups(filters: UsageFilters) {
   const selected = !!filters.accountId;
   el('account-overview').hidden = selected;
   const root = el('account-groups'); root.replaceChildren();
-  const renderedGroups = dashboardGroups(filters);
+  const renderedGroups = dashboardGroups(filters), largest = Math.max(1, ...renderedGroups.map(group => group.totals.total));
+  /** The whole row opens the account; the arrow is its keyboard and screen-reader target. */
+  const opener = (item: HTMLElement, label: string, open: () => void) => {
+    const button = node('button', undefined, 'quiet account-group-open'), icon = node('span', undefined, 'codicon codicon-chevron-right');
+    icon.setAttribute('aria-hidden', 'true'); button.setAttribute('aria-label', `${label}: ${item.querySelector('.account-heading-identity')?.textContent ?? ''}`); button.title = label; button.append(icon);
+    item.onclick = event => { if (event.target instanceof Element && event.target.closest('button') !== null && !button.contains(event.target)) return; open(); };
+    return button;
+  };
   for (const group of renderedGroups) {
     const id = group.account?.id ?? UNKNOWN_ACCOUNT, item = node('article', undefined, 'account-group'); item.dataset.provider = group.provider;
     item.dataset.active = String(!!group.active);
     const historical = group.account;
     const identity = group.status?.account ?? (historical ? { signedIn: true, email: historical.email, method: historical.method, organization: historical.organization, id: historical.nativeAccountId } : undefined);
     const heading = renderAccountHeading(group.provider, identity, group.label, group.active ? { text: 'Active', state: 'active' } : undefined);
-    const totals = node('div', undefined, 'account-group-totals'), amount = node('strong', compact(group.totals.total)); amount.title = number(group.totals.total);
-    const meta = node('div', undefined, 'account-group-meta');
-    meta.append(node('span', 'Local tokens', 'muted'), node('span', `${number(group.totals.requests)} requests · ${costLabel(group.cost)}`, 'muted'));
-    totals.append(amount, meta);
-    item.append(heading, totals);
+    const used = group.totals.total > 0, share = node('div', undefined, 'account-share'), fill = node('span');
+    fill.style.width = `${group.totals.total / largest * 100}%`; share.append(fill); share.hidden = !used;
+    const amount = node('strong', used ? compact(group.totals.total) : 'No usage', 'account-group-tokens'); amount.title = `${number(group.totals.total)} local tokens`;
+    item.dataset.empty = String(!used);
+    const meta = node('span', used ? `${requests(group.totals.requests)} · ${costLabel(group.cost)}` : '', 'muted account-group-meta');
+    item.append(heading, share, amount, meta);
     if (group.provider === 'Antigravity' && group.status?.quota?.windows?.length) {
       const meters = node('div', undefined, 'managed-account-quota');
       for (const window of group.status.quota.windows) {
@@ -174,13 +174,12 @@ export function renderAccountGroups(filters: UsageFilters) {
     if (source) item.append(node('p', source, 'muted'));
     const actions = node('div', undefined, 'actions');
     if ((!group.account || source) && group.provider !== 'Antigravity') {
-      if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity remain unknown. Assign history to the account used for these conversations.', 'muted'));
+      if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity stay unknown until you assign them.', 'muted'));
       const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider as ConversationProvider); actions.append(assign);
     }
-    const open = node('button', 'View usage');
     // Unknown history is grouped per provider here, so it keeps its provider; a known account implies one.
-    open.onclick = () => { selectScope(id, group.account ? '' : group.provider); el('dashboard').scrollIntoView?.({ block: 'start' }); };
-    open.classList.add('account-group-open'); actions.prepend(open); item.append(actions); root.append(item);
+    actions.prepend(opener(item, 'View usage', () => { selectScope(id, group.account ? '' : group.provider); el('dashboard').scrollIntoView?.({ block: 'start' }); }));
+    item.append(actions); root.append(item);
   }
   if (!filters.provider && !filters.accountId && !filters.model) for (const profile of shared.state?.managedAccounts ?? []) {
     if (isChatAccount(profile.provider)) continue;
@@ -190,19 +189,26 @@ export function renderAccountGroups(filters: UsageFilters) {
     }
     const item = node('article', undefined, 'account-group'); item.dataset.kind = 'ide'; item.dataset.active = String(!!profile.active);
     item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined));
-    item.append(node('p', isKeyAccount(profile.provider) ? profile.status?.quota?.credits || 'Quota is shown in Accounts. Token usage is not tracked for API keys.' : 'Usage and quota are available in the app.', 'muted'));
-    const actions = node('div', undefined, 'actions'), open = node('button', 'Manage account'); open.classList.add('account-group-open'); open.onclick = () => { shared.accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; actions.append(open); item.append(actions); root.append(item);
+    item.append(node('span', isKeyAccount(profile.provider) ? profile.status?.quota?.credits || 'Token usage is not tracked for API keys' : 'Usage is shown in the app', 'muted account-group-meta'));
+    const actions = node('div', undefined, 'actions');
+    actions.append(opener(item, 'Manage account', () => { shared.accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); })); item.append(actions); root.append(item);
   }
   if (!root.children.length) root.append(node('p', shared.state?.status === 'loading' ? 'Loading accounts…' : 'No account usage in this selection.', 'empty'));
 }
-function renderCost(cost: ApiCost) {
-  const total = el('api-cost-total'); total.textContent = costLabel(cost); total.title = `${cost.usd.toFixed(6)} USD for priced token usage`;
-  el('api-cost-caption').textContent = `Local tokens × API prices${cost.unpricedTokens ? ` · ${compact(cost.unpricedTokens)} unpriced` : ''}`;
-  el('api-cost-caption').title = `${number(cost.pricedTokens)} tokens priced · standard API rates`;
-  const parts = el('api-cost-parts'); parts.replaceChildren();
-  for (const [label, value] of [['Uncached input', cost.inputUsd], ['Cache read', cost.cacheReadUsd], ['Cache write', cost.cacheWriteUsd], ['Output', cost.outputUsd]] as const) {
-    const item = node('div'); item.append(node('span', label, 'muted'), node('strong', money(value))); parts.append(item);
-  }
+export function costMetric(label: string, cost: ApiCost) {
+  const item = usageMetric(label, costLabel(cost), cost.unpricedTokens ? `${compact(cost.unpricedTokens)} tokens unpriced` : 'Estimate', `${cost.usd.toFixed(6)} USD for priced token usage`);
+  item.dataset.cost = 'total'; item.title = COST_BASIS; return item;
+}
+/** Tokens and what they would cost, once per kind of token, so the two never have to be matched up across panels. */
+function renderTotals(t: TokenTotals, cost: ApiCost) {
+  const part = (label: string, tokens: number, usd: number, note = '') => {
+    const item = usageMetric(label, tokens, [money(usd), note].filter(Boolean).join(' · ')); item.querySelector('small')!.title = `${usd.toFixed(6)} USD`; return item;
+  };
+  el('totals').replaceChildren(usageMetric('Total tokens', t.total, requests(t.requests)), costMetric('API equivalent', cost),
+    part('Uncached input', Math.max(0, t.input - t.cacheRead - t.cacheWrite), cost.inputUsd),
+    part('Cache read', t.cacheRead, cost.cacheReadUsd, t.input ? `${Math.round(t.cacheRead / t.input * 100)}% of input` : ''),
+    ...(t.cacheWrite ? [part('Cache write', t.cacheWrite, cost.cacheWriteUsd)] : []),
+    part('Output', t.output, cost.outputUsd, t.reasoning ? `${compact(t.reasoning)} reasoning` : ''));
 }
 /** Every hour or day of a cycle, including those without usage, so the chart keeps its time scale. */
 function cyclePeriods(periods: ReturnType<typeof usageBreakdown>['periods'], window: NonNullable<UsageDashboardState['usageWindow']>) {
@@ -212,6 +218,13 @@ function cyclePeriods(periods: ReturnType<typeof usageBreakdown>['periods'], win
   if (end > window.from && !keys.includes(key(end - 1))) keys.push(key(end - 1));
   const byKey = new Map(periods.map(row => [row.key, row]));
   return keys.map(at => byKey.get(at) ?? { key: at, totals: emptyTotals(), cost: emptyApiCost(), Codex: 0, Claude: 0, Antigravity: 0, models: [] });
+}
+const captionDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+/** The dates behind Week, Month and the other presets; All time and quota cycles have none to add. */
+function rangeCaption({ from, to }: { from?: string; to?: string }) {
+  const date = (day: string) => new Date(`${day}T12:00:00`);
+  if (from && to) return from > to ? '' : captionDate.formatRange(date(from), date(to));
+  return from ? `From ${captionDate.format(date(from))}` : to ? `Until ${captionDate.format(date(to))}` : '';
 }
 export function renderUsage() {
   renderRangeChips();
@@ -299,7 +312,7 @@ export function renderUsage() {
   const { cycle } = selectedCycle(), cycleData = cycleUsage();
   requestCycleUsage(cycle);
   const rangeSelect = el<HTMLSelectElement>('filter-range');
-  el('selection-caption').textContent = rangeSelect.value === 'today' ? new Date(Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : rangeSelect.selectedOptions[0]?.textContent ?? '';
+  el('selection-caption').textContent = window ? '' : rangeCaption(range);
   const invalidRange = !!range.from && !!range.to && range.from > range.to;
   el('dashboard-error').hidden = !shared.state.error && !invalidRange;
   el('dashboard-error').textContent = invalidRange ? 'Choose an end date on or after the start date.' : shared.state.error ?? '';
@@ -307,31 +320,17 @@ export function renderUsage() {
   if (cycle && !cycleData) { renderLoading(); renderAccountGroups(filters); return; }
   const result = usageBreakdown(usageDays(), filters), t = result.totals;
   renderSummary(filters, result);
-  renderCost(result.cost);
-  el('totals').replaceChildren(usageMetric('Total tokens', t.total, `${number(t.requests)} recorded requests`),
-    usageMetric('Input tokens', t.input, `${compact(Math.max(0, t.input - t.cacheRead - t.cacheWrite))} uncached · ${compact(t.cacheWrite)} cache write`),
-    usageMetric('Output tokens', t.output, `${compact(t.reasoning)} reasoning tokens included`),
-    usageMetric('Cache read', t.cacheRead, `${t.input ? Math.round(t.cacheRead / t.input * 100) : 0}% of input served from cache`));
+  renderTotals(t, result.cost);
   shared.modelSlots = modelColorSlots(shared.state.data?.days ?? []);
   const chart = el('usage-chart'); chart.replaceChildren();
-  const periods = cycleData ? cyclePeriods(result.periods, cycleData) : result.periods.slice(-30), single = rangeSelect.value === 'today'; chart.dataset.single = String(single);
+  const periods = cycleData ? cyclePeriods(result.periods, cycleData) : result.periods.slice(-30), single = !cycleData && periods.length === 1; chart.dataset.single = String(single);
   const hasAntigravityUsage = !!shared.state.desktopAccounts?.Antigravity || filters.provider === 'Antigravity' || (shared.state.data?.days ?? []).some(row => row.provider === 'Antigravity');
   const activeProviders: UsageProvider[] = hasAntigravityUsage ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude'];
-  const max = Math.max(1, ...periods.map(row => single ? Math.max(row.Codex, row.Claude, row.Antigravity) : row.totals.total));
+  const max = Math.max(1, ...periods.map(row => row.totals.total));
   el('chart-max').textContent = compact(max); el('chart-mid').textContent = compact(max / 2);
-  el('activity-title').textContent = single ? "Today's usage" : cycleData ? 'Cycle activity' : 'Token activity';
+  el('activity-title').textContent = rangeSelect.value === 'today' ? "Today's usage" : cycleData ? 'Cycle activity' : 'Token activity';
   if (!periods.length) chart.append(node('p', shared.state.status === 'loading' ? 'Reading local usage history…' : 'No recorded usage for this selection.', 'empty'));
-  if (single && periods.length) {
-    const row = periods[0]!;
-    for (const provider of activeProviders) {
-      if (filters.provider && filters.provider !== provider) continue;
-      const label = providerLabel(provider), column = node('div', undefined, 'chart-column'), models = row.models.filter(model => model.provider === provider);
-      column.title = `${row.key} · ${label}: ${number(row[provider])}\n${modelLines(models)}`; column.setAttribute('role', 'img'); column.setAttribute('aria-label', column.title);
-      const bar = modelStack(models); bar.style.height = `${row[provider] / max * 100}%`;
-      const value = node('span', compact(row[provider]), 'chart-value'); value.style.bottom = `${row[provider] / max * 100}%`;
-      column.append(value, bar, node('span', label, 'chart-date')); chart.append(column);
-    }
-  } else periods.forEach((row, index) => {
+  if (single) chart.append(...modelBars(result.models, t.total)); else periods.forEach((row, index) => {
     const column = node('div', undefined, 'chart-column'); column.title = `${row.key} · ${number(row.totals.total)} tokens\n${modelLines(row.models)}`;
     column.setAttribute('role', 'img'); column.setAttribute('aria-label', column.title);
     const stack = modelStack(row.models); stack.style.height = `${row.totals.total / max * 100}%`;
@@ -339,22 +338,27 @@ export function renderUsage() {
     if (index === 0 || index === periods.length - 1 || index % Math.max(1, Math.ceil(periods.length / 5)) === 0) column.append(node('span', cycleData?.bucket === 'hour' ? row.key.slice(11) : filters.grouping === 'month' ? row.key : row.key.slice(5), 'chart-date'));
     chart.append(column);
   });
-  el('chart-caption').textContent = 'Local · ' + (single ? 'Tokens by provider and model · your local day' : cycleData ? `${cycleData.bucket === 'hour' ? 'Hours' : 'Days'} of this ${window} cycle · stacked by model` : result.periods.length > 30 ? `Latest 30 of ${result.periods.length} ${filters.grouping}s · stacked by model · full breakdown below` : `${result.periods.length} ${filters.grouping}${result.periods.length === 1 ? '' : 's'} · stacked by model`);
-  renderModelLegend(result.models, t.total);
-  const providersRoot = el('provider-breakdown'); providersRoot.replaceChildren();
-  for (const provider of activeProviders) {
-    if (filters.provider && filters.provider !== provider) continue;
-    const usage = result.providers.find(row => row.key === provider)?.totals ?? emptyTotals(), percent = t.total ? usage.total / t.total * 100 : 0;
-    const row = node('div', undefined, 'provider-row'); row.dataset.provider = provider;
-    const label = node('div', undefined, 'provider-row-heading'); label.append(providerIcon(provider), node('span', providerLabel(provider)), node('strong', `${compact(usage.total)} · ${Math.round(percent)}%`));
-    const meter = node('div', undefined, 'provider-meter'), fill = node('span'); fill.style.width = `${percent}%`; meter.append(fill);
-    const cost = result.providers.find(row => row.key === provider)?.cost;
-    row.append(label, meter, node('span', `${number(usage.requests)} requests · ${cost ? costLabel(cost) : money(0)} API equivalent`, 'muted')); providersRoot.append(row);
+  el('chart-caption').textContent = single || !periods.length ? '' : cycleData ? `By ${cycleData.bucket}` : result.periods.length > 30 ? `Latest 30 of ${result.periods.length} ${filters.grouping}s` : `${result.periods.length} ${filters.grouping}s`;
+  // A single period already names every model beside its bar.
+  if (single) el('chart-legend').replaceChildren(); else renderModelLegend(result.models, t.total);
+  // One provider's share is the total above, so the split appears only when there is one.
+  const providersRoot = el('provider-breakdown'), split = result.providers.filter(row => row.totals.total > 0); providersRoot.replaceChildren();
+  // Model bars that map one to one onto providers already say the same thing.
+  if (split.length > 1 && !(single && result.models.length === split.length)) for (const provider of activeProviders) {
+    const usage = split.find(row => row.key === provider); if (!usage) continue;
+    const row = node('div', undefined, 'provider-row'); row.dataset.provider = provider; row.title = `${number(usage.totals.total)} tokens · ${requests(usage.totals.requests)}`;
+    row.append(providerIcon(provider), node('span', providerLabel(provider)), node('strong', compact(usage.totals.total)), node('span', `${Math.round(usage.totals.total / t.total * 100)}% · ${costLabel(usage.cost)}`, 'muted')); providersRoot.append(row);
   }
-  usageTable(el('account-breakdown'), ['Account', 'Provider', 'Input', 'Output', 'Cache read', 'Cache write', 'Total', 'Requests', 'API USD', 'Attribution'], result.accounts.map(row => [usageAccountLabel(row.account), providerName(row.provider), row.totals.input, row.totals.output, row.totals.cacheRead, row.totals.cacheWrite, row.totals.total, row.totals.requests, costLabel(row.cost), attributionCaption(usageDays(), { ...filters, provider: row.provider, accountId: row.account?.id ?? UNKNOWN_ACCOUNT }) || (row.account ? 'Native turn evidence' : 'Unknown')]), 2);
+  const accountRoot = el('account-breakdown'), accountCacheWrites = result.accounts.some(row => row.totals.cacheWrite > 0);
+  usageTable(accountRoot, ['Account', 'Total', 'Input', 'Output', 'Cache read', ...(accountCacheWrites ? ['Cache write'] : []), 'Requests', 'API USD', 'Attribution'], result.accounts.map(row => [usageAccountLabel(row.account), row.totals.total, row.totals.input, row.totals.output, row.totals.cacheRead, ...(accountCacheWrites ? [row.totals.cacheWrite] : []), row.totals.requests, costLabel(row.cost), attributionCaption(usageDays(), { ...filters, provider: row.provider, accountId: row.account?.id ?? UNKNOWN_ACCOUNT }) || (row.account ? 'Native turn evidence' : 'Unknown')]));
+  accountRoot.querySelectorAll('tr').forEach((line, index) => {
+    line.lastElementChild!.className = 'muted'; if (!index) return;
+    const row = result.accounts[index - 1]!, label = node('div', undefined, 'model-label'); label.append(providerIcon(row.provider), node('span', usageAccountLabel(row.account))); label.title = providerName(row.provider);
+    line.cells[0]!.replaceChildren(label);
+  });
   const periodsDescending = result.periods.slice().reverse();
   el('period-title').textContent = `${cycleData?.bucket === 'hour' ? 'Hourly' : { day: 'Daily', week: 'Weekly', month: 'Monthly' }[filters.grouping]} breakdown by model`;
-  el('period-caption').textContent = cycleData ? `${cycleData.bucket === 'hour' ? 'Hours' : 'Days'} of the selected ${window} cycle in your local timezone · select a period to show or hide its models` : `${filters.grouping === 'week' ? 'Weeks start Monday' : `Calendar ${filters.grouping === 'day' ? 'days' : 'months'} in your local timezone`} · select a period to show or hide its models`;
+  el('period-caption').textContent = !cycleData && filters.grouping === 'week' ? 'Weeks start Monday' : '';
   const quotaRates: QuotaRates = new Map();
   for (const provider of activeProviders) if (!filters.provider || filters.provider === provider) { const trends = usableQuotaTrends(provider, usageDays(), filters); if (trends.length) quotaRates.set(provider, trends); }
   renderPeriods(periodsDescending.slice(0, shared.periodLimit), quotaRates, window);

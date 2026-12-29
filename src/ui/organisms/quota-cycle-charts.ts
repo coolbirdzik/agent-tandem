@@ -144,7 +144,8 @@ export function quotaCycleCharts(cycles: QuotaCycle[], weightedRate: number, sco
       body.append(line);
     }
     table.append(group, body); sheet.replaceChildren(table);
-    caption.textContent = `${shown.length < cycles.length ? `Latest ${shown.length} of ${cycles.length}` : shown.length} quota ${cycles.length === 1 ? 'cycle' : 'cycles'}${rate ? ` · dashed line: weighted average ${compact(weightedRate)} tokens / 1%` : change ? ' · change in tokens / 1% · compared with the previous recorded cycle' : metric === 'capacityTokens' ? ' · extrapolated from recorded usage' : ' · observed portion of each cycle'} · A cycle starts at the last 100% reading; partial starts are unconfirmed`;
+    caption.textContent = `${shown.length < cycles.length ? `Latest ${shown.length} of ${cycles.length}` : shown.length} quota ${cycles.length === 1 ? 'cycle' : 'cycles'}${rate ? ` · dashed line: weighted average ${compact(weightedRate)} tokens / 1%` : change ? ' · change in tokens / 1% · compared with the previous recorded cycle' : metric === 'capacityTokens' ? ' · extrapolated from recorded usage' : ' · observed portion of each cycle'}`;
+    caption.title = 'A cycle starts at the last 100% reading; partial starts are unconfirmed.';
     showCycle(selected);
   }
   select.onchange = draw;

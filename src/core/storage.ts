@@ -3,6 +3,7 @@ import { lstat, readdir, readFile, unlink, writeFile, rename } from 'node:fs/pro
 import path from 'node:path';
 import { assertPath } from './history';
 import { withStorageLock } from './storage-lock';
+import { cliStorage, isCliData, type CliStorageGroup } from './cli-storage';
 import { gitRefPattern } from './git-refs';
 import { TIMELINE_KEY } from './checkpoints';
 
@@ -96,6 +97,8 @@ const add = (set: Set<string>, id: unknown, pattern: RegExp) => {
 export interface StorageState {
   status: 'idle' | 'loading' | 'ready' | 'cleaning' | 'error'; root: string; total?: number;
   categories?: { label: string; bytes: number; files: number }[];
+  cliData?: CliStorageGroup[];
+  cliResult?: { bytes: number; removed: number; skipped: number; failed: number };
   cleanable?: { bytes: number; files: number }; cleanupBlocked?: string; error?: string;
   missingBlobs?: number;
   plan?: CleanupPlan; result?: CleanupResult; progress?: StorageProgress;
@@ -128,7 +131,17 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   }));
   return results;
 }
-const category = (name: string) => name.startsWith('reviews/') ? 'Review snapshots & tracking' : /^(blobs|snapshots|sessions)\//.test(name) ? 'Recorded demo history' : name.startsWith('checkpoints/') ? 'Message checkpoints & Undo' : name.startsWith('attachments/') ? 'Chat attachments' : name.startsWith('usage/') ? 'Usage & account evidence' : 'Preferences & other data';
+function category(name: string) {
+  if (name.startsWith('reviews/')) return 'Review snapshots & tracking';
+  if (/^(blobs|snapshots|sessions)\//.test(name)) return 'Recorded demo history';
+  if (name.startsWith('checkpoints/')) return 'Message checkpoints & Undo';
+  if (name.startsWith('attachments/')) return 'Chat attachments';
+  if (name.startsWith('usage/')) return 'Usage & account evidence';
+  if (isCliData(name)) return 'CLI cache & tools';
+  if (name.startsWith('accounts/staging/')) return 'Account staging';
+  if (name.startsWith('accounts-backup-')) return 'Account backups';
+  return 'Preferences & other data';
+}
 
 export class StorageManager {
   constructor(readonly root: string) {}
@@ -512,10 +525,27 @@ export class StorageManager {
   async inspect(): Promise<StorageState> {
     return withStorageLock(this.root, async () => this.summarize(await this.inventory()));
   }
+  /** Compare the confirmed keys to a new locked inventory. A changed group is skipped in full. */
+  async cleanupCliCaches(approved: CliStorageGroup[]) {
+    return withStorageLock(this.root, async () => {
+      const { candidates } = cliStorage(await this.inventory(), Date.now());
+      const files: StoredFile[] = [];
+      let skipped = 0;
+      for (const group of approved) {
+        const current = group.key && candidates.get(group.key);
+        if (!current) { skipped += group.availableFiles; continue; }
+        files.push(...current);
+        candidates.delete(group.key!);
+      }
+      const result = await this.removeFiles(files, files);
+      return { removed: result.removed, bytes: result.bytes, skipped: skipped + result.skipped, failed: result.failures.length };
+    });
+  }
   private async summarize(files: StoredFile[]): Promise<StorageState> {
     const groups = new Map<string, { label: string; bytes: number; files: number }>();
     for (const file of files) { const label = category(file.relative), row = groups.get(label) ?? { label, bytes: 0, files: 0 }; row.bytes += file.bytes; row.files++; groups.set(label, row); }
     const state: StorageState = { status: 'ready', root: this.root, total: files.reduce((n, file) => n + file.bytes, 0), categories: [...groups.values()] };
+    state.cliData = cliStorage(files, Date.now()).groups;
     try {
       state.histories = [...(await this.historyInventory(files)).values()].map(group => group.history).sort((a, b) => b.reclaimable - a.reclaimable || b.bytes - a.bytes || a.id.localeCompare(b.id));
       const missing = new Set<string>(), unused = await this.candidates(files, Date.now(), new Map(), new Set(), false, grace, missing);
