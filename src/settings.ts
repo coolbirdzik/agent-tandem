@@ -46,9 +46,9 @@ const savedViewState = api.getState();
 let sidebarCollapsed = savedViewState?.sidebarCollapsed ?? window.innerWidth <= 600;
 function syncSidebar() {
   document.body.dataset.sidebarCollapsed = String(sidebarCollapsed);
-  const toggle = el<HTMLButtonElement>('sidebar-toggle'), label = sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  const toggle = el<HTMLButtonElement>('sidebar-toggle'), label = sidebarCollapsed ? 'Show tab labels' : 'Hide tab labels';
   toggle.setAttribute('aria-expanded', String(!sidebarCollapsed)); toggle.setAttribute('aria-label', label); toggle.title = label;
-  toggle.querySelector('.codicon')!.className = `codicon codicon-layout-sidebar-left${sidebarCollapsed ? '-off' : ''}`;
+  toggle.querySelector('.codicon')!.className = `codicon codicon-${sidebarCollapsed ? 'unfold' : 'fold'}`;
   document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(button => {
     if (sidebarCollapsed) button.title = button.getAttribute('aria-label')!;
     else button.removeAttribute('title');

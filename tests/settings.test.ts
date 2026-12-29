@@ -42,8 +42,8 @@ describe('Settings usage dashboard', () => {
     expect(entries.every(entry => !entry.hasAttribute('title'))).toBe(true);
     toggle.click();
     expect(document.body.dataset.sidebarCollapsed).toBe('true');
-    expect(toggle.getAttribute('aria-label')).toBe('Expand sidebar');
-    expect(toggle.querySelector('.codicon-layout-sidebar-left-off')).not.toBeNull();
+    expect(toggle.getAttribute('aria-label')).toBe('Show tab labels');
+    expect(toggle.querySelector('.codicon-unfold')).not.toBeNull();
     expect(entries.map(entry => entry.title)).toEqual(['Dashboard', 'Accounts', 'CLIs', 'Preferences', 'Storage']);
     expect(setState).toHaveBeenLastCalledWith({ sidebarCollapsed: true });
     entries.find(entry => entry.dataset.page === 'accounts')!.click();
@@ -59,7 +59,7 @@ describe('Settings usage dashboard', () => {
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'storage', value: undefined });
     toggle.click();
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(toggle.querySelector('.codicon-layout-sidebar-left')).not.toBeNull();
+    expect(toggle.querySelector('.codicon-fold')).not.toBeNull();
     expect(entries.every(entry => !entry.hasAttribute('title'))).toBe(true);
     expect(setState).toHaveBeenLastCalledWith({ sidebarCollapsed: false });
   });
