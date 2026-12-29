@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.73] - 2026-12-29
+
 ### Added
 
 - **Storage → Extension data → Manage CLI data** shows cache, plugin and skill sizes for each saved account. Select catalogs and old temporary downloads to clear, review the total and confirm. Deleted skills require a separate selection. Installed plugins, synced skills and sign-ins stay in place.
@@ -767,7 +769,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.72...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.73...HEAD
+[0.1.73]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.72...v0.1.73
 [0.1.72]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.71...v0.1.72
 [0.1.71]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.70...v0.1.71
 [0.1.70]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.69...v0.1.70
