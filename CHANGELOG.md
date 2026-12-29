@@ -8,6 +8,10 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- **Storage → Extension data → Manage CLI data** shows cache, plugin and skill sizes for each saved account. Select catalogs and old temporary downloads to clear, review the total and confirm. Deleted skills require a separate selection. Installed plugins, synced skills and sign-ins stay in place.
+
 ## [0.1.72] - 2026-12-29
 
 ### Changed

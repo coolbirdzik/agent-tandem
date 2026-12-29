@@ -1,4 +1,13 @@
 import type { StorageState } from './storage';
+import type { AccountProfile } from './account-profiles';
+import { accountProviderName } from './account-providers';
+
+export function cliProfileLabel(id: string, profiles: AccountProfile[] = []) {
+  const profile = profiles.find(row => row.id === id);
+  if (!profile) return `Saved profile · ${id.slice(-6)}`;
+  const label = profile.label.trim() || profile.identity?.email || id.slice(-6);
+  return `${accountProviderName(profile.provider)} · ${label}`;
+}
 
 export interface ExtensionStorageUsage {
   status: 'idle' | 'loading' | 'ready' | 'error'; total?: number; files?: number;
