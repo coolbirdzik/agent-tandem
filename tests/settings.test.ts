@@ -8,8 +8,9 @@ import { usageAccount, UNKNOWN_ACCOUNT } from '../src/core/usage-account';
 import { codexTokenActivity } from '../src/core/api-token-activity';
 import { quotaMeters, type QuotaObservation } from '../src/core/quota-estimate';
 const getState = vi.fn(), setState = vi.fn();
-const postMessage = vi.fn(), listeners: [string, EventListenerOrEventListenerObject, boolean | AddEventListenerOptions | undefined][] = [];
+const postMessage = vi.fn();
 const resources = { script: '/settings.js', style: '/settings.css', icons: '/codicon.css', claude: '/claude.svg', codex: '/codex.svg', cspSource: 'https://test.invalid', nonce: 'nonce' };
+const markup = settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
 const row = (day: string, provider: 'Codex' | 'Claude', model: string, total: number): UsageDay => ({ ...emptyTotals(), day, provider, model, input: total - 20, output: 20, cacheRead: 100, total, requests: 1 });
 const value: UsageDashboardState = { status: 'ready', preferences: { showQuotaInStatusBar: true, grouping: 'day' }, data: {
   days: [row('2026-09-30', 'Codex', 'codex-model', 200), row('2026-10-01', 'Claude', 'claude-model', 400), row('2026-10-09', 'Codex', 'codex-model', 600)],
@@ -24,15 +25,47 @@ function pickScope(value: string) {
   [...document.querySelectorAll<HTMLElement>('#filter-scope-options [role=option]')].find(option => option.dataset.value === value)!.click();
 }
 function choose(id: string, value: string) { const element = document.getElementById(id) as HTMLSelectElement; element.value = value; element.dispatchEvent(new Event('change')); }
-beforeEach(async () => {
-  vi.resetModules(); postMessage.mockClear(); getState.mockReset(); setState.mockReset();
-  document.write(settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, ''));
-  vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage, getState, setState }));
-  const add = window.addEventListener.bind(window);
-  vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => { if (['message', 'scroll', 'resize', 'click', 'focusin'].includes(type)) listeners.push([type, listener, options]); add(type, listener, options); });
+function trackListeners(target: EventTarget) {
+  const add = vi.spyOn(target, 'addEventListener');
+  return () => {
+    for (const [type, listener, options] of add.mock.calls) target.removeEventListener(type, listener, options);
+    add.mockRestore();
+  };
+}
+let disposeSettings: (() => void) | undefined;
+async function mountSettings() {
+  disposeSettings?.();
+  document.write(markup);
+  const removeWindowListeners = trackListeners(window);
+  const removeDocumentListeners = trackListeners(document);
+  const observe = vi.spyOn(window.MutationObserver.prototype, 'observe');
+  const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
+  const startInterval = vi.spyOn(globalThis, 'setInterval');
+  // Each import creates a webview, but Vitest reuses the document and window for the whole file.
+  disposeSettings = () => {
+    removeWindowListeners();
+    removeDocumentListeners();
+    for (const observer of new Set(observe.mock.contexts)) {
+      if (observer instanceof window.MutationObserver) observer.disconnect();
+    }
+    for (const result of requestFrame.mock.results) if (result.type === 'return') window.cancelAnimationFrame(result.value);
+    for (const result of startInterval.mock.results) if (result.type === 'return') clearInterval(result.value);
+    observe.mockRestore();
+    requestFrame.mockRestore();
+    startInterval.mockRestore();
+  };
+  vi.resetModules();
   await import('../src/settings.js');
+}
+beforeEach(async () => {
+  postMessage.mockClear(); getState.mockReset(); setState.mockReset();
+  vi.stubGlobal('acquireVsCodeApi', () => ({ postMessage, getState, setState }));
+  await mountSettings();
 });
-afterEach(() => { for (const [type, listener, options] of listeners.splice(0)) window.removeEventListener(type, listener, options); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
+afterEach(() => {
+  disposeSettings?.(); disposeSettings = undefined;
+  vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren();
+});
 describe('Settings usage dashboard', () => {
   it('collapses navigation with accessible names and hover titles, and keeps page actions working', () => {
     render();
@@ -332,11 +365,8 @@ describe('Settings usage dashboard', () => {
     expect(postMessage).toHaveBeenLastCalledWith({ type: 'cliAction', value: expect.objectContaining({ action: 'remove', provider: 'Claude', id: 'cl' }) });
   });
   it('restores a collapsed sidebar when the webview is recreated', async () => {
-    for (const [type, listener, options] of listeners.splice(0)) window.removeEventListener(type, listener, options);
-    document.write(settingsHtml(resources).replace(/<link[^>]+>/g, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, ''));
     getState.mockReturnValue({ sidebarCollapsed: true });
-    vi.resetModules();
-    await import('../src/settings.js');
+    await mountSettings();
     expect(document.body.dataset.sidebarCollapsed).toBe('true');
     expect(document.querySelector('#sidebar-toggle')!.getAttribute('aria-expanded')).toBe('false');
     expect(document.querySelector<HTMLButtonElement>('[data-page="preferences"]')!.title).toBe('Preferences');
