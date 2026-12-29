@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { PROVIDER_GLYPHS, QUOTA_GLYPHS, QUOTA_WINDOW_GLYPHS, compactCountdown, quotaGlyphCharacter, quotaStatuses } from '../src/core/quota-status';
+import { quotaPeriod, quotaWindowText } from '../src/core/quota-windows';
 import { statusBarPreferences, statusBarPreferenceChanges } from '../src/core/status-bar-preferences';
 
 const state = { composeProvider: 'Claude' as const, accounts: {
@@ -90,14 +91,14 @@ it('contributes every quota glyph as a product icon at the character the setting
   const icons = JSON.parse(readFileSync('package.json', 'utf8')).contributes.icons as Record<string, { default: { fontPath: string; fontCharacter: string } }>;
   for (const kind of Object.keys(QUOTA_GLYPHS)) for (let eighths = 0; eighths <= 8; eighths++) {
     const reference = `$(agent-tandem-quota-${kind}-${eighths})`, icon = icons[reference.slice(2, -1)]!;
-    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v3.ttf');
+    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v4.ttf');
     expect(String.fromCodePoint(parseInt(icon.default.fontCharacter.slice(1), 16))).toBe(quotaGlyphCharacter(reference));
   }
   expect(quotaGlyphCharacter('$(agent-tandem-codex)')).toBeUndefined();
-  for (const [name, code] of Object.entries(PROVIDER_GLYPHS)) expect(icons[`agent-tandem-${name}`]!.default).toEqual({ fontPath: './media/status-bar-icons-v3.ttf', fontCharacter: `\\${code.toString(16).toUpperCase()}` });
+  for (const [name, code] of Object.entries(PROVIDER_GLYPHS)) expect(icons[`agent-tandem-${name}`]!.default).toEqual({ fontPath: './media/status-bar-icons-v4.ttf', fontCharacter: `\\${code.toString(16).toUpperCase()}` });
   for (const [label, code] of Object.entries(QUOTA_WINDOW_GLYPHS)) {
     const reference = `$(agent-tandem-quota-window-${label})`, icon = icons[reference.slice(2, -1)]!;
-    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v3.ttf');
+    expect(icon.default.fontPath).toBe('./media/status-bar-icons-v4.ttf');
     expect(parseInt(icon.default.fontCharacter.slice(1), 16)).toBe(code);
     expect(quotaGlyphCharacter(reference)).toBe(String.fromCodePoint(code));
   }
@@ -114,10 +115,23 @@ it('shows Kimi coding quota, platform balance and missing keys in the status bar
     profile('Kimi Code', { status: 'available', windows: [{ id: 'limit_5h', label: '5h', usedPercent: 30 }, { id: 'limit_month_total', label: 'Monthly', usedPercent: 80 }] }),
     profile('Kimi Platform', { status: 'available', windows: [], credits: 'Balance: $49.59' }),
   ] }, preferences);
-  expect(statuses.map(status => status.label)).toEqual(['$(agent-tandem-quota-window-5h) 70% · Monthly 20%', 'Kimi Platform · Balance: $49.59']);
+  expect(statuses.map(status => status.label)).toEqual(['$(agent-tandem-quota-window-5h) 70% · $(agent-tandem-quota-window-30d) 20%', 'Kimi Platform · Balance: $49.59']);
   expect(statuses.map(status => status.icon)).toEqual(['agent-tandem-kimi', 'agent-tandem-kimi']); expect(statuses[0]!.tooltip).toContain('Kimi Code');
   expect(statuses[0]!.tone).toBe('warning'); expect(statuses[1]!.tooltip).not.toContain('has not been reported');
   expect(quotaStatuses({}, preferences)[0]!.text).toBe('$(agent-tandem-kimi) No API key');
+});
+it('badges daily and monthly windows, keeping the limit name around them', () => {
+  const label = (style: 'compact' | 'text') => quotaStatuses({ accounts: { Codex: { status: 'ready', quota: { status: 'available', windows: [
+    { id: 'day', label: '1d', usedPercent: 10 }, { id: 'month', label: '30d', usedPercent: 20 }, { id: 'extra', label: 'Extra usage · Monthly', usedPercent: 30 }, { id: 'year', label: '365d', usedPercent: 40 },
+  ] } } } }, statusBarPreferences({ providers: 'codex', style }))[0]!.label;
+  expect(label('compact')).toBe('$(agent-tandem-quota-window-1d) 90% · $(agent-tandem-quota-window-30d) 80% · Extra usage · $(agent-tandem-quota-window-30d) 70% · 365d 60%');
+  expect(label('text')).toContain('30d 80%');
+  expect(['1d', 'Spark · 30d', 'Monthly'].map(quotaWindowText)).toEqual(['daily', 'Spark · monthly', 'Monthly']);
+});
+it('matches near-exact window lengths to a period the way Codex does', () => {
+  expect(['299m', '24h', '10079m', '730h', '31d', 'Monthly'].map(quotaPeriod)).toEqual(['5h', '1d', '7d', '30d', '30d', '30d']);
+  expect(['1h', '3h', '14d', '365d', 'Reserve', ''].map(quotaPeriod)).toEqual(Array(6).fill(undefined));
+  expect(quotaWindowText('Model · 730h')).toBe('Model · monthly');
 });
 it('supports custom status bar apps including Antigravity, Cursor and Claude Desktop', () => {
   expect(statusBarPreferenceChanges({ providers: 'custom', apps: ['Codex', 'Antigravity', 'Cursor', 'Antigravity'] })).toEqual([

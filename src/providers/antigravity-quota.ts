@@ -124,19 +124,14 @@ export function antigravityQuota(value: unknown): AccountQuota {
   return { status: 'available', windows, ...(credits ? { credits } : {}) };
 }
 
-/** Discover the official `agy` CLI executable without running arbitrary shell commands. */
-export async function findAntigravityCLI(configured = ''): Promise<string | undefined> {
-  if (configured) {
-    if (path.isAbsolute(configured) && await exists(configured)) return configured;
-    return undefined;
-  }
-  const name = process.platform === 'win32' ? 'agy.exe' : 'agy';
-  const folders = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+/** Install folders of the official `agy` CLI, searched after PATH. */
+export function antigravityCLIFolders(): string[] {
   const home = os.homedir();
-  const extra = process.platform === 'win32' ? [
+  return process.platform === 'win32' ? [
     path.join(home, '.gemini', 'bin'),
     path.join(home, '.gemini', 'antigravity', 'bin'),
     path.join(home, '.local', 'bin'),
+    path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin'),
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Antigravity', 'bin'),
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Antigravity'),
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Antigravity IDE', 'bin'),
@@ -155,8 +150,18 @@ export async function findAntigravityCLI(configured = ''): Promise<string | unde
     path.join(home, '.local', 'bin'),
     '/usr/local/bin',
   ];
+}
+
+/** Discover the official `agy` CLI executable without running arbitrary shell commands. */
+export async function findAntigravityCLI(configured = ''): Promise<string | undefined> {
+  if (configured) {
+    if (path.isAbsolute(configured) && await exists(configured)) return configured;
+    return undefined;
+  }
+  const name = process.platform === 'win32' ? 'agy.exe' : 'agy';
+  const folders = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
   const seen = new Set<string>();
-  for (const folder of [...folders, ...extra]) {
+  for (const folder of [...folders, ...antigravityCLIFolders()]) {
     if (!folder || !path.isAbsolute(folder)) continue;
     const key = process.platform === 'win32' ? folder.toLowerCase() : folder;
     if (seen.has(key)) continue;

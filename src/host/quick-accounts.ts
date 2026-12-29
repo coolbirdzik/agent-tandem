@@ -6,12 +6,13 @@ import type { ProviderAccountStatus } from '../providers/account-status';
 import { compactCountdown, quotaWindowIconLabel } from '../core/quota-status';
 import { uniqueQuotaWindows } from '../core/quota-windows';
 import { uniqueAccountProfiles, accountProfileStatus } from '../core/account-display';
+import { canOpenClaudeLimitResets, claudeLimitResetsHint, claudeLimitResetsLabel } from '../core/claude-limit-resets';
 
-interface Item extends vscode.QuickPickItem { action?: 'switch' | 'all' | 'reset' | 'log' | 'dashboard' | 'reload'; id?: string }
+interface Item extends vscode.QuickPickItem { action?: 'switch' | 'all' | 'reset' | 'claudeResets' | 'log' | 'dashboard' | 'reload'; id?: string }
 interface Dependencies {
   state(): UsageDashboardState; publish(): Promise<void>; refresh(signal: AbortSignal): Promise<void>;
   switch(id: string): Promise<void>; open(page: 'dashboard' | 'accounts'): Promise<void>; report(error: unknown): void;
-  resetUsage(): Promise<void>; reload?(): Promise<void>;
+  resetUsage(): Promise<void>; openClaudeLimitResets(): Promise<void>; reload?(): Promise<void>;
 }
 export function quickQuota(status?: ProviderAccountStatus) {
   const windows = uniqueQuotaWindows(status?.quota?.windows);
@@ -52,6 +53,7 @@ export class QuickAccounts implements vscode.Disposable {
         const item = picker.selectedItems[0];
         if (!item?.action) return;
         if (item.action === 'dashboard') { this.dispose(); void this.deps.open('dashboard').catch(this.deps.report); }
+        else if (item.action === 'claudeResets') { this.dispose(); void this.deps.openClaudeLimitResets().catch(this.deps.report); }
         else if (item.action === 'reload') { this.dispose(); void Promise.resolve(this.deps.reload?.()).catch(this.deps.report); }
         else if (item.action === 'all') { this.provider = undefined; picker.value = ''; this.update(); }
         else if (item.action === 'log') { this.logOpen = !this.logOpen; this.update(); }
@@ -128,13 +130,17 @@ export class QuickAccounts implements vscode.Disposable {
       const logs = this.logOpen ? operation.logs : [];
       for (const log of logs) items.push({ label: `$(${log.level === 'error' ? 'error' : log.level === 'success' ? 'check' : 'circle-small-filled'}) ${log.message}`, description: new Date(log.at).toLocaleTimeString() });
     }
-    const codex = state.accounts?.Codex;
+    const codex = state.accounts?.Codex, claude = state.accounts?.Claude?.account, usage: Item[] = [];
     if ((!this.provider || this.provider === 'Codex') && codex?.account?.signedIn && codex.account.method === 'ChatGPT') {
       const count = codex.quota?.bankedResets?.availableCount;
-      items.push({ label: 'Usage', kind: vscode.QuickPickItemKind.Separator }, { label: '$(discard) Reset Codex usage', description: count === undefined ? 'Refresh quota to check resets' : `${count} earned reset${count === 1 ? '' : 's'} available`,
+      usage.push({ label: '$(discard) Reset Codex usage', description: count === undefined ? 'Refresh quota to check resets' : `${count} earned reset${count === 1 ? '' : 's'} available`,
         detail: state.accountSwitchBlocked || (count ? 'Uses 1 earned reset to restore eligible quota' : 'No earned reset is available'),
         ...(count && codex.status === 'ready' && !codex.quotaCached && !state.accountSwitchBlocked && !state.accountsBusy && !this.working ? { action: 'reset' as const } : {}), alwaysShow: true });
     }
+    if ((!this.provider || this.provider === 'Claude') && canOpenClaudeLimitResets(claude)) {
+      usage.push({ label: '$(link-external) Claude limit resets', description: claudeLimitResetsLabel, detail: claudeLimitResetsHint(claude), action: 'claudeResets', alwaysShow: true });
+    }
+    if (usage.length) items.push({ label: 'Usage', kind: vscode.QuickPickItemKind.Separator }, ...usage);
     if (state.accountsError || state.accountsNotice) items.push({ label: `$(${state.accountsError ? 'error' : 'check'}) ${state.accountsError || state.accountsNotice}`, alwaysShow: true });
     if (this.provider) items.push({ label: '$(list-selection) Show all accounts', action: 'all', alwaysShow: true });
     items.push({ label: 'Open', kind: vscode.QuickPickItemKind.Separator },

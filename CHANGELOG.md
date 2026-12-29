@@ -14,6 +14,27 @@ Historical release dates and boundaries are reconstructed from package version c
 - **Overview** lists accounts as aligned rows; click anywhere on a row to filter the dashboard to that account. A single day, such as **Today**, shows labelled bars per model instead of one stacked column.
 - **Quota** shows each window on one line with its reset time and what is left. Burn-down cards share one legend and show the verdict and last-hour rate, with the other rates in a tooltip. **Tokens per 1% quota** keeps the rate, full cycle and tokens left in view; open **Cycle history** for the charts, table and calculation.
 - **Details** starts with your Local token totals, each with its API-equivalent cost. When a range has several days, weeks or months, their models start collapsed; use **Expand all** or click a period to see them.
+- The button that collapses the dashboard's bottom navigation now uses horizontal fold and unfold icons, and its tooltip says **Hide tab labels** or **Show tab labels**.
+
+## [0.1.71] - 2026-12-25
+
+### Added
+
+- **Open limit resets on claude.ai** in the Claude Code quota hover, the account picker and the active account's card in **Accounts** opens the page where you can use a Claude limit reset. Claude does not allow using resets from an IDE, so you confirm in the browser and then refresh quota in AgentTandem.
+- Daily and monthly quota windows now have their own badges next to the 5-hour and weekly ones, in the status bar, chat panel, dashboard and account picker. The monthly badge covers the **Kimi Code** monthly quota, monthly **Codex** limits and the **Claude Code** extra usage limit, which is now labeled as monthly.
+- **Codex** accounts billed by credits or spend, such as some Business and Enterprise seats, now show their monthly spend limit and when it resets.
+- **Cursor** accounts now show their weekly or monthly quota, reset time and capped extra usage in the status bar and **Accounts**. AgentTandem reads it from `cursor-agent` when that runs Grok Build with the same account, and otherwise from the Cursor dashboard with the app's saved sign-in, which is sent only to `cursor.com`. The dashboard cannot be used when Cursor encrypts its saved sign-in, as newer versions do on macOS. Choose which `cursor-agent` to use in **Dashboard → CLIs**.
+- **Dashboard → CLIs** now also lists the **Antigravity** (`agy`), **Cursor** (`cursor-agent`) and **Kimi Code** (`kimi`) CLIs, with their versions and locations. Installed ones are found the first time you open the page. For Antigravity you can also choose which `agy` reads your quota, and quota now works with the official installer's folder on Windows.
+- **Scan** in **Dashboard → CLIs** now finds **Codex** in the ChatGPT desktop app, **Claude Code** in Claude Desktop, and global installs that are missing from the editor's PATH. Each entry shows whether it comes from a global installation, an editor extension or a desktop app.
+
+### Changed
+
+- Quota window badges, such as 5-hour and weekly, now use bolder lettering at the same size, so they are easier to read.
+- **Codex** and **Claude Code** CLIs found by **Scan** are now enabled right away. CLIs you disabled stay disabled, and one that fails its version check shows **Unavailable**.
+- When the Codex or Claude Code extension upgrades, its entry in **Dashboard → CLIs** now moves to the new version, keeping your default and project choices, and older versions leave the list.
+- **Check providers** in **Dashboard → CLIs** is now **Check** and tests only the provider whose tab is open.
+- **Scan** looks for bundled CLIs only in the extension folder of the editor you are using, not in those of other editors. Entries you already have stay listed.
+- **Dashboard → CLIs** now removes entries whose executable no longer exists, such as versions left behind by an editor extension update, when you open or refresh the page, **Scan** or **Check versions**. A missing CLI that is your default or selected in an open project stays listed so you can choose a replacement.
 
 ## [0.1.70] - 2026-12-22
 
@@ -740,7 +761,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.70...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.71...HEAD
+[0.1.71]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.70...v0.1.71
 [0.1.70]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.69...v0.1.70
 [0.1.69]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.68...v0.1.69
 [0.1.68]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.67...v0.1.68

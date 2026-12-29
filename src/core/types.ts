@@ -28,7 +28,7 @@ export interface Session {
   steps: Step[];
 }
 export interface ProviderStatus {
-  provider: 'Codex' | 'Claude';
+  provider: import('../providers/cli-registry').CLIProvider;
   available: boolean;
   version?: string;
   executable?: string;

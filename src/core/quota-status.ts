@@ -5,7 +5,7 @@ import type { ProviderAccountStatus } from '../providers/account-status';
 import type { UsageDashboardState } from './usage-dashboard';
 import { bankedResetCountdown, bankedResetDetails } from './banked-resets';
 import { statusBarPreferences, type StatusBarPreferences } from './status-bar-preferences';
-import { uniqueQuotaWindows } from './quota-windows';
+import { quotaPeriod, splitQuotaPeriods, uniqueQuotaWindows } from './quota-windows';
 type QuotaState = {
   conversation?: ViewState['conversation'];
   composeProvider?: AccountProvider;
@@ -18,17 +18,18 @@ function quotaProgress(remaining: number) {
   const full = Math.floor(steps / 8), partial = '▏▎▍▌▋▊▉'[steps % 8 - 1] ?? '';
   return `${('█'.repeat(full) + partial).padEnd(5, '░')} ${Math.round(remaining * 10) / 10}%`;
 }
-/** Ring and column product icons in media/status-bar-icons-v3.ttf, one glyph per eighth of remaining quota. */
+/** Ring and column product icons in media/status-bar-icons-v4.ttf, one glyph per eighth of remaining quota. */
 export const QUOTA_GLYPHS = { ring: 0xE010, level: 0xE020 } as const;
-export const QUOTA_WINDOW_GLYPHS = { '5h': 0xE030, '7d': 0xE031 } as const;
+export const QUOTA_WINDOW_GLYPHS = { '5h': 0xE030, '7d': 0xE031, '1d': 0xE032, '30d': 0xE033 } as const;
 export const PROVIDER_GLYPHS = { codex: 0xE001, claude: 0xE002, gemini: 0xE003, kimi: 0xE004 } as const;
 /** Only known quota-window names become icons; provider-specific names stay readable. */
 export function quotaWindowIcon(label: string) {
-  return Object.hasOwn(QUOTA_WINDOW_GLYPHS, label) ? `$(agent-tandem-quota-window-${label})` : undefined;
+  const period = quotaPeriod(label);
+  return period ? `$(agent-tandem-quota-window-${period})` : undefined;
 }
 /** Preserve model/limit context around period names, with optional escaping for native hover HTML. */
 export function quotaWindowIconLabel(label: string, text: (part: string) => string = part => part) {
-  return label.split(/\b(5h|7d)\b/).map(part => quotaWindowIcon(part) ?? text(part)).join('');
+  return splitQuotaPeriods(label).map(part => quotaWindowIcon(part) ?? text(part)).join('');
 }
 /** Keep unfamiliar windows and verbose text readable; compact styles use boxed SVG-derived badges. */
 function quotaWindowLabel(label: string, style: StatusBarPreferences['style']) {
@@ -39,7 +40,7 @@ function quotaGlyph(kind: keyof typeof QUOTA_GLYPHS, remaining: number) {
 }
 /** Font character for a quota product icon reference, for webviews that cannot render `$(…)`. */
 export function quotaGlyphCharacter(reference: string) {
-  const window = /^\$\(agent-tandem-quota-window-(5h|7d)\)$/.exec(reference);
+  const window = /^\$\(agent-tandem-quota-window-(5h|1d|7d|30d)\)$/.exec(reference);
   if (window) return String.fromCodePoint(QUOTA_WINDOW_GLYPHS[window[1] as keyof typeof QUOTA_WINDOW_GLYPHS]);
   const match = /^\$\(agent-tandem-quota-(ring|level)-([0-8])\)$/.exec(reference);
   return match ? String.fromCodePoint(QUOTA_GLYPHS[match[1] as keyof typeof QUOTA_GLYPHS] + Number(match[2])) : undefined;

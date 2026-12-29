@@ -1,11 +1,13 @@
 import * as vscode from 'vscode';
 import path from 'node:path';
 import type { CLIRegistration } from '../core/cli-store';
-import type { ConversationProvider } from '../providers/conversations';
+import { accountProviderName } from '../core/account-providers';
+import { isChatCLI, type CLIProvider } from '../providers/cli-registry';
 import { executableInCLIFolder } from '../providers/probe';
+import { toolCLIInFolder } from '../providers/tool-cli';
 
 export async function addCLIInput(
-  provider: ConversationProvider,
+  provider: CLIProvider,
   project: string | undefined,
   verify: (executable: string, signal: AbortSignal) => Promise<CLIRegistration>,
 ) {
@@ -24,7 +26,7 @@ export async function addCLIInput(
   let registration: CLIRegistration | undefined;
   let customName: string | undefined;
 
-  input.title = `Add ${provider === 'Claude' ? 'Claude Code' : provider} CLI`;
+  input.title = `Add ${accountProviderName(provider)} CLI`;
   input.totalSteps = 2;
 
   function showExecutable() {
@@ -78,7 +80,7 @@ export async function addCLIInput(
           });
           if (!picked?.[0]) return;
           folder = picked[0];
-          const found = await executableInCLIFolder(provider === 'Codex' ? 'codex' : 'claude', folder.fsPath);
+          const found = await (isChatCLI(provider) ? executableInCLIFolder(provider === 'Codex' ? 'codex' : 'claude', folder.fsPath) : toolCLIInFolder(provider, folder.fsPath));
           if (found) input.value = found;
           input.validationMessage = found ? undefined : `No ${provider} executable found in this folder. Browse again or enter its path.`;
         } catch (error) {

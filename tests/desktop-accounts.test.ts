@@ -87,6 +87,14 @@ describe('Native desktop sign-ins', () => {
     expect(active.account?.plan).toBe('Google AI Pro');
     expect(active.quota?.windows[0]?.usedPercent).toBe(25);
   });
+  it('reads Cursor quota for the active account and leaves saved accounts to the cache', async () => {
+    const quotaReader = vi.fn(async (_signIn: { email?: string; token?: string }) => ({ quota: { status: 'available' as const, windows: [{ id: 'plan:monthly', label: 'Monthly', usedPercent: 40 }] }, plan: 'Pro' }));
+    const adapter = new DesktopAccounts(undefined, async () => false, undefined, quotaReader), saved = cursor('dev@example.test');
+    expect((await adapter.status(saved)).quota).toBeUndefined(); expect(quotaReader).not.toHaveBeenCalled();
+    const active = await adapter.status(saved, { active: true });
+    expect(quotaReader.mock.calls[0]![0]).toEqual({ email: 'dev@example.test', token: 'secret-dev@example.test' }); expect(active.quota?.windows[0]?.usedPercent).toBe(40);
+    expect((await new DesktopAccounts().status(saved, { active: true })).quota?.status).toBe('unavailable');
+  });
   it('supports pure OS-keyring Antigravity 2 switching without state.vscdb and preserves device IDs when DB exists', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-agy-keyring-')); roots.push(root);
     const auth = (name: string) => JSON.stringify({ token: { access_token: `a-${name}`, refresh_token: `r-${name}` }, email: `${name}@example.test` });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { HistoryStore } from './core/history';
 import { runDemo } from './core/demo';
-import type { Session, SubagentSelection, SubagentTranscript, ViewState } from './core/types';
+import type { ProviderStatus, Session, SubagentSelection, SubagentTranscript, ViewState } from './core/types';
 import { openChanges, TandemView, selectionFrom, SnapshotDocuments } from './host/preview';
 import { openReviewChanges, ReviewDocuments, reviewSnapshotUri } from './host/review-editor';
 import { ReviewWebview } from './host/review-webview';
@@ -18,7 +18,8 @@ import { ImageDiff } from './host/image-diff';
 import { imageSnapshot, imageSnapshots } from './core/media-preview';
 import { gitImageChanges, redirectGitImageDiffs } from './host/git-image-changes';
 import { ReviewHunkActions } from './host/review-hunk-actions';
-import { probeCodex, probeClaude, cliInfo, installedCLIs, type CLIInfo } from './providers/probe';
+import { probeCodex, probeClaude, cliInfo, executableInCLIFolder, installedCLIs, type CLIInfo } from './providers/probe';
+import { supersededExtensionCLI } from './providers/cli-locations';
 import { ManagedCLIResolver } from './providers/managed-cli';
 import { ProjectConversations, claudeMessages, type ClaudeHistoryAPI, type ConversationContent, type ConversationIndex } from './providers/conversations';
 import { claudeContent } from './providers/chat-input';
@@ -45,7 +46,10 @@ import type { ConversationProvider } from './providers/conversations';
 import { AccessModeStore } from './core/access-store';
 import { accessMode, accessSelection, defaultAccessModes } from './providers/access';
 import { CLIStore, type CLIRegistration } from './core/cli-store';
-import { cliRequest, cliPathKey, emptyCLIRegistry, type CLIRegistry, type CLIActive } from './providers/cli-registry';
+import { cliRequest, cliPathKey, emptyCLIRegistry, isChatCLI, CLI_PROVIDERS, TOOL_CLI_PROVIDERS, type CLIEntry, type CLIProvider, type ToolCLIProvider, type CLIRegistry, type CLIActive } from './providers/cli-registry';
+import { installedToolCLIs, quotaExecutable, toolCLIExecutables, toolCLIInfo } from './providers/tool-cli';
+import { readAntigravityQuota } from './providers/antigravity-quota';
+import { readCursorAccountQuota } from './providers/cursor-dashboard';
 import { addCLIInput } from './host/quick-cli';
 import { ContextStore } from './core/context-store';
 import { ChatQueue } from './core/chat-queue';
@@ -75,6 +79,7 @@ import { canUseBankedReset, quotaAccountActionsBlocked } from './core/quota-acco
 import { codexSessionMetadata } from './providers/conversations';
 import { AccountManager } from './host/account-manager';
 import { QuickAccounts } from './host/quick-accounts';
+import { claudeLimitResetsUrl } from './core/claude-limit-resets';
 import { resetCodexUsage } from './providers/codex-usage-reset';
 import { isAccountProvider, isChatAccount, isKeyAccount } from './core/account-providers';
 import { readKimiAccount } from './providers/kimi-quota';
@@ -123,6 +128,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     process.platform === 'win32' ? (action, value) => windowsAntigravityCredential(path.join(context.extensionUri.fsPath, 'media', 'antigravity-credential.ps1'), action, value)
       : process.platform === 'darwin' ? macosAntigravityCredential
         : linuxAntigravityCredential,
+    undefined,
+    async signal => {
+      let executable: string | undefined;
+      try { executable = await quotaExecutable(await cliStore.read(), 'Antigravity'); }
+      catch (error) { return { quota: { status: 'error', windows: [], detail: error instanceof Error ? error.message : String(error) } }; }
+      return readAntigravityQuota(signal, { find: async () => executable });
+    },
+    (signIn, signal) => readCursorAccountQuota(signIn, signal, { find: async () => quotaExecutable(await cliStore.read(), 'Cursor') }),
   );
   const accountProfiles = new AccountProfiles(path.join(context.globalStorageUri.fsPath, 'accounts'), undefined, desktopAccounts);
   const sharedReads = new SharedAccountReads(path.join(context.globalStorageUri.fsPath, 'accounts', 'shared-reads'));
@@ -153,6 +166,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const contextStore = new ContextStore(path.join(context.globalStorageUri.fsPath, 'context'));
   let cliInit: Promise<CLIRegistry> | undefined;
   let cliManaging = false;
+  let cliUpgrade: { key: string; job: Promise<void> } | undefined;
   const modelJobs = new Map<ConversationProvider, { abort: AbortController; job: Promise<void> }>();
   const accountJobs = new Map<ConversationProvider, { abort: AbortController; job: Promise<void>; previous?: ProviderAccountStatus }>();
   let queueSave = Promise.resolve();
@@ -490,6 +504,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     },
     switch: id => accountManager.action({ action: 'switch', id }),
     resetUsage: () => accountManager.action({ action: 'resetUsage', provider: 'Codex' }),
+    openClaudeLimitResets: async () => { await vscode.commands.executeCommand('agentTandem.openClaudeLimitResets'); },
     reload: restartExtensionHost,
     open: async page => { await vscode.commands.executeCommand(page === 'dashboard' ? 'agentTandem.openSettings' : 'agentTandem.manageAccounts'); }, report });
   context.subscriptions.push(quickAccounts, accountManager);
@@ -560,23 +575,41 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const cliKey = (provider: ConversationProvider) => provider === 'Codex' ? 'codexExecutable' : 'claudeExecutable';
   const cliModeKey = (provider: ConversationProvider) => provider === 'Codex' ? 'codexCLISelection' : 'claudeCLISelection';
   const cliIdKey = (provider: ConversationProvider) => provider === 'Codex' ? 'codexCLIId' : 'claudeCLIId';
-  async function discoverCLIs(providers: ConversationProvider[]): Promise<CLIRegistration[]> {
-    const results = await Promise.allSettled(providers.map(async provider => {
+  /** Read the version and confirm that the executable belongs to the provider. */
+  async function identifyCLI(provider: CLIProvider, executable: string, signal?: AbortSignal): Promise<CLIInfo> {
+    if (!isChatCLI(provider)) return toolCLIInfo(provider, executable, signal);
+    const info = await cliInfo(provider === 'Codex' ? 'codex' : 'claude', executable, signal);
+    if (!(provider === 'Codex' ? /^codex-cli\s+/i : /Claude Code/i).test(info.version)) throw new Error(`This executable does not identify itself as ${provider}.`);
+    return info;
+  }
+  const cliName = (provider: CLIProvider, version: string) => `${provider} ${version.replace(/^codex-cli\s+/, '').replace(/ \(Claude Code\)$/, '')}`;
+  async function discoverCLIs(providers: readonly CLIProvider[]): Promise<CLIRegistration[]> {
+    const results = await Promise.allSettled(providers.map(async (provider): Promise<CLIRegistration[]> => {
+      if (!isChatCLI(provider)) return (await installedToolCLIs(provider)).map(file => ({ ...file, provider, name: cliName(provider, file.version) }));
       const extension = vscode.extensions.getExtension(provider === 'Codex' ? 'openai.chatgpt' : 'anthropic.claude-code');
-      const files = await installedCLIs(provider === 'Codex' ? 'codex' : 'claude', extension ? [extension.extensionPath] : []);
+      // AgentTandem's own location keeps the scan in this editor's extension folder when the provider's extension is off.
+      const files = (await installedCLIs(provider === 'Codex' ? 'codex' : 'claude', [...(extension ? [extension.extensionPath] : []), context.extensionPath]))
+        .filter(file => !extension || !supersededExtensionCLI(file.executable, extension.extensionPath));
       for (const folder of vscode.workspace.workspaceFolders ?? []) {
         const configured = vscode.workspace.getConfiguration('agentTandem', folder.uri).get<string>(cliKey(provider));
         if (configured && !files.some(file => cliPathKey(file.executable) === cliPathKey(configured))) {
           try { files.push(await cliInfo(provider === 'Codex' ? 'codex' : 'claude', configured)); } catch { /* Missing configured executables stay visible as selection errors. */ }
         }
       }
-      return files.map(file => ({ ...file, provider, name: `${provider} ${file.version.replace(/^codex-cli\s+/, '').replace(/ \(Claude Code\)$/, '')}` }));
+      return files.map(file => ({ ...file, provider, name: cliName(provider, file.version) }));
     }));
     return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   }
   async function ensureCLIRegistry(): Promise<CLIRegistry> {
     const value = await cliStore.read();
-    if (value.initialized || !vscode.workspace.isTrusted) return value;
+    if (!vscode.workspace.isTrusted) return value;
+    if (value.initialized) {
+      // Once per installed extension version, before a CLI is resolved, so an upgrade never breaks a saved choice.
+      const key = `${codexExtensionIdentity()}|${claudeExtensionIdentity()}`;
+      if (cliUpgrade?.key !== key) cliUpgrade = { key, job: followExtensionUpgrades() };
+      await cliUpgrade.job;
+      return cliStore.read();
+    }
     if (!cliInit) cliInit = discoverCLIs(['Codex', 'Claude']).then(entries => cliStore.initialize(entries)).finally(() => { cliInit = undefined; });
     return cliInit;
   }
@@ -610,15 +643,64 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     }
     return { id: registry.defaults[provider], source: 'default' };
   }
+  /** How open projects refer to an entry. An entry ID takes precedence over a path in the same project. */
+  function projectCLIReference({ provider, id, executable }: CLIEntry): 'id' | 'path' | undefined {
+    if (!isChatCLI(provider)) return;
+    let reference: 'id' | undefined;
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      const config = vscode.workspace.getConfiguration('agentTandem', folder.uri), selected = config.get<string>(cliIdKey(provider)), configured = config.get<string>(cliKey(provider));
+      if (selected === id) reference = 'id';
+      else if (!selected && configured && cliPathKey(configured) === cliPathKey(executable)) return 'path';
+    }
+    return reference;
+  }
+  async function followExtensionUpgrades() {
+    for (const provider of ['Codex', 'Claude'] as const) {
+      const extension = vscode.extensions.getExtension(provider === 'Codex' ? 'openai.chatgpt' : 'anthropic.claude-code');
+      if (!extension) continue;
+      try {
+        const superseded = (executable: string) => supersededExtensionCLI(executable, extension.extensionPath);
+        if (!(await cliStore.read()).entries.some(entry => entry.provider === provider && superseded(entry.executable))) continue;
+        const executable = await executableInCLIFolder(provider === 'Codex' ? 'codex' : 'claude', extension.extensionPath);
+        if (!executable) continue;
+        await cliStore.followUpgrade(provider, await identifyCLI(provider, executable), { superseded, selection: projectCLIReference, name: version => cliName(provider, version) });
+      } catch (error) { output.appendLine(`${provider} CLI entries were not moved to the upgraded extension: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+  }
+  /** Remove entries left behind by updates and uninstalls. Selected entries stay so their error can be repaired. */
+  async function pruneMissingCLIs() {
+    if (!vscode.workspace.isTrusted) return;
+    await cliStore.pruneMissing(entry => !!projectCLIReference(entry));
+  }
+  /** Lists saved before a provider was supported gain its installed CLIs once, when Manage CLIs is opened. */
+  async function discoverToolCLIs() {
+    if (!vscode.workspace.isTrusted) return;
+    const registry = await ensureCLIRegistry(), missing = TOOL_CLI_PROVIDERS.filter(provider => registry.defaults[provider] === undefined);
+    if (missing.length) await cliStore.discover(missing, await discoverCLIs(missing));
+  }
+  async function reloadCLIManager() {
+    // A running action owns the list revision and prunes for itself.
+    if (!cliManaging) await discoverToolCLIs().catch(error => { output.appendLine(`CLIs were not discovered: ${error instanceof Error ? error.message : String(error)}`); });
+    if (!cliManaging) await pruneMissingCLIs().catch(error => { output.appendLine(`Missing CLIs were not removed: ${error instanceof Error ? error.message : String(error)}`); });
+    await refreshCLIManager();
+  }
   async function refreshCLIManager() {
     const project = state.project;
     try {
-      const registry = await ensureCLIRegistry(), active: Partial<Record<ConversationProvider, CLIActive>> = {};
+      const registry = await ensureCLIRegistry(), active: Partial<Record<CLIProvider, CLIActive>> = {};
       for (const provider of ['Codex', 'Claude'] as const) {
         try { const selection = await managedCLI(provider, project); active[provider] = { id: selection.entry?.id, source: selection.source, ...selection.cli }; }
         catch (error) {
           active[provider] = { ...configuredProjectCLI(provider, registry, project), error: (error as Error).message };
         }
+      }
+      for (const provider of ['Antigravity', 'Cursor'] as const) {
+        const chosen = registry.defaults[provider], source = chosen ? 'default' : 'automatic-path';
+        try {
+          const executable = await quotaExecutable(registry, provider);
+          const entry = executable && registry.entries.find(row => row.provider === provider && cliPathKey(row.executable) === cliPathKey(executable));
+          if (executable) active[provider] = { id: entry ? entry.id : undefined, executable, source };
+        } catch (error) { active[provider] = { id: chosen, source, error: (error as Error).message }; }
       }
       if (!disposed && project === state.project) { state.cliManager = { registry, active, busy: cliManaging, trusted: vscode.workspace.isTrusted }; update(); }
     } catch (error) {
@@ -1368,6 +1450,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     if (!canUseBankedReset(dashboard) || (expectedAccount != null && expectedAccount !== profileIdentityKey('Codex', dashboard.accounts?.Codex?.account))) return;
     await accountManager.action({ action: 'resetUsage', provider: 'Codex' });
   });
+  register('agentTandem.openClaudeLimitResets', async () => {
+    if (!await vscode.env.openExternal(vscode.Uri.parse(claudeLimitResetsUrl))) throw new Error(`Could not open the browser. Go to ${claudeLimitResetsUrl} to use a Claude limit reset.`);
+  });
   // Saved accounts must not wait behind storage measurement or the usage-history scan.
   register('agentTandem.refreshQuotaAccounts', async () => {
     await Promise.all([refreshStorageUsage(true), refreshUsageDashboard(), (async () => {
@@ -1437,9 +1522,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   register('agentTandem.manageCLIs', async () => {
     uiGeneration++;
     settings.open('clis');
-    await refreshCLIManager();
+    await reloadCLIManager();
   });
-  register('agentTandem.refreshCLIs', () => { cliResolver.invalidate(); return refreshCLIManager(); });
+  register('agentTandem.refreshCLIs', () => { cliUpgrade = undefined; cliResolver.invalidate(); return reloadCLIManager(); });
   register('agentTandem.cliAction', async value => {
     const request = cliRequest(value);
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before managing local CLIs.');
@@ -1452,7 +1537,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       if (registry.revision !== request.revision) throw new Error('The CLI list changed. Refresh and try again.');
       const entry = registry.entries.find(entry => entry.id === request.id && entry.provider === request.provider);
       if (['edit', 'toggle', 'remove'].includes(request.action) && !entry) throw new Error('Choose an existing CLI entry.');
-      const provider = request.provider, name = provider === 'Codex' ? 'codex' : 'claude';
+      const provider = request.provider;
       if (request.action === 'add' || request.action === 'edit') {
         const checkContext = () => {
           if (request.project !== state.project || !vscode.workspace.isTrusted || chatAbort || reviewing) throw new Error('The workspace or agent changed. Try the CLI action again.');
@@ -1460,9 +1545,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         const verify = async (executable: string, signal?: AbortSignal): Promise<CLIRegistration> => {
           checkContext();
           if (!executable.trim()) throw new Error('Enter a CLI executable path.');
-          const info = await cliInfo(name, executable, signal);
-          if (!(provider === 'Codex' ? /^codex-cli\s+/i.test(info.version) : /Claude Code/i.test(info.version))) throw new Error(`This executable does not identify itself as ${provider}.`);
-          return { ...info, provider, name: request.name?.trim() || entry?.name || `${provider} ${info.version.replace(/^codex-cli\s+/, '').replace(/ \(Claude Code\)$/, '')}` };
+          const info = await identifyCLI(provider, executable, signal);
+          return { ...info, provider, name: request.name?.trim() || entry?.name || cliName(provider, info.version) };
         };
         const registered = request.action === 'add' && request.executable === undefined
           ? await addCLIInput(provider, request.project, verify)
@@ -1471,7 +1555,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         checkContext();
         if (request.action === 'add') await cliStore.add(request.revision, registered);
         else await cliStore.edit(request.revision, entry!.id, registered);
-        if (entry && request.project === state.project && cliPathKey(entry.executable) !== cliPathKey(registered.executable) && state.project && vscode.workspace.getConfiguration('agentTandem', vscode.Uri.file(state.project)).get<string>(cliKey(provider)) === entry.executable) {
+        if (entry && isChatCLI(provider) && request.project === state.project && cliPathKey(entry.executable) !== cliPathKey(registered.executable) && state.project && vscode.workspace.getConfiguration('agentTandem', vscode.Uri.file(state.project)).get<string>(cliKey(provider)) === entry.executable) {
           await vscode.workspace.getConfiguration('agentTandem', vscode.Uri.file(state.project)).update(cliKey(provider), registered.executable, vscode.ConfigurationTarget.WorkspaceFolder);
         }
       } else if (request.action === 'toggle') {
@@ -1479,18 +1563,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         await cliStore.toggle(request.revision, entry!.id, request.enabled);
       } else if (request.action === 'remove') await cliStore.remove(request.revision, entry!.id);
       else if (request.action === 'default') await cliStore.setDefault(request.revision, provider, request.id ?? '');
-      else if (request.action === 'use') await setProjectCLI(provider, request.id ?? '');
-      else if (request.action === 'scan') await cliStore.scan(request.revision, await discoverCLIs([provider]));
+      else if (request.action === 'use' && isChatCLI(provider)) await setProjectCLI(provider, request.id ?? '');
+      else if (request.action === 'scan') {
+        await cliStore.scan(request.revision, await discoverCLIs([provider]));
+        await pruneMissingCLIs();
+      }
       else if (request.action === 'refresh') {
         const rows = registry.entries.filter(row => row.provider === provider && (!request.id || row.id === request.id));
         const checked = await Promise.all(rows.map(async row => {
-          try { const info = await cliInfo(name, row.executable); if (!(provider === 'Codex' ? /^codex-cli\s+/i.test(info.version) : /Claude Code/i.test(info.version))) throw new Error(`This executable is not ${provider}.`); return { id: row.id, version: info.version, error: undefined }; }
+          try { const info = await identifyCLI(provider, row.executable); return { id: row.id, version: info.version, error: undefined }; }
           catch (error) { return { id: row.id, version: row.version, error: (error as Error).message }; }
         }));
         await cliStore.mutate(request.revision, registry => { for (const result of checked) Object.assign(registry.entries.find(row => row.id === result.id)!, result); });
+        await pruneMissingCLIs();
       }
       if (request.project !== state.project) return;
       invalidateProviderChecks();
+      if (!isChatCLI(provider)) return;
       modelJobs.get(provider)?.abort.abort(); modelJobs.delete(provider);
       state.modelCatalogs = { ...state.modelCatalogs, [provider]: undefined };
       accountJobs.get(provider)?.abort.abort(); accountJobs.delete(provider);
@@ -2185,13 +2274,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   register('agentTandem.openStepInEditor', selected => openChanges(history, state.sessions, selectionFrom(selected), false, changeNavigation));
   register('agentTandem.openFileInEditor', selected => openChanges(history, state.sessions, selectionFrom(selected), false, changeNavigation, true));
   register('agentTandem.openCumulativeInEditor', selected => openChanges(history, state.sessions, selectionFrom(selected), true, changeNavigation));
-  register('agentTandem.checkProviders', async source => {
+  /** Tool CLIs have no handshake to test, so checking one runs its version command. */
+  async function checkToolCLI(provider: ToolCLIProvider): Promise<ProviderStatus> {
+    let executable: string | undefined;
+    try {
+      const registry = await ensureCLIRegistry();
+      executable = provider === 'Antigravity' || provider === 'Cursor' ? await quotaExecutable(registry, provider)
+        : registry.entries.find(entry => entry.provider === provider)?.executable ?? (await toolCLIExecutables(provider))[0];
+      if (!executable) throw new Error(`No ${provider} CLI was found. Install it or add its executable.`);
+      return { provider, available: true, ...await identifyCLI(provider, executable), detail: 'The CLI started and reported its version.' };
+    } catch (error) { return { provider, executable, available: false, detail: (error as Error).message }; }
+  }
+  /** Check one provider from Manage CLIs, or both chat providers from the Command Palette. */
+  register('agentTandem.checkProviders', async value => {
+    const requested = (value as { provider?: CLIProvider } | undefined)?.provider;
+    if (requested !== undefined && !CLI_PROVIDERS.includes(requested)) throw new Error('Choose a provider to check.');
+    const checking: readonly CLIProvider[] = requested ? [requested] : ['Codex', 'Claude'];
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before starting provider processes.');
     if (state.checkingProviders) return;
     const project = state.project, rootGeneration = generation, checkGeneration = providerCheckGeneration;
-    state.checkingProviders = true; state.providers = []; update();
+    state.checkingProviders = true; state.providers = state.providers.filter(row => !checking.includes(row.provider)); update();
     try {
-      const check = Promise.all((['Codex', 'Claude'] as const).map(async provider => {
+      const check = Promise.all(checking.map(async (provider): Promise<ProviderStatus> => {
+        if (!isChatCLI(provider)) return checkToolCLI(provider);
         let cli: CLIInfo | undefined;
         try {
           cli = (await managedCLI(provider, project)).cli;
@@ -2201,10 +2306,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
           return { ...cli, provider, available: false, detail: (error as Error).message };
         }
       }));
-      if (source !== 'inline') await vscode.commands.executeCommand('agentTandem.manageCLIs');
+      if (!requested && value !== 'inline') await vscode.commands.executeCommand('agentTandem.manageCLIs');
       const providers = await check;
       for (const provider of providers) output.appendLine(`${provider.provider}: ${provider.detail}`);
-      if (!disposed && checkGeneration === providerCheckGeneration) state.providers = providers;
+      if (!disposed && checkGeneration === providerCheckGeneration) state.providers = [...state.providers.filter(row => !checking.includes(row.provider)), ...providers];
       return providers;
     } finally {
       if (!disposed && rootGeneration === generation) { state.checkingProviders = false; update(); }
