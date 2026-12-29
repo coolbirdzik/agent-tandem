@@ -52,6 +52,19 @@ button.quiet:hover:not(:disabled) { background: var(--tandem-hover); }
 .data-policy-footer { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .data-policy-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
 .data-policy-actions button.quiet { border: 1px solid var(--line); }
+.cli-storage { grid-column: 1 / -1; min-width: 0; font-size: 12px; }
+.cli-storage summary { width: fit-content; font-weight: 600; color: var(--vscode-textLink-foreground, var(--accent)); cursor: pointer; }
+.cli-storage-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 12px 0; }
+.cli-storage-tools span { flex: 1 1 auto; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cli-storage fieldset { border: 0; padding: 0; margin: 14px 0 0; min-width: 0; }
+.cli-storage legend { font-weight: 600; padding: 0 0 5px; color: var(--vscode-foreground); overflow-wrap: anywhere; }
+.cli-storage-line { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px; border-radius: 4px; color: var(--muted); }
+.cli-storage-line:has(input) { color: var(--vscode-foreground); cursor: pointer; }
+.cli-storage-line:has(input):hover { background: var(--vscode-list-hoverBackground); }
+.cli-storage-line input { margin: 0; }
+.cli-storage-line small { color: var(--muted); margin-left: 8px; font-size: 11px; }
+.cli-storage-line span:last-child { font-variant-numeric: tabular-nums; }
+.cli-storage p { margin: 10px 0 0; }
 .policy-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px 4px 6px; font-size: 12px; cursor: pointer; }
 .policy-toggle input[type=number] { width: 64px; appearance: textfield; }
 .policy-toggle input[type=number]::-webkit-inner-spin-button,
@@ -67,6 +80,10 @@ button.quiet:hover:not(:disabled) { background: var(--tandem-hover); }
 .data-details { margin: 18px 0; }
 .data-details > summary { color: var(--muted); font-size: 12px; padding: 6px 0; }
 @media (max-width: 640px) { .data-policy { grid-template-columns: minmax(0, 1fr); gap: 10px; } .data-policy-size { text-align: left; } }
+@media (max-width: 480px) {
+  .cli-storage-line small { display: block; margin: 3px 0 0; }
+  .cli-storage-tools span { order: 1; flex-basis: 100%; text-align: left; }
+}
 .antivirus-tip { padding: 12px 16px; margin: 18px 0; background: var(--surface); border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700); }
 .antivirus-tip[hidden] { display: none; }
 .antivirus-tip > summary { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px; }

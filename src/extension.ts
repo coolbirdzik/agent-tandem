@@ -94,7 +94,8 @@ import { openCodexThreadDeletion } from './providers/codex-history-mutation';
 import { addFreed, storageFreed } from './core/storage-freed';
 import { configureDiffWorker, disposeDiffWorker } from './core/diff-async';
 import { antivirusExclusionCommand, antivirusTip, antivirusTipActions, windowsSecurityUrl, type AntivirusTipAction } from './core/antivirus';
-import { shouldWarnStorage, storageLimitBytes, storageSize, storageWarningBytes, type ExtensionStorageUsage } from './core/storage-usage';
+import { cliProfileLabel, shouldWarnStorage, storageLimitBytes, storageSize, storageWarningBytes, type ExtensionStorageUsage } from './core/storage-usage';
+import { selectCliCaches } from './core/cli-storage';
 
 export interface ExtensionAPI {
   changeNavigationState(): ChangeNavigationState | undefined;
@@ -474,8 +475,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       const notice = { reset: 'Codex usage reset. One earned reset was used.', alreadyRedeemed: 'This reset was already applied. Quota refreshed.', nothingToReset: 'No eligible quota window needs a reset. No reset was used.', noCredit: 'No earned Codex resets are available.' }[result.outcome];
       return result.quota.status === 'error' ? `${notice} ${result.quota.detail}` : notice;
     },
-    autoScan: true,
-    watchedDesktopProviders: () => statusBarProvidersFor(readStatusBarPreferences(vscode.workspace.getConfiguration('agentTandem'))),
+    // A disposable VS Code test profile still shares the user's desktop apps and OS credential store.
+    autoScan: context.extensionMode !== vscode.ExtensionMode.Test,
+    watchedDesktopProviders: () => context.extensionMode === vscode.ExtensionMode.Test ? [] : statusBarProvidersFor(readStatusBarPreferences(vscode.workspace.getConfiguration('agentTandem'))),
     update: () => { settings.update(); quickAccounts.update(); quotaBar.update(state, dashboardState(), accountManager.desktopStatuses()); },
     switched: (provider, account) => {
       // Retain the verified identity even if the dashboard refresh failed, so the next poll does not repeat this prompt.
@@ -1125,7 +1127,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         const warningKey = 'agentTandem.storageWarningShown';
         if (shouldWarnStorage(extensionStorage, context.globalState.get(warningKey))) {
           await context.globalState.update(warningKey, { at: Date.now(), warningBytes: extensionStorage.warningBytes });
-          void vscode.window.showWarningMessage(`AgentTandem data uses ${storageSize(usage.total)} (alert at ${storageSize(extensionStorage.warningBytes)}). Review restore history, attachments and unused snapshots in Storage.`, 'Manage storage').then(choice => {
+          void vscode.window.showWarningMessage(`AgentTandem data uses ${storageSize(usage.total)} (alert at ${storageSize(extensionStorage.warningBytes)}). Review CLI caches, token history and snapshots in Storage.`, 'Manage storage').then(choice => {
             if (choice === 'Manage storage' && !disposed) void vscode.commands.executeCommand('agentTandem.openExtensionStorage');
           });
         }
@@ -1324,6 +1326,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     finally { tokenHistory = { ...tokenHistory, busy: false }; await refreshTokenHistory(); void refreshStorageUsage(true); }
   });
   register('agentTandem.refreshStorage', () => { void refreshTokenHistory(); return storageAction(async () => { cleanupPlan = undefined; historyDeletionPlan = undefined; return storage.inspect(); }); });
+  register('agentTandem.clearCliCaches', async value => {
+    const selected = selectCliCaches(storageState.cliData ?? [], (value as { keys?: unknown } | undefined)?.keys);
+    const checkIdle = () => {
+      if (storageBusy() || cliManaging || autoCleanRunning || limitRunning || accountManager.state.accountsBusy || accountManager.state.accountsRefreshing)
+        throw new Error('Wait for agent, account and storage operations to finish before clearing CLI caches.');
+    };
+    checkIdle();
+    const bytes = selected.reduce((n, row) => n + row.available, 0), files = selected.reduce((n, row) => n + row.availableFiles, 0);
+    const detail = selected.map(row => `${cliProfileLabel(row.profileId, accountManager.state.managedAccounts)} · ${row.label} (${storageSize(row.available)})`).join('\n');
+    const warning = selected.some(row => row.kind === 'trash') ? 'Deleted skills in this selection will be permanently erased. ' : '';
+    const answer = await vscode.window.showWarningMessage(`Clear ${files} selected CLI ${files === 1 ? 'file' : 'files'} (${storageSize(bytes)})?`, {
+      modal: true, detail: `${warning}Catalogs may download again. Sign-ins, installed plugins and skills, chats and token history are kept.\n\n${detail}`,
+    }, 'Clear selected files');
+    if (answer !== 'Clear selected files') return;
+    checkIdle();
+    return storageAction(async () => {
+      cleanupPlan = undefined; historyDeletionPlan = undefined;
+      storageState = { ...storageState, status: 'cleaning', cliResult: undefined, plan: undefined, historyPlan: undefined }; settings.update();
+      const cliResult = await storage.cleanupCliCaches(selected);
+      await recordFreed({ bytes: cliResult.bytes, files: cliResult.removed });
+      return { ...(await storage.inspect()), cliResult };
+    });
+  });
   register('agentTandem.previewStorageCleanup', () => storageAction(async () => {
     historyDeletionPlan = undefined;
     const summary = await storage.inspectAndPreview({ unused: true });

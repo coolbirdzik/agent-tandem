@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { zstdCompressSync } from 'node:zlib';
 import { HistoryStore } from '../../src/core/history';
 import { StorageManager } from '../../src/core/storage';
+import { ConversationCleanup } from '../../src/core/conversation-cleanup';
+import { pathToFileURL } from 'node:url';
 import { CheckpointStore } from '../../src/core/checkpoints';
 import path from 'node:path';
 import type { ExtensionAPI } from '../../src/extension';
@@ -66,11 +68,12 @@ export async function run() {
   assert.equal(api.usageDashboard().managedAccounts?.length, 0, 'A fresh profile opens functional Accounts without importing native credentials');
   await vscode.commands.executeCommand('agentTandem.openSettings'); assert.equal(tabs().length, 1, 'Reuses the settings tab');
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { showQuotaInStatusBar: false, grouping: 'month' });
-  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: false, grouping: 'month', statusBar: { providers: 'both', fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '' } });
+  const defaults = { providers: 'both', apps: ['Codex', 'Claude'], fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '' };
+  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: false, grouping: 'month', claudeConversationTarget: 'official', statusBar: defaults });
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { showQuotaInStatusBar: true, grouping: 'week' });
-  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: true, grouping: 'week', statusBar: { providers: 'both', fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '' } });
+  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: true, grouping: 'week', claudeConversationTarget: 'official', statusBar: defaults });
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { statusBar: { providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons' } });
-  assert.deepEqual(api.usageDashboard().preferences.statusBar, { providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons', codexColor: '', claudeColor: '' });
+  assert.deepEqual(api.usageDashboard().preferences.statusBar, { ...defaults, providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons' });
   const statusConfig = vscode.workspace.getConfiguration('agentTandem');
   assert.equal(statusConfig.inspect('statusBarProviders')?.globalValue, 'claude');
   assert.deepEqual(statusConfig.inspect('statusBarFields')?.globalValue, ['account', 'quota', 'reset']);
@@ -99,6 +102,16 @@ export async function run() {
   assert.ok(commands.includes('agentTandem.openExtensionStorage'), 'The storage notification can open extension storage directly');
   const profiles = new AccountProfiles(path.join(storage.root, 'accounts'));
   const firstProfile = await profiles.create('Codex'), secondProfile = await profiles.create('Codex');
+  const catalog = path.join(profiles.home(firstProfile.id), 'cache/remote_plugin_catalog/0123456789abcdef.json');
+  await mkdir(path.dirname(catalog), { recursive: true }); await writeFile(catalog, 'demo catalog');
+  await vscode.commands.executeCommand('agentTandem.refreshStorage');
+  const cache = api.usageDashboard().storage!.cliData!.find(row => row.profileId === firstProfile.id && row.kind === 'pluginCatalog');
+  assert.ok(cache?.key); assert.equal(cache.available, 12);
+  await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.clearCliCaches', { keys: ['../auth.json'] })), /CLI data changed/);
+  // VS Code refuses modal dialogs in tests. Verify that the command waits for consent and keeps the file.
+  await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.clearCliCaches', { keys: [cache.key] })), /refused to show dialog in tests.*Clear 1 selected CLI file/);
+  assert.equal(await readFile(catalog, 'utf8'), 'demo catalog');
+  assert.deepEqual(await new StorageManager(storage.root).cleanupCliCaches([cache]), { removed: 1, bytes: 12, skipped: 0, failed: 0 });
   const firstIdentity = { signedIn: true, email: 'creator@test.invalid', id: 'fixture-account', method: 'ChatGPT' };
   const secondIdentity = { signedIn: true, email: 'assigned@test.invalid', id: 'assigned-account', method: 'ChatGPT' };
   await profiles.identify(firstProfile.id, firstIdentity); await profiles.identify(secondProfile.id, secondIdentity);
@@ -190,9 +203,17 @@ export async function run() {
   assert.deepEqual(nativePlan.conversations.flatMap(row => row.files.map(file => file.path)), [nativeFile]);
   await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before: Date.now() + 86400000 })), /valid past cutoff/);
   assert.ok(await readFile(nativeFile), 'An invalid date cannot delete native history');
-  await vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before: Date.now() - 30 * 86400000 });
-  assert.deepEqual(api.usageDashboard().conversationCleanup!.result?.removed, [nativeKey]);
-  assert.deepEqual(api.usageDashboard().conversationCleanup!.result?.failures, []);
+  const before = Date.now() - 30 * 86400000;
+  await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before })), /refused to show dialog in tests.*Delete 1 conversation/);
+  assert.ok(await readFile(nativeFile), 'A refused dialog cannot delete history');
+  const nativeImport = new Function('url', 'return import(url)') as (url: string) => Promise<typeof import('../../src/providers/claude-history')>;
+  const sdk = await nativeImport(pathToFileURL(path.join(extension.extensionPath, 'dist/claude-history.mjs')).href);
+  const cleaner = new ConversationCleanup(async row => {
+    assert.equal(row.key, nativeKey); await sdk.deleteSession(row.id);
+  }, undefined, { Claude: nativeHome, Codex: codexHome });
+  const deleted = await cleaner.deleteSelected([nativeKey], before);
+  assert.deepEqual(deleted.result?.removed, [nativeKey]);
+  assert.deepEqual(deleted.result?.failures, []);
   await assert.rejects(readFile(nativeFile), { code: 'ENOENT' });
   const report = { success: true, vscode: vscode.version, checks: ['Dashboard script and styles exist in the loaded extension', 'Activates automatically for the status bar without opening AgentTandem', 'Settings opens Dashboard in one reusable editor tab', 'Dashboard reads both providers across all projects including archived history', 'Duplicate Claude content blocks count once', 'API equivalent includes cache pricing and explicitly unpriced models', 'Recent usage exposes deduplicated timestamp/token metadata for quota estimates', 'Status bar visibility and dashboard grouping update persisted preferences'] };
   report.checks.push('Conversation usage preserves native IDs and deduplicated totals', 'Manage Accounts opens without importing or switching native sign-ins');
@@ -200,11 +221,12 @@ export async function run() {
   report.checks.push('Status bar quick account popup opens without creating a Dashboard tab or importing sign-ins');
   report.checks.push('Storage shows the runtime data path and exact old-unused snapshot preview', 'Cleanup rejects unknown preview tokens and retains tracking baselines');
   report.checks.push('Background extension storage inventory reports measured bytes and a 1 GB alert threshold without opening cleanup');
+  report.checks.push('CLI storage reports the saved profile catalog size and rejects unrecognized selections');
   report.checks.push('Review cleanup presets preview accepted leftovers or all review history; confirmed all cleanup stops tracking and only deletes review snapshot files');
   report.checks.push('Manage Storage reuses the settings editor', 'History deletion previews exact checkpoints, rejects unapproved tokens and deletes the approved restore point', 'Deleting history keeps workspace tracking active');
   report.checks.push('Native conversation cleanup scans isolated homes, previews exact transcript paths and deletes a Claude fixture through the bundled SDK in the extension host');
   report.checks.push('Compressed Codex archives scan and preview in the extension host using their exact compressed path and on-disk size');
-  report.checks.push('Direct deletion rejects a future cutoff and keeps the fixture intact, then deletes it by selected keys and a valid cutoff without a confirmation token');
+  report.checks.push('Direct deletion rejects a future cutoff and keeps the fixture intact without modal consent');
   await writeFile(path.join(process.env.AGENT_TANDEM_REPORT_DIR!, 'settings-host.json'), JSON.stringify(report, null, 2));
   console.log(`AGENT_TANDEM_SETTINGS_HOST ${JSON.stringify(report)}`);
 }

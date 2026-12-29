@@ -641,6 +641,38 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector<HTMLButtonElement>('#token-compress')!.disabled).toBe(true);
     expect(document.querySelector('#token-purge')).toBeNull();
   });
+  it('chooses CLI caches by profile, keeps trash opt-in and drops stale selections', () => {
+    const profile = { id: 'personal', provider: 'Claude' as const, label: 'Personal', createdAt: 1 };
+    const catalog = { profileId: profile.id, kind: 'modelCatalog' as const, label: 'Model catalog', bytes: 1024, files: 1, available: 1024, availableFiles: 1, key: 'cache' };
+    const storage = { status: 'ready' as const, root: 'test', categories: [
+      { label: 'CLI cache & tools', bytes: 4096, files: 4 }, { label: 'Account staging', bytes: 1024, files: 1 },
+    ], cliData: [catalog,
+      { ...catalog, kind: 'trash' as const, label: 'Deleted skills', key: 'trash', bytes: 2048, files: 2 },
+      { ...catalog, profileId: 'other', kind: 'plugins' as const, label: 'Installed plugins', key: undefined, available: 0, availableFiles: 0 },
+    ] };
+    const dashboard = { ...value, managedAccounts: [profile], storage };
+    render(dashboard);
+    const panel = () => document.querySelector<HTMLDetailsElement>('#cli-storage')!;
+    const clear = () => document.querySelector<HTMLButtonElement>('#cli-cache-clear')!;
+    panel().open = true;
+    expect(panel().textContent).toContain('Claude Code · Personal');
+    expect(panel().textContent).toContain('Installed plugins');
+    expect(panel().querySelectorAll('input')).toHaveLength(2);
+    expect(clear().disabled).toBe(true);
+    document.querySelector<HTMLButtonElement>('#cli-cache-select')!.click();
+    clear().click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'clearCliCaches', value: { keys: ['cache'] } });
+    render({ ...dashboard, accountsRefreshing: true });
+    expect(panel().open).toBe(true); expect(clear().disabled).toBe(true);
+    render(dashboard);
+    panel().querySelector<HTMLInputElement>('input[value=trash]')!.click();
+    clear().click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'clearCliCaches', value: { keys: ['trash', 'cache'] } });
+    render({ ...dashboard, storage: { ...storage, cliData: [{ ...catalog, key: 'changed' }], cliResult: { bytes: 1024, removed: 1, skipped: 1, failed: 0 } } });
+    expect(clear().disabled).toBe(true);
+    expect(document.querySelector('[data-policy=cli]')!.textContent).toContain('1 kept because the selection changed');
+    expect(document.querySelector('[data-policy=other]')!.textContent).toContain('Account staging');
+  });
   it('shows storage errors and Refresh on the Restore history tab, and says when automatic cleanup is blocked', () => {
     render({ ...value, storage: { status: 'error', root: 'root', error: 'Saved history changed. Preview deletion again.' } });
     document.querySelector<HTMLButtonElement>('[data-page="storage"]')!.click();

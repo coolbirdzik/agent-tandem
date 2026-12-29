@@ -26,7 +26,8 @@ import { CheckboxRangeSelection } from './ui/checkbox-range';
 import { conversationTime, matchesConversation, type ConversationFilter } from './core/conversation-filter';
 import { quotaCycleCharts } from './ui/quota-cycle-charts';
 import { observeQuotaCycleStarts, quotaCycleScope } from './core/quota-cycle-start';
-import { storageUsageLevel, storageSize } from './core/storage-usage';
+import { cliProfileLabel, storageUsageLevel, storageSize } from './core/storage-usage';
+import type { CliStorageGroup } from './core/cli-storage';
 import { quotaWindowLabel } from './ui/quota-window-label';
 import { quotaWindowText } from './core/quota-windows';
 import { Dropdowns } from './ui/dropdown';
@@ -2210,6 +2211,58 @@ const sinceLabel = (at: number) => {
   const minutes = Math.round((Date.now() - at) / 60000);
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : minutes < 24 * 60 ? `${Math.round(minutes / 60)} h ago` : new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
+/** Keep selections across dashboard updates only while the matching file sets are unchanged. */
+function cliStorageControls(groups: CliStorageGroup[], profiles: Map<string, string>, busy: boolean) {
+  const previous = document.querySelector<HTMLDetailsElement>('#cli-storage');
+  const checked = new Set(Array.from(previous?.querySelectorAll<HTMLInputElement>('input:checked') ?? [], box => box.value));
+  const panel = node('details', undefined, 'cli-storage'); panel.id = 'cli-storage'; panel.open = previous?.open ?? false;
+  panel.append(node('summary', 'Manage CLI data'));
+  const choices = new Map<HTMLInputElement, CliStorageGroup>();
+  const select = node('button', 'Select caches', 'quiet'), clear = node('button', 'Clear selected…'), total = node('span');
+  select.id = 'cli-cache-select'; clear.id = 'cli-cache-clear'; select.type = clear.type = 'button';
+  total.setAttribute('role', 'status');
+  const selection = () => [...choices].filter(([box]) => box.checked).map(([, row]) => row);
+  const sync = () => {
+    const selected = selection(), bytes = selected.reduce((n, row) => n + row.available, 0);
+    const count = selected.reduce((n, row) => n + row.availableFiles, 0);
+    total.textContent = count ? `${plural(count, 'file')} · ${fileSize(bytes)} selected` : 'Nothing selected';
+    clear.disabled = !count || busy;
+    select.textContent = count ? 'Deselect all' : 'Select caches';
+    select.disabled = busy || (!count && !groups.some(row => row.key && row.kind !== 'trash'));
+  };
+  select.onclick = () => {
+    const reset = selection().length > 0;
+    for (const [box, row] of choices) box.checked = !reset && row.kind !== 'trash';
+    sync();
+  };
+  clear.onclick = () => send('clearCliCaches', { keys: selection().map(row => row.key) });
+  const tools = node('div', undefined, 'cli-storage-tools');
+  tools.append(select, total, clear); panel.append(tools);
+  for (const [id, title] of profiles) {
+    const rows = groups.filter(row => row.profileId === id).sort((a, b) => b.available - a.available || b.bytes - a.bytes);
+    const block = node('fieldset'), heading = node('legend', title);
+    block.append(heading);
+    for (const row of rows) {
+      const line = node('label', undefined, 'cli-storage-line');
+      if (row.key) {
+        const box = node('input'); box.type = 'checkbox'; box.value = row.key; box.checked = checked.has(row.key);
+        box.disabled = busy; box.onchange = sync; box.setAttribute('aria-label', `${title} · ${row.label}`);
+        line.append(box); choices.set(box, row);
+      } else {
+        const lock = node('span', undefined, 'codicon codicon-lock'); lock.setAttribute('aria-hidden', 'true'); line.append(lock);
+      }
+      const name = node('span', row.label);
+      const note = row.kind === 'trash' ? '7+ days old · permanent' : row.kind === 'installers' ? '24+ hours old' : '';
+      if (note) name.append(node('small', note));
+      const size = row.key ? (row.availableFiles === row.files ? fileSize(row.available) : `${fileSize(row.available)} of ${fileSize(row.bytes)}`) : `${fileSize(row.bytes)} kept`;
+      line.append(name, node('span', size)); block.append(line);
+    }
+    panel.append(block);
+  }
+  if (groups.some(row => row.kind === 'trash')) panel.append(node('p', 'Deleted skills require a separate selection. Clearing them is permanent.', 'muted'));
+  sync();
+  return panel;
+}
 type PolicyTone = 'auto' | 'choice' | 'protected' | 'kept';
 interface PolicyRow { key: string; title: string; text: string; bytes?: number; chip: string; tone: PolicyTone; facts: string[]; control?: HTMLLabelElement; actions: HTMLButtonElement[] }
 let policySignature = '';
@@ -2220,10 +2273,13 @@ function renderDataPolicies(value: UsageDashboardState) {
   const auto = value.autoClean, tokens = value.tokenHistory, retained = value.data?.retained, unused = value.storage?.cleanable, limit = value.storageLimit;
   // A storage job already running would turn a second click into an error, so its buttons wait for it.
   const storageBusy = value.storage?.status === 'loading' || value.storage?.status === 'cleaning';
+  const cli = value.storage?.cliData ?? [], result = value.storage?.cliResult;
+  const profiles = new Map(cli.map(row => [row.profileId, cliProfileLabel(row.profileId, value.managedAccounts)]));
+  const cliBusy = !!(value.accountsBusy || value.accountsRefreshing || value.accountSwitchBlocked || value.clis?.cliManager?.busy || auto?.running || limit?.running);
   // "Clean now" only removes what nothing uses; say what holds the rest, so a 0 B cleanup does not look broken.
   const tracking = value.storage?.histories?.filter(group => group.kind === 'tracking') ?? [];
   const tracked = tracking.reduce((sum, group) => sum + group.reclaimable, 0);
-  const signature = JSON.stringify([categories, auto, tokens, retained, unused, limit, value.extensionStorage?.total ?? value.storage?.total, storageBusy, tracking.length, tracked, !!value.storage?.historyPlan]);
+  const signature = JSON.stringify([categories, auto, tokens, retained, unused, limit, value.extensionStorage?.total ?? value.storage?.total, storageBusy, tracking.length, tracked, !!value.storage?.historyPlan, cli, result, [...profiles], cliBusy]);
   if (signature === policySignature) return;
   policySignature = signature;
   const button = (label: string, icon: string, id: string, onclick: () => void, disabled = false) => {
@@ -2284,12 +2340,26 @@ function renderDataPolicies(value: UsageDashboardState) {
     text: 'The saved token counts behind your Dashboard. Compressing keeps every count and only makes the files smaller; a chat that is still active may turn its file back into plain text. Deleting is permanent and always asks first.',
     facts: tokenFacts, actions: tokenActions,
   });
+  if (cli.length || result || size('CLI cache & tools')) {
+    const available = cli.reduce((n, row) => n + row.available, 0);
+    rows.push({
+      key: 'cli', title: 'CLI cache & tools', bytes: size('CLI cache & tools'), chip: 'You decide', tone: 'choice',
+      text: 'Each saved account has its own CLI files. Catalogs can download again. Installed plugins, synced skills and sign-ins stay in place.',
+      facts: [
+        ...(cli.length ? [`${fileSize(available)} available to clear across ${plural(profiles.size, 'profile')}`] : []),
+        ...(cliBusy && !storageBusy ? ['Cleanup is paused while an agent, account or storage operation is running.'] : []),
+        ...(result ? [`${fileSize(result.bytes)} freed · ${plural(result.removed, 'file')} removed${result.skipped ? ` · ${result.skipped} kept because the selection changed` : ''}${result.failed ? ` · ${result.failed} could not be removed. Close the CLI and try again.` : ''}`] : []),
+      ], actions: [],
+    });
+  }
   rows.push({ key: 'attachments', title: 'Chat attachments', bytes: size('Chat attachments'), chip: 'Always kept', tone: 'kept', text: 'Files and images you attached to chats.', facts: [], actions: [] });
   rows.push({
-    key: 'other', title: 'Accounts and other data', chip: 'Always kept', tone: 'kept', text: 'Saved sign-ins, preferences and quota history. Needed for account switching and your Dashboard.', facts: [], actions: [],
-    bytes: categories ? Math.max(0, size('Usage & account evidence', 'Preferences & other data', 'Recorded demo history')! - (stats?.bytes ?? 0)) : undefined,
+    key: 'other', title: 'Accounts and other data', chip: 'Always kept', tone: 'kept', text: 'Saved sign-ins, preferences and quota history. Needed for account switching and your Dashboard.', actions: [],
+    facts: ['Account backups', 'Account staging'].filter(label => size(label)).map(label => `${label} · ${fileSize(size(label)!)}`),
+    bytes: categories ? Math.max(0, size('Usage & account evidence', 'Preferences & other data', 'Recorded demo history', 'Account staging', 'Account backups')! - (stats?.bytes ?? 0)) : undefined,
   });
   const known = rows.reduce((sum, row) => sum + (row.bytes ?? 0), 0), list = el('data-policies');
+  const cliPanel = cli.length ? cliStorageControls(cli, profiles, storageBusy || cliBusy) : undefined;
   list.replaceChildren();
   for (const row of rows) {
     const item = node('li', undefined, 'data-policy'); item.dataset.policy = row.key;
@@ -2300,6 +2370,7 @@ function renderDataPolicies(value: UsageDashboardState) {
     fill.style.width = `${row.bytes && known ? Math.max(2, Math.round(row.bytes / known * 100)) : 0}%`; meter.append(fill);
     amount.append(node('strong', row.bytes === undefined ? '—' : fileSize(row.bytes)), meter);
     item.append(main, amount);
+    if (row.key === 'cli' && cliPanel) item.append(cliPanel);
     if (row.control || row.actions.length) {
       const footer = node('div', undefined, 'data-policy-footer');
       if (row.control) footer.append(row.control);
