@@ -83,13 +83,14 @@ try {
       await capture('history', `${panel}/?history=1`, 900, 760);
     }
     await capture('dashboard', `${settings}/?accounts=1`, 1440, 1400);
-    const all = `${settings}/?accounts=1&range=month`, tab = name => `document.getElementById('tab-${name}').click();`;
+    const all = `${settings}/?accounts=1&range=month`, tab = name => `document.getElementById('tab-${name}').click();`,
+      cycleHistory = `document.querySelectorAll('#quota-estimates .quota-history').forEach(item => { item.open = true; });`;
     await capture('token-dashboard', `${all}&tab=details`, 1440, 1696);
     await capture('dashboard-cycle', `${settings}/?accounts=1&range=cycle-5h`, 1440, 1180);
     await captureSection('account-detail', `${settings}/?accounts=1`, 1440, ['#account-picker', '.activity-panel'], `document.querySelector('.account-group-open').click()`, 'accounts');
     await captureSection('quota-burn-down', all, 1440, ['#quota-pace'], tab('quota'));
-    await captureSection('tokens-per-quota', all, 1440, ['#quota-estimates > .quota-estimate-provider:first-child'], tab('quota'), 'all', true);
-    await captureSection('quota-cycle-tokens', all, 1440, ['#quota-estimates > .quota-estimate-provider:first-child'], `${tab('quota')}document.querySelectorAll('#quota-estimates > .quota-estimate-provider:first-child .quota-chart-control select').forEach((select, index) => { select.value = index ? 'capacityTokens' : 'observedTokens'; select.dispatchEvent(new Event('change')); })`, 'all', true);
+    await captureSection('tokens-per-quota', all, 1440, ['#quota-estimates > .quota-estimate-provider:first-child'], tab('quota') + cycleHistory, 'all', true);
+    await captureSection('quota-cycle-tokens', all, 1440, ['#quota-estimates > .quota-estimate-provider:first-child'], `${tab('quota')}${cycleHistory}document.querySelectorAll('#quota-estimates > .quota-estimate-provider:first-child .quota-chart-control select').forEach((select, index) => { select.value = index ? 'capacityTokens' : 'observedTokens'; select.dispatchEvent(new Event('change')); })`, 'all', true);
     await captureSection('conversations', all, 1440, ['#conversation-breakdown'], `${tab('conversations')}document.querySelector('#conversation-breakdown button').click()`);
     await captureSection('usage-breakdown', all, 1440, ['#period-breakdown', '#account-breakdown'], `${tab('details')}document.getElementById('period-toggle-all').click()`);
     if (!usageOnly) {

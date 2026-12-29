@@ -3,9 +3,12 @@ import type { ApiCost } from '../core/api-pricing';
 import type { UsageProvider } from '../core/usage-dashboard';
 import { formatNumber as number } from '../ui/foundation/format';
 
-const moneyFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 4 });
-export const money = (value: number) => moneyFormat.format(value);
+const moneyFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+/** Cents are enough to compare; exact amounts stay in the tooltips. */
+export const money = (value: number) => value > 0 && value < 0.01 ? '<$0.01' : moneyFormat.format(value);
 export const costLabel = (cost: ApiCost) => !cost.pricedTokens && cost.unpricedTokens ? 'Unpriced' : `${money(cost.usd)}${cost.unpricedTokens ? ' + unpriced' : ''}`;
+export const COST_BASIS = 'Local tokens × API prices · an estimate, not a bill';
+export const requests = (count: number) => `${number(count)} ${count === 1 ? 'request' : 'requests'}`;
 export const providerLabel = (provider: UsageProvider) => provider === 'Claude' ? 'Claude Code' : provider === 'Antigravity' ? 'Gemini' : provider;
 export const percent = (value: number) => `${number(Math.round(value * 10) / 10)}%`;
 export const providerName = (provider: UsageProvider) => provider === 'Claude' ? 'Claude Code' : provider === 'Antigravity' ? 'Gemini' : provider;

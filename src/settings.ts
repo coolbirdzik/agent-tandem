@@ -1,4 +1,5 @@
 import { PRICING_CHECKED_AT, PRICING_SOURCES } from './core/api-pricing';
+import { resetClock } from './core/quota-status';
 import { type StatusBarField, statusBarPreferences } from './core/status-bar-preferences';
 import type { UsageDashboardState, UsageGrouping } from './core/usage-dashboard';
 import type { ConversationProvider } from './providers/conversations';
@@ -19,7 +20,6 @@ import { bindStorageHistory } from './settings/storage-history';
 import { bindStorageOverview, renderDataPolicies, renderStorageOverview } from './settings/storage-overview';
 import { renderStorageProgress } from './settings/storage-progress';
 import { renderAccountGroups, renderApiActivity, renderUsage } from './settings/usage';
-import { bindUsageModels } from './settings/usage-models';
 
 bindNavigation();
 bindFilters();
@@ -32,7 +32,6 @@ bindConversationCleanup();
 bindStorageHistory();
 bindClis();
 bindPreferences();
-bindUsageModels();
 el('open-vscode-settings').onclick = () => send('vscodeSettings');
 el('refresh').onclick = () => send('refresh');
 
@@ -67,7 +66,8 @@ function render(value: UsageDashboardState) {
   el<HTMLButtonElement>('refresh').disabled = value.status === 'loading' && !value.data;
   el('dashboard').setAttribute('aria-busy', String(value.status === 'loading'));
   el('dashboard').dataset.loading = String(value.status === 'loading');
-  el('dashboard-status').textContent = value.status === 'loading' ? 'Reading local CLI history…' : value.data ? `Updated ${new Date(value.data.updatedAt).toLocaleString()} · ${value.data.timezone}` : 'Usage history has not been loaded.';
+  el('dashboard-status').textContent = value.status === 'loading' ? 'Reading local CLI history…' : value.data ? `Updated ${resetClock(value.data.updatedAt)}` : 'Usage history has not been loaded.';
+  el('dashboard-status').title = value.data ? `${new Date(value.data.updatedAt).toLocaleString()} · ${value.data.timezone}` : '';
   // Rebuilding the cards between press and release loses the click, so leave them alone when nothing in them changed.
   const accountsSignature = JSON.stringify([value.managedAccounts, value.accountsBusy, value.accountsRefreshing, value.accountsRenewing, value.accountsError, value.accountsNotice,
     value.accountSwitch, value.accountSwitchBlocked, value.accounts, value.quotaTicks, Math.floor(Date.now() / 60000)]);

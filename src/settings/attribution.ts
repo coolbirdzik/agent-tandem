@@ -72,7 +72,7 @@ export function renderAttribution() {
   el('attribution-status').textContent = shared.state?.attributionBusy ? 'Saving history assignment…' : shared.state?.attributionNotice ?? '';
   el('attribution-error').hidden = !shared.state?.attributionError; el('attribution-error').textContent = shared.state?.attributionError ?? '';
   const list = el('attribution-assignments'), assignments = shared.state?.data?.assignments ?? []; list.replaceChildren();
-  el('attribution-entry-summary').textContent = `${assignments.length ? `${assignments.length} saved ${assignments.length === 1 ? 'assignment' : 'assignments'}` : 'No saved assignments'} · Assign history without account evidence to an account, or keep it unknown.`;
+  el('attribution-entry-summary').textContent = assignments.length ? `${assignments.length} saved ${assignments.length === 1 ? 'assignment' : 'assignments'}` : 'No saved assignments';
   if (!assignments.length) list.append(node('p', 'No saved assignments yet.', 'muted'));
   for (const row of assignments) {
     const item = node('div', undefined, 'attribution-assignment'), label = node('span');

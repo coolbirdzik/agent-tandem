@@ -66,11 +66,12 @@ export async function run() {
   assert.equal(api.usageDashboard().managedAccounts?.length, 0, 'A fresh profile opens functional Accounts without importing native credentials');
   await vscode.commands.executeCommand('agentTandem.openSettings'); assert.equal(tabs().length, 1, 'Reuses the settings tab');
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { showQuotaInStatusBar: false, grouping: 'month' });
-  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: false, grouping: 'month', claudeConversationTarget: 'official', statusBar: { providers: 'both', fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '', apps: ['Codex', 'Claude'] } });
+  const defaults = { providers: 'both', apps: ['Codex', 'Claude'], fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '' };
+  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: false, grouping: 'month', claudeConversationTarget: 'official', statusBar: defaults });
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { showQuotaInStatusBar: true, grouping: 'week' });
-  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: true, grouping: 'week', claudeConversationTarget: 'official', statusBar: { providers: 'both', fields: ['quota', 'bankedResets'], quotaWindows: 'all', alignment: 'right', style: 'compact', codexColor: '', claudeColor: '', apps: ['Codex', 'Claude'] } });
+  assert.deepEqual(api.usageDashboard().preferences, { showQuotaInStatusBar: true, grouping: 'week', claudeConversationTarget: 'official', statusBar: defaults });
   await vscode.commands.executeCommand('agentTandem.setDashboardPreferences', { statusBar: { providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons' } });
-  assert.deepEqual(api.usageDashboard().preferences.statusBar, { providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons', codexColor: '', claudeColor: '', apps: ['Codex', 'Claude'] });
+  assert.deepEqual(api.usageDashboard().preferences.statusBar, { ...defaults, providers: 'claude', fields: ['account', 'quota', 'reset'], quotaWindows: 'main', alignment: 'left', style: 'icons' });
   const statusConfig = vscode.workspace.getConfiguration('agentTandem');
   assert.equal(statusConfig.inspect('statusBarProviders')?.globalValue, 'claude');
   assert.deepEqual(statusConfig.inspect('statusBarFields')?.globalValue, ['account', 'quota', 'reset']);
@@ -99,6 +100,16 @@ export async function run() {
   assert.ok(commands.includes('agentTandem.openExtensionStorage'), 'The storage notification can open extension storage directly');
   const profiles = new AccountProfiles(path.join(storage.root, 'accounts'));
   const firstProfile = await profiles.create('Codex'), secondProfile = await profiles.create('Codex');
+  const catalog = path.join(profiles.home(firstProfile.id), 'cache/remote_plugin_catalog/0123456789abcdef.json');
+  await mkdir(path.dirname(catalog), { recursive: true }); await writeFile(catalog, 'demo catalog');
+  await vscode.commands.executeCommand('agentTandem.refreshStorage');
+  const cache = api.usageDashboard().storage!.cliData!.find(row => row.profileId === firstProfile.id && row.kind === 'pluginCatalog');
+  assert.ok(cache?.key); assert.equal(cache.available, 12);
+  await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.clearCliCaches', { keys: ['../auth.json'] })), /CLI data changed/);
+  // VS Code refuses modal dialogs in tests. Verify that the command waits for consent and keeps the file.
+  await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.clearCliCaches', { keys: [cache.key] })), /refused to show dialog in tests.*Clear 1 selected CLI file/);
+  assert.equal(await readFile(catalog, 'utf8'), 'demo catalog');
+  assert.deepEqual(await new StorageManager(storage.root).cleanupCliCaches([cache]), { removed: 1, bytes: 12, skipped: 0, failed: 0 });
   const firstIdentity = { signedIn: true, email: 'creator@test.invalid', id: 'fixture-account', method: 'ChatGPT' };
   const secondIdentity = { signedIn: true, email: 'assigned@test.invalid', id: 'assigned-account', method: 'ChatGPT' };
   await profiles.identify(firstProfile.id, firstIdentity); await profiles.identify(secondProfile.id, secondIdentity);
@@ -210,11 +221,12 @@ export async function run() {
   report.checks.push('Status bar quick account popup opens without creating a Dashboard tab or importing sign-ins');
   report.checks.push('Storage shows the runtime data path and exact old-unused snapshot preview', 'Cleanup rejects unknown preview tokens and retains tracking baselines');
   report.checks.push('Background extension storage inventory reports measured bytes and a 1 GB alert threshold without opening cleanup');
+  report.checks.push('CLI storage reports the saved profile catalog size and rejects unrecognized selections');
   report.checks.push('Review cleanup presets preview accepted leftovers or all review history; confirmed all cleanup stops tracking and only deletes review snapshot files');
   report.checks.push('Manage Storage reuses the settings editor', 'History deletion previews exact checkpoints, rejects unapproved tokens and deletes the approved restore point', 'Deleting history keeps workspace tracking active');
   report.checks.push('Native conversation cleanup scans isolated homes, previews exact transcript paths and deletes a Claude fixture through the bundled SDK in the extension host');
   report.checks.push('Compressed Codex archives scan and preview in the extension host using their exact compressed path and on-disk size');
-  report.checks.push('Direct deletion rejects a future cutoff and keeps the fixture intact, then deletes it by selected keys and a valid cutoff without a confirmation token');
+  report.checks.push('Direct deletion rejects a future cutoff and keeps the fixture intact without modal consent');
   await writeFile(path.join(process.env.AGENT_TANDEM_REPORT_DIR!, 'settings-host.json'), JSON.stringify(report, null, 2));
   console.log(`AGENT_TANDEM_SETTINGS_HOST ${JSON.stringify(report)}`);
 }

@@ -12,6 +12,14 @@ vi.mock('vscode', () => ({
 import { SettingsView } from '../src/host/settings-view';
 
 describe('Settings host updates', () => {
+  it('forwards CLI cache selections to the storage command', async () => {
+    const state: UsageDashboardState = { status: 'ready', preferences: { grouping: 'day', showQuotaInStatusBar: true } };
+    const invoke = vi.fn(), view = new SettingsView({} as any, () => state, invoke, vi.fn());
+    view.open('storage', 'unused');
+    await host.receive({ type: 'clearCliCaches', value: { keys: ['selected'] } });
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('agentTandem.clearCliCaches', { keys: ['selected'] });
+    view.dispose();
+  });
   it('opens CLIs directly and forwards management and diagnostic actions', async () => {
     const state: UsageDashboardState = { status: 'ready', preferences: { grouping: 'day', showQuotaInStatusBar: true } }, invoke = vi.fn(), report = vi.fn();
     const view = new SettingsView({} as any, () => state, invoke, report); view.open('clis');

@@ -53,6 +53,8 @@ function dashboardStatuses(): Array<{ provider: UsageProvider; status: ProviderA
 export function dashboardGroups(filters: UsageFilters = { grouping: 'day' }) {
   return dashboardAccountGroups(usageDays(), filters, dashboardStatuses());
 }
+/** A saved Antigravity account whose app has reported nothing yet has no quota to show, so its cards would be empty. */
+export const missingAntigravity = (provider: UsageProvider) => provider === 'Antigravity' && !dashboardAccountStatus(provider);
 export function accountInScope(provider: UsageProvider) {
   const id = el<HTMLSelectElement>('filter-account').value;
   return !id || dashboardGroups().some(row => row.provider === provider && (row.account?.id ?? UNKNOWN_ACCOUNT) === id);

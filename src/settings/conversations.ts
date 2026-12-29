@@ -1,4 +1,5 @@
 // Usage by conversation and its detail dialog.
+import { costMetric } from './usage';
 import { usageBreakdown, type UsageFilters } from '../core/usage-dashboard';
 import { quotaWindowLabel } from '../ui/atoms/quota-window-label';
 import { createElement as node } from '../ui/foundation/dom';
@@ -9,7 +10,7 @@ import { usageTable } from '../ui/molecules/usage-table';
 import { openAttribution } from './attribution';
 import { el, shared } from './context';
 import { usageConversations, usageFilters } from './filters';
-import { costLabel } from './labels';
+import { costLabel, requests } from './labels';
 import { usableQuotaTrends } from './quota';
 
 let conversationLimit = 20;
@@ -56,8 +57,7 @@ export function renderConversations(filters: UsageFilters) {
   assign.disabled = conversation.id === 'unknown' || !!shared.state?.attributionBusy;
   assign.hidden = conversation.provider === 'Antigravity';
   assign.onclick = () => { if (conversation.provider !== 'Antigravity') openAttribution(conversation.provider, conversation.id); };
-  el('conversation-totals').replaceChildren(usageMetric('Tokens', t.total, `${number(t.requests)} requests`), usageMetric('Input', t.input, `${compact(t.cacheRead)} cache read`), usageMetric('Output', t.output, `${compact(t.reasoning)} reasoning`), usageMetric('API cost', result.cost.usd, 'Estimate'));
-  const costValue = el('conversation-totals').lastElementChild?.querySelector('strong'); if (costValue) { costValue.textContent = costLabel(result.cost); costValue.title = `${result.cost.usd.toFixed(6)} USD`; }
+  el('conversation-totals').replaceChildren(usageMetric('Tokens', t.total, requests(t.requests)), usageMetric('Input', t.input, t.cacheRead ? `${compact(t.cacheRead)} from cache` : ''), usageMetric('Output', t.output, t.reasoning ? `${compact(t.reasoning)} reasoning` : ''), costMetric('API equivalent', result.cost));
   const quotaRoot = el('conversation-quota'); quotaRoot.replaceChildren();
   const elapsed = conversation.lastAt - conversation.firstAt;
   const lifetime = usageBreakdown(conversation.days, { grouping: 'day' }).totals.total;
