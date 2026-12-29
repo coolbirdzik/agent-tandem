@@ -8,6 +8,13 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Changed
+
+- Redesigned the **Dashboard** with less text and more consistent rows. Explanations, exact token counts, exact costs and time zones moved to tooltips, and costs are rounded to cents (`<$0.01` for smaller amounts).
+- **Overview** lists accounts as aligned rows; click anywhere on a row to filter the dashboard to that account. A single day, such as **Today**, shows labelled bars per model instead of one stacked column.
+- **Quota** shows each window on one line with its reset time and what is left. Burn-down cards share one legend and show the verdict and last-hour rate, with the other rates in a tooltip. **Tokens per 1% quota** keeps the rate, full cycle and tokens left in view; open **Cycle history** for the charts, table and calculation.
+- **Details** starts with your Local token totals, each with its API-equivalent cost. When a range has several days, weeks or months, their models start collapsed; use **Expand all** or click a period to see them.
+
 ## [0.1.70] - 2026-12-22
 
 ### Added

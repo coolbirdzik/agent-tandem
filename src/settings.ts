@@ -13,7 +13,7 @@ import { apiActivityBreakdown } from './core/api-token-activity';
 import { quotaBurnDown, quotaPace, quotaTicks, quotaWindowDuration } from './core/quota-pace';
 import { bankedResetDetails } from './core/banked-resets';
 import kimiIcon from '../media/kimi.svg?raw';
-import { PROVIDER_GLYPHS, compactCountdown, quotaGlyphCharacter, quotaStatuses, resetClock } from './core/quota-status';
+import { PROVIDER_GLYPHS, compactCountdown, quotaGlyphCharacter, quotaStatuses, resetClock, resetSummary } from './core/quota-status';
 import { accountDisplayProfile, accountHeading } from './core/account-display';
 import { sameAccountIdentity } from './core/account-identity';
 import { quotaAccountHoverHtml } from './core/quota-account-hover';
@@ -82,16 +82,18 @@ function bankedResetPopover(resets: Parameters<typeof bankedResetDetails>[0]): H
 }
 const numberFormat = new Intl.NumberFormat();
 const compactFormat = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
-const moneyFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const moneyFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const number = (value: number) => numberFormat.format(value);
 const compact = (value: number) => compactFormat.format(value);
-const money = (value: number) => moneyFormat.format(value);
+/** Cents are enough to compare; exact amounts stay in the tooltips. */
+const money = (value: number) => value > 0 && value < 0.01 ? '<$0.01' : moneyFormat.format(value);
 const costLabel = (cost: ApiCost) => !cost.pricedTokens && cost.unpricedTokens ? 'Unpriced' : `${money(cost.usd)}${cost.unpricedTokens ? ' + unpriced' : ''}`;
 let state: UsageDashboardState | undefined, initialized = false, currentPage = 'dashboard';
 let currentStoragePage = 'conversations', nativeScanRequested = false;
 let periodLimit = 60, modelSignature = '', accountSignature = '';
 interface AccountChoice { provider?: UsageProvider; title: string; info: string; sortLabel: string }
-const collapsedPeriods = new Set<string>(); let periodsCollapsed = false, modelSlots = new Map<string, number>();
+const periodOverrides = new Map<string, boolean>(); let allPeriodsExpanded: boolean | undefined, modelSlots = new Map<string, number>();
+const openQuotaHistories = new Set<string>();
 let conversationLimit = 20, selectedUsageConversation: string | undefined;
 let accountPlatform: AccountProvider | '' = '';
 let observedSwitchId: string | undefined;
@@ -210,11 +212,11 @@ el('cycle-current').onclick = () => { cycleIndex = 0; renderUsage(); };
 function renderSummary(filters: UsageFilters, result: ReturnType<typeof usageBreakdown>) {
   const root = el('summary'); root.replaceChildren();
   const card = (label: string, value: string, detail: string | HTMLElement, title?: string) => {
-    const item = node('div', undefined, 'summary-card'), amount = node('strong', value); if (title) amount.title = title;
+    const item = node('div'), amount = node('strong', value); if (title) amount.title = title;
     item.append(node('span', label), amount, typeof detail === 'string' ? node('small', detail) : detail); root.append(item); return item;
   };
-  card('Tokens', compact(result.totals.total), `${number(result.totals.requests)} requests · Local`, number(result.totals.total));
-  card('API equivalent', costLabel(result.cost), 'Estimate · local tokens × API prices', `${result.cost.usd.toFixed(6)} USD`);
+  card('Tokens', compact(result.totals.total), requests(result.totals.requests), number(result.totals.total)).title = 'Recorded by the CLIs on this computer';
+  card('API equivalent', costLabel(result.cost), 'Estimate', `${result.cost.usd.toFixed(6)} USD`).title = COST_BASIS;
   const window = cycleWindow(), { cycle, account } = selectedCycle();
   const accountId = window ? account?.id : filters.accountId && filters.accountId !== UNKNOWN_ACCOUNT ? filters.accountId : undefined;
   const rawProvider = (window ? account?.provider : filters.provider) ?? (accountId ? accountProvider(accountId) : undefined) ?? state?.activeProvider ?? 'Codex';
@@ -232,10 +234,11 @@ function renderSummary(filters: UsageFilters, result: ReturnType<typeof usageBre
   // A selected account hides its provider's unknown history, so show that beside the account's own total.
   const unknownFilters = accountId ? { ...filters, provider, accountId: UNKNOWN_ACCOUNT } : { ...filters, accountId: UNKNOWN_ACCOUNT };
   const unknown = usageBreakdown(usageDays(), unknownFilters).totals.total, base = accountId ? result.totals.total + unknown : result.totals.total;
-  const item = card('Unknown account', compact(unknown), unknown ? `${Math.round(unknown / Math.max(1, base) * 100)}% of ${accountId ? `${providerName(provider)} tokens here` : 'these tokens'} · not attributed` : 'Every token here has an account', number(unknown));
-  item.dataset.unknown = String(unknown > 0);
+  if (!unknown) return;
+  const item = card('Unknown account', compact(unknown), `${Math.round(unknown / Math.max(1, base) * 100)}% of ${accountId ? `${providerName(provider)} tokens` : 'tokens'}`, number(unknown));
+  item.dataset.unknown = 'true'; item.title = 'Tokens without evidence of which account used them';
   // History assignments cover whole days, wider than a cycle, so they are offered outside cycles only.
-  if (unknown && !window && rawProvider !== 'Antigravity') { const assign = node('button', 'Assign', 'quiet'); assign.onclick = () => openAttribution(accountId ? provider : (filters.provider && filters.provider !== 'Antigravity' ? filters.provider : provider)); item.append(assign); }
+  if (!window && rawProvider !== 'Antigravity') { const assign = node('button', 'Assign', 'quiet'); assign.onclick = () => openAttribution(accountId ? provider : (filters.provider && filters.provider !== 'Antigravity' ? filters.provider : provider)); item.querySelector('small')!.append(assign); }
 }
 function showSwitchDialog() {
   const dialog = el<HTMLDialogElement>('account-switch-dialog');
@@ -259,22 +262,18 @@ function loadingAccount(root: HTMLElement) {
 }
 function renderLoading() {
   const summary = el('summary'); summary.replaceChildren();
-  for (const label of ['Tokens', 'API equivalent', 'Quota', 'Unknown account']) {
-    const item = node('div', undefined, 'summary-card'); item.append(node('span', label), skeleton('value'), skeleton('caption')); summary.append(item);
+  for (const label of ['Tokens', 'API equivalent', 'Quota']) {
+    const item = node('div'); item.append(node('span', label), skeleton('value'), skeleton('caption')); summary.append(item);
   }
   const totals = el('totals'); totals.replaceChildren();
-  for (const label of ['Total tokens', 'Input tokens', 'Output tokens', 'Cache read']) {
-    const item = node('div', undefined, 'usage-total'); item.append(node('span', label), skeleton('value'), skeleton('caption')); totals.append(item);
+  for (const label of ['Total tokens', 'API equivalent', 'Uncached input', 'Cache read', 'Output']) {
+    const item = node('div'); item.append(node('span', label), skeleton('value'), skeleton('caption')); totals.append(item);
   }
-  el('api-cost-total').removeAttribute('title'); el('api-cost-total').replaceChildren(skeleton('value'));
-  el('api-cost-caption').replaceChildren(skeleton('caption'));
-  const parts = el('api-cost-parts'); parts.replaceChildren();
-  for (const label of ['Uncached input', 'Cache read', 'Cache write', 'Output']) { const item = node('div'); item.append(node('span', label, 'muted'), skeleton('line')); parts.append(item); }
   const chart = el('usage-chart'); chart.replaceChildren(); chart.dataset.single = 'false';
   const bars = node('div', undefined, 'skeleton-chart'); bars.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < 9; i++) bars.append(skeleton('bar')); chart.append(bars);
   el('chart-max').textContent = ''; el('chart-mid').textContent = '';
-  el('chart-caption').replaceChildren(skeleton('caption')); loadingRows(el('provider-breakdown'), 2);
+  el('chart-caption').textContent = ''; el('provider-breakdown').replaceChildren();
   el('chart-legend').replaceChildren(); loadingRows(el('period-breakdown')); loadingRows(el('account-breakdown')); loadingRows(el('conversation-breakdown'));
   closeConversationDetails();
 }
@@ -342,7 +341,7 @@ function renderAttribution() {
   el('attribution-status').textContent = state?.attributionBusy ? 'Saving history assignment…' : state?.attributionNotice ?? '';
   el('attribution-error').hidden = !state?.attributionError; el('attribution-error').textContent = state?.attributionError ?? '';
   const list = el('attribution-assignments'), assignments = state?.data?.assignments ?? []; list.replaceChildren();
-  el('attribution-entry-summary').textContent = `${assignments.length ? `${assignments.length} saved ${assignments.length === 1 ? 'assignment' : 'assignments'}` : 'No saved assignments'} · Assign history without account evidence to an account, or keep it unknown.`;
+  el('attribution-entry-summary').textContent = assignments.length ? `${assignments.length} saved ${assignments.length === 1 ? 'assignment' : 'assignments'}` : 'No saved assignments';
   if (!assignments.length) list.append(node('p', 'No saved assignments yet.', 'muted'));
   for (const row of assignments) {
     const item = node('div', undefined, 'attribution-assignment'), label = node('span');
@@ -811,10 +810,17 @@ function dateRange(): { from?: string; to?: string } {
 /** Local usage filters. A cycle's usage arrives already windowed, in hourly or daily buckets. */
 const localRange = () => cycleWindow() ? {} : dateRange();
 const usageGrouping = () => cycleWindow() ? 'day' : el<HTMLSelectElement>('filter-group').value as UsageGrouping;
-function metric(label: string, value: number, detail: string) {
-  const item = node('div', undefined, 'usage-total'), strong = node('strong', compact(value)); strong.title = number(value);
-  item.append(node('span', label), strong, node('small', detail)); return item;
+const requests = (count: number) => `${number(count)} ${count === 1 ? 'request' : 'requests'}`;
+const COST_BASIS = 'Local tokens × API prices · an estimate, not a bill';
+/** One cell of a stat strip: label, figure, and a short second line. The exact amount is the figure's tooltip. */
+function metric(label: string, value: string | number, detail = '', title = typeof value === 'number' ? number(value) : undefined) {
+  const item = node('div'), strong = node('strong', typeof value === 'number' ? compact(value) : value); if (title) strong.title = title;
+  item.append(node('span', label), strong); if (detail) item.append(node('small', detail)); return item;
 }
+const costMetric = (label: string, cost: ApiCost) => {
+  const item = metric(label, costLabel(cost), cost.unpricedTokens ? `${compact(cost.unpricedTokens)} tokens unpriced` : 'Estimate', `${cost.usd.toFixed(6)} USD for priced token usage`);
+  item.dataset.cost = 'total'; item.title = COST_BASIS; return item;
+};
 function renderApiActivity(filters: UsageFilters) {
   const root = el('api-activity'); root.replaceChildren();
   const account = dashboardAccountStatus('Codex');
@@ -824,11 +830,11 @@ function renderApiActivity(filters: UsageFilters) {
   const result = apiActivityBreakdown(account, filters);
   if (result.reason) { root.append(node('p', result.reason, 'muted')); return; }
   const identity = usageAccount('Codex', account?.account), usage = result.usage!, summary = usage.summary;
-  root.append(node('p', `Codex · ${usageAccountLabel(identity)} · ${account?.status === 'loading' ? 'Updating · previous snapshot · ' : ''}Updated ${new Date(usage.updatedAt!).toLocaleString()}`, 'muted api-activity-identity'));
-  const coverage = node('div', undefined, 'api-activity-reporting');
+  const identityLine = node('p', `Codex · ${usageAccountLabel(identity)}${account?.status === 'loading' ? ' · Updating, showing the previous snapshot' : ''}`, 'muted api-activity-identity');
+  identityLine.title = `Updated ${new Date(usage.updatedAt!).toLocaleString()}`; root.append(identityLine);
   if (result.latestDay) {
     const pending = (filters.to ?? filters.from ?? '') > result.latestDay;
-    coverage.append(node('p', `API daily history through ${result.latestDay}.${pending ? ' Later dates in this selection have not been reported by the API yet.' : ''}`, 'muted api-activity-coverage'));
+    identityLine.append(node('span', ` · Daily history through ${result.latestDay}${pending ? '; later dates have not been reported yet' : ''}`, 'api-activity-coverage'));
   }
   // Daily server buckets can lag behind active usage. Show the same account's
   // local counts explicitly, without replacing or adding to the API totals.
@@ -840,25 +846,20 @@ function renderApiActivity(filters: UsageFilters) {
       const amount = node('span', `${compact(local.total)} tokens · ${number(local.requests)} recorded requests in this selection`); amount.title = `${number(local.total)} local tokens`;
       const view = node('button', 'View local breakdown', 'quiet');
       view.onclick = () => el('totals').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      notice.append(badge, amount, view); coverage.append(notice);
+      notice.append(badge, amount, view); root.append(notice);
     }
   }
-  if (coverage.childElementCount) root.append(coverage);
-  const metrics = node('div', undefined, 'api-activity-metrics');
-  for (const [label, value, detail] of [
-    ['Selected range tokens', result.total, 'Reported daily buckets only'],
-    ['Lifetime tokens', summary?.lifetimeTokens, 'Server account lifetime · independent of date filters'],
-    ['Peak daily tokens', summary?.peakDailyTokens, 'Server lifetime peak'],
-    ['Longest turn', summary?.longestRunningTurnSec, 'Seconds · server lifetime maximum'],
-    ['Current streak', summary?.currentStreakDays, 'Days · current server activity'],
-    ['Longest streak', summary?.longestStreakDays, 'Days · server lifetime maximum'],
+  const metrics = node('div', undefined, 'stat-strip'), days = (value: number) => `${number(value)} ${value === 1 ? 'day' : 'days'}`;
+  for (const [label, value, detail, format] of [
+    ['Selected range', result.total, 'Reported daily buckets only', compact],
+    ['Lifetime', summary?.lifetimeTokens, 'Server account lifetime · independent of date filters', compact],
+    ['Peak day', summary?.peakDailyTokens, 'Server lifetime peak', compact],
+    ['Longest turn', summary?.longestRunningTurnSec, 'Server lifetime maximum', (value: number) => duration(value * 1000)],
+    ['Current streak', summary?.currentStreakDays, 'Current server activity', days],
+    ['Longest streak', summary?.longestStreakDays, 'Server lifetime maximum', days],
   ] as const) {
-    const item = node('div', undefined, 'usage-total'), amount = node('strong', value === undefined ? '—' : compact(value));
-    amount.title = value === undefined ? 'Not reported by API' : number(value);
-    item.title = detail;
-    item.append(node('span', label, 'muted'), amount);
-    if (value === undefined) item.append(node('small', 'Not reported by API', 'muted'));
-    metrics.append(item);
+    const item = metric(label, value === undefined ? '—' : format(value), value === undefined ? 'Not reported by API' : '', value === undefined ? 'Not reported by API' : number(value));
+    item.title = detail; metrics.append(item);
   }
   root.append(metrics);
   const details = node('details', undefined, 'usage-details'); details.append(node('summary', 'API details'));
@@ -870,7 +871,7 @@ function renderApiActivity(filters: UsageFilters) {
     const rows = node('div', undefined, 'table-wrap');
     table(rows, ['API period', 'Tokens', 'Reported days'], result.periods.slice(-60).reverse().map(row => [row.key, row.tokens, row.days])); details.append(rows);
     if (result.periods.length > 60) details.append(node('p', 'Latest 60 periods shown.', 'muted'));
-  } else root.append(node('p', 'No API daily buckets were reported for the selected range. Local token usage below shows recorded activity on this device.', 'muted'));
+  } else root.append(node('p', 'The API reported no daily buckets for this range. Local token usage shows what this device recorded.', 'muted'));
   details.append(node('p', 'Claude: local token history, native API quota.', 'muted'));
 }
 function syncStickyLayout() {
@@ -959,7 +960,7 @@ function renderAccounts() {
   const root = el('accounts'); root.replaceChildren();
   const hasAntigravity = !!state?.desktopAccounts?.Antigravity || !!(state?.managedAccounts ?? []).some(profile => profile.provider === 'Antigravity') || usageDays().some(row => row.provider === 'Antigravity');
   for (const provider of (hasAntigravity ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude']) as UsageProvider[]) {
-    if (!accountInScope(provider)) continue;
+    if (!accountInScope(provider) || missingAntigravity(provider)) continue;
     const status = dashboardAccountStatus(provider), account = status?.account, item = node('article');
     const active = currentAccountActive(provider, account); item.classList.add('account-card'); item.dataset.active = String(active);
     item.append(renderAccountHeading(provider, account, undefined, active ? { text: 'Active', state: 'active' } : undefined, status?.status === 'error' ? 'Account unavailable' : 'Account not loaded'));
@@ -970,10 +971,11 @@ function renderAccounts() {
     const windows = node('div', undefined, 'account-windows');
     for (const window of status?.quota?.windows ?? []) {
       const row = node('div', undefined, 'account-window'); row.dataset.low = String(window.usedPercent >= 90);
-      const remaining = Math.max(0, 100 - window.usedPercent), label = node('div', undefined, 'account-window-label'); label.append(node('span', quotaWindowText(window.label)), node('span', `${Math.round(remaining * 10) / 10}% left`));
+      const remaining = Math.max(0, 100 - window.usedPercent), label = node('div', undefined, 'account-window-label'); const name = node('span', quotaWindowText(window.label));
+      if (window.resetsAt) { name.append(node('span', ` · ${resetSummary(window.resetsAt)}`)); name.title = `Resets ${new Date(window.resetsAt).toLocaleString()}`; }
+      label.append(name, node('strong', `${Math.round(remaining * 10) / 10}% left`));
       const meter = node('progress'); meter.max = 100; meter.value = remaining; meter.setAttribute('aria-label', `${provider} ${window.label} quota remaining`);
-      row.append(label, meter); if (window.resetsAt) row.append(node('span', `Resets ${new Date(window.resetsAt).toLocaleString()}`, 'muted'));
-      windows.append(row);
+      row.append(label, meter); windows.append(row);
     }
     if (!windows.children.length) windows.append(node('span', status?.quota?.detail || status?.error || 'Quota unavailable', 'muted'));
     if (status?.status === 'loading') windows.append(node('span', 'Updating…', 'muted'));
@@ -988,6 +990,8 @@ function dashboardStatuses(): Array<{ provider: UsageProvider; status: ProviderA
 function dashboardGroups(filters: UsageFilters = { grouping: 'day' }) {
   return dashboardAccountGroups(usageDays(), filters, dashboardStatuses());
 }
+/** A saved Antigravity account whose app has reported nothing yet has no quota to show, so its cards would be empty. */
+const missingAntigravity = (provider: UsageProvider) => provider === 'Antigravity' && !dashboardAccountStatus(provider);
 function accountInScope(provider: UsageProvider) {
   const id = el<HTMLSelectElement>('filter-account').value;
   return !id || dashboardGroups().some(row => row.provider === provider && (row.account?.id ?? UNKNOWN_ACCOUNT) === id);
@@ -1013,18 +1017,26 @@ function renderAccountGroups(filters: UsageFilters) {
   const selected = !!filters.accountId;
   el('account-overview').hidden = selected;
   const root = el('account-groups'); root.replaceChildren();
-  const renderedGroups = dashboardGroups(filters);
+  const renderedGroups = dashboardGroups(filters), largest = Math.max(1, ...renderedGroups.map(group => group.totals.total));
+  /** The whole row opens the account; the arrow is its keyboard and screen-reader target. */
+  const opener = (item: HTMLElement, label: string, open: () => void) => {
+    const button = node('button', undefined, 'quiet account-group-open'), icon = node('span', undefined, 'codicon codicon-chevron-right');
+    icon.setAttribute('aria-hidden', 'true'); button.setAttribute('aria-label', `${label}: ${item.querySelector('.account-heading-identity')?.textContent ?? ''}`); button.title = label; button.append(icon);
+    item.onclick = event => { if (event.target instanceof Element && event.target.closest('button') !== null && !button.contains(event.target)) return; open(); };
+    return button;
+  };
   for (const group of renderedGroups) {
     const id = group.account?.id ?? UNKNOWN_ACCOUNT, item = node('article', undefined, 'account-group'); item.dataset.provider = group.provider;
     item.dataset.active = String(!!group.active);
     const historical = group.account;
     const identity = group.status?.account ?? (historical ? { signedIn: true, email: historical.email, method: historical.method, organization: historical.organization, id: historical.nativeAccountId } : undefined);
     const heading = renderAccountHeading(group.provider, identity, group.label, group.active ? { text: 'Active', state: 'active' } : undefined);
-    const totals = node('div', undefined, 'account-group-totals'), amount = node('strong', compact(group.totals.total)); amount.title = number(group.totals.total);
-    const meta = node('div', undefined, 'account-group-meta');
-    meta.append(node('span', 'Local tokens', 'muted'), node('span', `${number(group.totals.requests)} requests · ${costLabel(group.cost)}`, 'muted'));
-    totals.append(amount, meta);
-    item.append(heading, totals);
+    const used = group.totals.total > 0, share = node('div', undefined, 'account-share'), fill = node('span');
+    fill.style.width = `${group.totals.total / largest * 100}%`; share.append(fill); share.hidden = !used;
+    const amount = node('strong', used ? compact(group.totals.total) : 'No usage', 'account-group-tokens'); amount.title = `${number(group.totals.total)} local tokens`;
+    item.dataset.empty = String(!used);
+    const meta = node('span', used ? `${requests(group.totals.requests)} · ${costLabel(group.cost)}` : '', 'muted account-group-meta');
+    item.append(heading, share, amount, meta);
     if (group.provider === 'Antigravity' && group.status?.quota?.windows?.length) {
       const meters = node('div', undefined, 'managed-account-quota');
       for (const window of group.status.quota.windows) {
@@ -1039,13 +1051,12 @@ function renderAccountGroups(filters: UsageFilters) {
     if (source) item.append(node('p', source, 'muted'));
     const actions = node('div', undefined, 'actions');
     if ((!group.account || source) && group.provider !== 'Antigravity') {
-      if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity remain unknown. Assign history to the account used for these conversations.', 'muted'));
+      if (!group.account && group.provider === 'Claude') item.append(node('p', 'Claude transcripts without account identity stay unknown until you assign them.', 'muted'));
       const assign = node('button', 'Assign history', 'quiet'); assign.onclick = () => openAttribution(group.provider as ConversationProvider); actions.append(assign);
     }
-    const open = node('button', 'View usage');
     // Unknown history is grouped per provider here, so it keeps its provider; a known account implies one.
-    open.onclick = () => { selectScope(id, group.account ? '' : group.provider); el('dashboard').scrollIntoView?.({ block: 'start' }); };
-    open.classList.add('account-group-open'); actions.prepend(open); item.append(actions); root.append(item);
+    actions.prepend(opener(item, 'View usage', () => { selectScope(id, group.account ? '' : group.provider); el('dashboard').scrollIntoView?.({ block: 'start' }); }));
+    item.append(actions); root.append(item);
   }
   if (!filters.provider && !filters.accountId && !filters.model) for (const profile of state?.managedAccounts ?? []) {
     if (isChatAccount(profile.provider)) continue;
@@ -1055,8 +1066,9 @@ function renderAccountGroups(filters: UsageFilters) {
     }
     const item = node('article', undefined, 'account-group'); item.dataset.kind = 'ide'; item.dataset.active = String(!!profile.active);
     item.append(renderAccountHeading(profile.provider, profile.status?.account || profile.identity, profile.label, profile.active ? { text: 'Active', state: 'active' } : undefined));
-    item.append(node('p', isKeyAccount(profile.provider) ? profile.status?.quota?.credits || 'Quota is shown in Accounts. Token usage is not tracked for API keys.' : 'Usage and quota are available in the app.', 'muted'));
-    const actions = node('div', undefined, 'actions'), open = node('button', 'Manage account'); open.classList.add('account-group-open'); open.onclick = () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); }; actions.append(open); item.append(actions); root.append(item);
+    item.append(node('span', isKeyAccount(profile.provider) ? profile.status?.quota?.credits || 'Token usage is not tracked for API keys' : 'Usage is shown in the app', 'muted account-group-meta'));
+    const actions = node('div', undefined, 'actions');
+    actions.append(opener(item, 'Manage account', () => { accountPlatform = profile.provider; page('accounts'); renderManagedAccounts(); })); item.append(actions); root.append(item);
   }
   if (!root.children.length) root.append(node('p', state?.status === 'loading' ? 'Loading accounts…' : 'No account usage in this selection.', 'empty'));
 }
@@ -1185,7 +1197,7 @@ const svgNode = <K extends keyof SVGElementTagNameMap>(tag: K, attributes: Recor
 const percent = (value: number) => `${number(Math.round(value * 10) / 10)}%`;
 const burnTime = (at: number, long: boolean) => new Date(at).toLocaleString(undefined, long ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
 function renderQuotaPace() {
-  const root = el('quota-pace'); root.replaceChildren();
+  const root = el('quota-pace'); root.replaceChildren(); let evenPace = false, projected = false;
   for (const provider of ['Codex', 'Claude', 'Antigravity'] as const) if (accountInScope(provider)) for (const tick of quotaTicks(provider, dashboardAccountStatus(provider))) {
     const burn = quotaBurnDown(state?.quotaTicks ?? [], tick), pace = quotaPace(state?.quotaTicks ?? [], tick), measured = quotaWindowDuration(tick.label) !== undefined;
     // The cycle average needs a known window start; the last observed hour is the fallback.
@@ -1196,16 +1208,16 @@ function renderQuotaPace() {
     const long = burn.end - burn.start > 36 * 3600000, span = Math.max(1, burn.end - burn.start), name = providerLabel(provider);
     const x = (at: number) => Math.min(1000, Math.max(0, (at - burn.start) / span * 1000)), y = (remaining: number) => 100 - remaining;
     const item = node('article', undefined, 'quota-pace-card'); item.dataset.provider = provider; item.dataset.low = String(beforeReset);
-    const heading = node('div', undefined, 'quota-pace-heading'); heading.append(providerIcon(provider), quotaWindowLabel(`${name} · ${tick.label}`)); item.append(heading);
-    item.append(node('strong', `${percent(burn.remaining)} left`));
+    const heading = node('div', undefined, 'quota-pace-heading'); heading.append(providerIcon(provider), quotaWindowLabel(`${name} · ${tick.label}`), node('strong', `${percent(burn.remaining)} left`)); item.append(heading);
     const verdict = node('p', undefined, 'burn-verdict'), icon = node('span', undefined, 'codicon'); icon.setAttribute('aria-hidden', 'true');
     verdict.dataset.state = rate === undefined || early ? 'pending' : beforeReset ? 'over' : 'ok';
     icon.classList.add(rate === undefined ? 'codicon-history' : early ? 'codicon-info' : beforeReset ? 'codicon-warning' : 'codicon-pass');
     verdict.append(icon, node('span', rate === undefined ? 'Collecting quota samples' : early ? `Early in cycle${exhaustsAt && exhaustsAt < burn.end ? ` · this pace runs out ≈ ${burnTime(exhaustsAt, long)}` : ''}` : beforeReset ? `Runs out ≈ ${burnTime(exhaustsAt!, long)} · before reset` : rate <= 0 ? 'No quota increase observed' : `On track · ≈ ${percent(atReset!)} left at reset`));
-    item.append(verdict);
     const facts = [burn.idealRemaining === undefined ? '' : `Even pace ${percent(burn.idealRemaining)} left`, burn.percentPerHour === undefined ? '' : `Cycle ${percent(burn.percentPerHour)} / hour`,
       pace.percentPerHour === undefined ? '' : `Last hour ${percent(pace.percentPerHour)} / hour`].filter(Boolean);
-    const detail = node('p', facts.join(' · ') || '—', 'muted burn-facts'); detail.title = 'Measured change in API quota. Includes usage outside this conversation and on other devices.'; item.append(detail);
+    // The verdict already follows the cycle's average, so the figure beside it is the current speed, as in Accounts.
+    if (pace.percentPerHour !== undefined) verdict.append(node('span', `${percent(pace.percentPerHour)} / hour`, 'muted burn-rate'));
+    verdict.title = [...facts, 'Measured change in API quota. Includes usage outside this conversation and on other devices.'].join('\n'); item.append(verdict);
     const plot = node('div', undefined, 'burn-plot'); plot.setAttribute('role', 'img');
     plot.setAttribute('aria-label', `${name} ${tick.label} burn-down: ${percent(burn.remaining)} left${burn.idealRemaining === undefined ? '' : `, even pace ${percent(burn.idealRemaining)}`}. ${verdict.textContent}`);
     const svg = svgNode('svg', { viewBox: '0 0 1000 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
@@ -1231,17 +1243,16 @@ function renderQuotaPace() {
     plot.onpointerleave = () => { cross.hidden = tip.hidden = true; };
     const axis = node('div', undefined, 'burn-axis-labels'); axis.append(node('span', measured ? burnTime(burn.start, long) : `Since ${burnTime(burn.start, long)}`), node('span', `Reset ${burnTime(burn.end, long)}`));
     item.append(plot, axis);
-    const legend = node('div', undefined, 'chart-legend burn-legend'); legend.setAttribute('aria-hidden', 'true');
-    for (const [label, style, visible] of [['Remaining', 'burn-actual', true], ['Even pace', 'burn-ideal', measured], ['Projection', 'burn-projection', !!rate && rate > 0]] as const) {
-      if (!visible) continue;
-      const key = node('span'), sample = svgNode('svg', { viewBox: '0 0 24 8' });
-      sample.append(svgNode('line', { x1: 1, y1: 4, x2: 23, y2: 4, class: style }));
-      key.append(sample, document.createTextNode(label)); legend.append(key);
-    }
-    item.append(legend);
+    evenPace ||= measured; projected ||= !!rate && rate > 0;
     if (burn.stale) item.append(node('small', 'Quota sample is older than 5 minutes', 'muted'));
     root.append(item);
   }
+  // Every card draws the same lines, so one key above them names each line once.
+  const legend = el('burn-legend'), shown = [['Remaining', 'burn-actual', !!root.children.length], ['Even pace', 'burn-ideal', evenPace], ['Projection', 'burn-projection', projected]] as const;
+  legend.replaceChildren(...shown.filter(([, , visible]) => visible).map(([label, style]) => {
+    const key = node('span'), sample = svgNode('svg', { viewBox: '0 0 24 8' });
+    sample.append(svgNode('line', { x1: 1, y1: 4, x2: 23, y2: 4, class: style })); key.append(sample, document.createTextNode(label)); return key;
+  }));
   if (!root.children.length) root.append(node('p', 'Refresh account quota to start measuring.', 'empty'));
 }
 function usageFilters(): UsageFilters {
@@ -1309,8 +1320,7 @@ function renderConversations(filters: UsageFilters) {
   assign.disabled = conversation.id === 'unknown' || !!state?.attributionBusy;
   assign.hidden = conversation.provider === 'Antigravity';
   assign.onclick = () => { if (conversation.provider !== 'Antigravity') openAttribution(conversation.provider, conversation.id); };
-  el('conversation-totals').replaceChildren(metric('Tokens', t.total, `${number(t.requests)} requests`), metric('Input', t.input, `${compact(t.cacheRead)} cache read`), metric('Output', t.output, `${compact(t.reasoning)} reasoning`), metric('API cost', result.cost.usd, 'Estimate'));
-  const costValue = el('conversation-totals').lastElementChild?.querySelector('strong'); if (costValue) { costValue.textContent = costLabel(result.cost); costValue.title = `${result.cost.usd.toFixed(6)} USD`; }
+  el('conversation-totals').replaceChildren(metric('Tokens', t.total, requests(t.requests)), metric('Input', t.input, t.cacheRead ? `${compact(t.cacheRead)} from cache` : ''), metric('Output', t.output, t.reasoning ? `${compact(t.reasoning)} reasoning` : ''), costMetric('API equivalent', result.cost));
   const quotaRoot = el('conversation-quota'); quotaRoot.replaceChildren();
   const elapsed = conversation.lastAt - conversation.firstAt;
   const lifetime = usageBreakdown(conversation.days, { grouping: 'day' }).totals.total;
@@ -1329,7 +1339,7 @@ function renderQuotaEstimates() {
   if (state?.quotaHistoryError) root.append(node('p', state.quotaHistoryError, 'quota-history-error'));
   const hasAntigravity = !!state?.desktopAccounts?.Antigravity || !!(state?.managedAccounts ?? []).some(profile => profile.provider === 'Antigravity') || usageDays().some(row => row.provider === 'Antigravity');
   for (const provider of (hasAntigravity ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude']) as UsageProvider[]) {
-    if (!accountInScope(provider)) continue;
+    if (!accountInScope(provider) || missingAntigravity(provider)) continue;
     const item = node('article', undefined, 'quota-estimate-provider account-card');
     const status = dashboardAccountStatus(provider), active = currentAccountActive(provider, status?.account);
     item.dataset.active = String(active);
@@ -1361,13 +1371,13 @@ function renderQuotaEstimates() {
         row.append(pending);
       }
       else {
-        // Three figures side by side: the rate, the full-cycle estimate and what is left. The cycles follow in the chart.
+        // Three figures side by side: the rate, the full-cycle estimate and what is left. Earlier cycles open below.
         const stats = node('div', undefined, 'quota-stats'), rateStat = node('div', undefined, 'quota-stat'), capacityStat = node('div', undefined, 'quota-stat'), leftStat = node('div', undefined, 'quota-stat');
-        const amount = node('strong', `≈ ${compact(trend.tokensPerPercent)} tokens / 1%`, 'quota-estimate-value'); amount.title = `${number(Math.round(trend.tokensPerPercent))} tokens per percentage point`;
+        const amount = node('strong', `≈ ${compact(trend.tokensPerPercent)}`, 'quota-estimate-value'); amount.title = `${number(Math.round(trend.tokensPerPercent))} tokens per percentage point`;
         const source = node('p', `${trend.source === 'Device' ? 'Device estimate' : trend.source} · ${trend.observations.length} ${trend.observations.length === 1 ? 'cycle' : 'cycles'}`, 'muted quota-estimate-source');
         source.title = trend.source === 'API' ? 'API counters · token increase ÷ quota percentage-point increase' : trend.source === 'Device'
           ? 'Local history includes unknown, inferred and user-confirmed sessions. Other accounts with native turn evidence are excluded; usage on other devices is not recorded.' : 'Local · account-matched native turn history';
-        rateStat.append(node('span', 'Per 1% of quota', 'quota-stat-label'), amount, source);
+        rateStat.append(node('span', 'Tokens per 1%', 'quota-stat-label'), amount, source);
         const currentReset = findQuotaWindow(account?.quota?.windows, trend.label)?.resetsAt;
         const cycleStart = identity && cycleStarts?.find(start => quotaCycleScope(start) === quotaCycleScope({ provider, accountId: identity.id, plan: account?.account?.plan ?? '', label: trend.label }));
         const allCycles = quotaCycles(trend.observations, Date.now(), currentReset, cycleStart?.from);
@@ -1376,36 +1386,36 @@ function renderQuotaEstimates() {
         const cycleRate = current ? current.observedTokens / current.usedPercent : trend.tokensPerPercent;
         const capacity = node('div', undefined, 'quota-cycle-capacity');
         capacity.dataset.basis = current ? 'current' : 'history';
-        capacity.append(node('span', 'Estimated full cycle', 'quota-stat-label'), node('strong', `≈ ${compact(cycleRate * 100)} tokens / cycle`),
-          node('small', current ? 'Based on this cycle’s recorded usage' : 'Based on the weighted average of recorded cycles', 'muted'));
+        capacity.append(node('span', 'Full cycle', 'quota-stat-label'), node('strong', `≈ ${compact(cycleRate * 100)}`),
+          node('small', current ? 'At this cycle’s rate' : 'At the average rate', 'muted'));
         capacity.title = `${number(Math.round(cycleRate * 100))} estimated tokens for 100% quota · ${number(cycleRate)} tokens / 1% × 100`;
         capacityStat.append(capacity);
-        if (trend.source === 'Device') rateStat.append(node('small', 'Includes history without native turn identity', 'muted'));
         if (trend.changePercent !== undefined) {
           const change = Math.round(trend.changePercent * 10) / 10;
           const direction = change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
-          const comparison = node('p', `${change > 0 ? '+' : ''}${change}% vs earlier cycles`, 'quota-trend-change');
+          const comparison = node('span', `${change > 0 ? '+' : ''}${change}% vs earlier`, 'quota-trend-change');
           comparison.dataset.direction = direction;
-          comparison.title = `Earlier cycles: ${number(Math.round(trend.baselineTokensPerPercent!))} tokens / 1%`;
-          rateStat.append(comparison);
+          comparison.title = `Compared with ${number(Math.round(trend.baselineTokensPerPercent!))} tokens / 1% in earlier cycles`;
+          source.append(' · ', comparison);
         }
         leftStat.append(node('span', 'Left in this cycle', 'quota-stat-label'));
         if (trend.source === 'API') {
           if (latestApi) {
             const rate = latestApi.observedTokens / latestApi.usedPercent;
-            leftStat.append(node('strong', `≈ ${compact(rate * (100 - meter!.usedPercent))} tokens left`));
+            leftStat.append(node('strong', `≈ ${compact(rate * (100 - meter!.usedPercent))}`));
           } else leftStat.append(node('p', waiting, 'muted'));
         } else {
-          const detail = current ? node('strong', `≈ ${compact(current.observedTokens / current.usedPercent * Math.max(0, 100 - (current.startUsedPercent ?? 0) - current.usedPercent))} tokens left`) : node('p', 'Waiting for current cycle usage', 'muted');
+          const detail = current ? node('strong', `≈ ${compact(current.observedTokens / current.usedPercent * Math.max(0, 100 - (current.startUsedPercent ?? 0) - current.usedPercent))}`) : node('p', 'Waiting for current cycle usage', 'muted');
           if (current) detail.title = `${number(current.observedTokens)} tokens from ${new Date(current.from).toLocaleString()} to ${new Date(current.to).toLocaleString()}`;
           leftStat.append(detail);
         }
         stats.append(rateStat, capacityStat, leftStat);
-        const charts = quotaCycleCharts(allCycles, trend.tokensPerPercent, JSON.stringify([provider, identity?.id, account?.account?.plan, trend.label, trend.source]));
-        // The current cycle's progress is one more figure beside the others; the cycle chart takes the full width below.
-        const interval = charts.querySelector('.quota-interval-chart');
-        if (interval) { const intervalStat = node('div', undefined, 'quota-stat'); intervalStat.append(interval); stats.append(intervalStat); }
-        row.append(stats, charts);
+        // The chart and its table answer "how did earlier cycles go", so they stay closed until asked for and keep their state across refreshes.
+        const scope = JSON.stringify([provider, identity?.id, account?.account?.plan, trend.label, trend.source]);
+        const history = node('details', undefined, 'usage-details quota-history'); history.open = openQuotaHistories.has(scope);
+        history.ontoggle = () => { if (history.open) openQuotaHistories.add(scope); else openQuotaHistories.delete(scope); };
+        history.append(node('summary', 'Cycle history'), quotaCycleCharts(allCycles, trend.tokensPerPercent, scope));
+        row.append(stats, history);
         const details = node('div', undefined, 'quota-trend-history');
         const calculation = node('details', undefined, 'usage-details quota-calculation');
         calculation.append(node('summary', 'Calculation details'));
@@ -1418,7 +1428,7 @@ function renderQuotaEstimates() {
         calculation.append(node('p', 'Full quota = recorded tokens ÷ quota used × 100. This is an extrapolation; model mix, cached tokens and usage on other devices can change the ratio.'));
         details.append(calculation);
         if (trend.observations.length > 30) details.title = 'The chart shows up to the latest 30 cycles; the average includes all recorded cycles.';
-        row.append(details);
+        history.append(details);
       }
       windows.append(row);
       if (trend.source !== 'API' && trend.tokensPerPercent !== undefined) localTrend = true;
@@ -1429,21 +1439,23 @@ function renderQuotaEstimates() {
   dropdowns.sync();
 }
 /** Quota counts every device using the account; local history only this one. */
-const LOCAL_QUOTA_WARNING = 'Local and Device estimates assume this account is used only on this device. Quota also counts other devices and CLIs with a separate config folder (CLAUDE_CONFIG_DIR or CODEX_HOME), so if the account is used there, tokens / 1%, full cycle and tokens left read too low.';
+const LOCAL_QUOTA_WARNING = 'Assumes this account is used only on this device; other use makes these read too low.';
 function localQuotaWarning() {
   const warning = node('p', undefined, 'quota-local-warning');
   warning.append(node('span', undefined, 'codicon codicon-warning'), node('span', LOCAL_QUOTA_WARNING));
   warning.querySelector('.codicon')!.setAttribute('aria-hidden', 'true');
   return warning;
 }
-function renderCost(cost: ApiCost) {
-  const total = el('api-cost-total'); total.textContent = costLabel(cost); total.title = `${cost.usd.toFixed(6)} USD for priced token usage`;
-  el('api-cost-caption').textContent = `Local tokens × API prices${cost.unpricedTokens ? ` · ${compact(cost.unpricedTokens)} unpriced` : ''}`;
-  el('api-cost-caption').title = `${number(cost.pricedTokens)} tokens priced · standard API rates`;
-  const parts = el('api-cost-parts'); parts.replaceChildren();
-  for (const [label, value] of [['Uncached input', cost.inputUsd], ['Cache read', cost.cacheReadUsd], ['Cache write', cost.cacheWriteUsd], ['Output', cost.outputUsd]] as const) {
-    const item = node('div'); item.append(node('span', label, 'muted'), node('strong', money(value))); parts.append(item);
-  }
+/** Tokens and what they would cost, once per kind of token, so the two never have to be matched up across panels. */
+function renderTotals(t: TokenTotals, cost: ApiCost) {
+  const part = (label: string, tokens: number, usd: number, note = '') => {
+    const item = metric(label, tokens, [money(usd), note].filter(Boolean).join(' · ')); item.querySelector('small')!.title = `${usd.toFixed(6)} USD`; return item;
+  };
+  el('totals').replaceChildren(metric('Total tokens', t.total, requests(t.requests)), costMetric('API equivalent', cost),
+    part('Uncached input', Math.max(0, t.input - t.cacheRead - t.cacheWrite), cost.inputUsd),
+    part('Cache read', t.cacheRead, cost.cacheReadUsd, t.input ? `${Math.round(t.cacheRead / t.input * 100)}% of input` : ''),
+    ...(t.cacheWrite ? [part('Cache write', t.cacheWrite, cost.cacheWriteUsd)] : []),
+    part('Output', t.output, cost.outputUsd, t.reasoning ? `${compact(t.reasoning)} reasoning` : ''));
 }
 type UsageResult = ReturnType<typeof usageBreakdown>;
 type ModelRow = UsageResult['models'][number];
@@ -1462,6 +1474,19 @@ function modelStack(models: ModelRow[]) {
   return stack;
 }
 function swatch(key: string) { const value = node('i', undefined, 'model-swatch'); value.style.background = modelColor(key); value.setAttribute('aria-hidden', 'true'); return value; }
+/** One period has no timeline to draw, so its models become labelled bars instead of a lone column. */
+function modelBars(models: ModelRow[], total: number) {
+  const named = models.filter(row => modelSlot(row.key) >= 0), other = models.filter(row => modelSlot(row.key) < 0);
+  const rows = named.map(row => ({ key: row.key, icon: providerIcon(row.provider), name: row.model, tokens: row.totals.total, cost: costLabel(row.cost), title: modelLines([row]) }));
+  if (other.length) rows.push({ key: '', icon: node('span'), name: `${other.length} other ${other.length === 1 ? 'model' : 'models'}`, tokens: other.reduce((sum, row) => sum + row.totals.total, 0), cost: '', title: modelLines(other) });
+  rows.sort((a, b) => b.tokens - a.tokens);
+  return rows.map(row => {
+    const line = node('div', undefined, 'model-bar'), track = node('div', undefined, 'model-bar-track'), fill = node('span'); line.title = row.title;
+    fill.style.width = `${row.tokens / Math.max(1, rows[0]!.tokens) * 100}%`; fill.style.background = modelColor(row.key); track.append(fill);
+    const name = node('div', undefined, 'model-label'); name.append(row.icon, node('span', row.name));
+    line.append(name, track, node('strong', compact(row.tokens)), node('span', `${total ? Math.round(row.tokens / total * 100) : 0}%`, 'muted'), node('span', row.cost, 'muted')); return line;
+  });
+}
 function renderModelLegend(models: ModelRow[], total: number) {
   const root = el('chart-legend'); root.replaceChildren();
   const share = (value: number) => total ? `${Math.round(value / total * 100)}%` : '0%';
@@ -1475,7 +1500,8 @@ function renderModelLegend(models: ModelRow[], total: number) {
     item.append(swatch(''), node('span', `${other.length} other ${other.length === 1 ? 'model' : 'models'}`), node('small', share(other.reduce((sum, row) => sum + row.totals.total, 0)))); root.append(item);
   }
 }
-const periodExpanded = (key: string) => periodsCollapsed ? collapsedPeriods.has(key) : !collapsedPeriods.has(key);
+/** Several periods start as one line each; a single period opens straight to its models. */
+const periodExpanded = (key: string, count: number) => periodOverrides.get(key) ?? allPeriodsExpanded ?? count === 1;
 /** Quota windows the breakdown can convert tokens to, per provider. A provider without an entry has no trustworthy rate. */
 type QuotaRates = Map<UsageProvider, QuotaTrend[]>;
 const quotaShare = (value: number) => value > 0 && value < 0.05 ? '<0.1%' : percent(value);
@@ -1502,25 +1528,30 @@ function quotaCell(models: ModelRow[], rates: QuotaRates, label: QuotaCycleWindo
 function renderPeriods(periods: UsageResult['periods'], rates: QuotaRates, window: QuotaCycleWindow | undefined) {
   const quotaLabel = quotaColumn(rates, window);
   const root = el('period-breakdown'); root.replaceChildren();
-  const toggleAll = el('period-toggle-all'); toggleAll.textContent = periodsCollapsed ? 'Expand all' : 'Collapse all'; toggleAll.hidden = !periods.length;
+  const toggleAll = el('period-toggle-all'), expandAll = !periods.every(period => periodExpanded(period.key, periods.length));
+  toggleAll.textContent = expandAll ? 'Expand all' : 'Collapse all'; toggleAll.hidden = periods.length < 2;
+  toggleAll.onclick = () => { allPeriodsExpanded = expandAll; periodOverrides.clear(); renderUsage(); };
   if (!periods.length) { root.append(node('p', 'No recorded usage matches these filters.', 'empty')); return; }
   const table = node('table', undefined, 'period-table'), head = node('thead'), heading = node('tr'), body = node('tbody');
-  ['Period / model', 'Model mix', 'Input', 'Output', 'Cache read', 'Cache write', 'Total', 'Requests', 'API USD', `${quotaLabel} quota (est.)`].forEach((text, index) => { const cell = node('th', text, index >= 2 ? 'numeric' : ''); cell.scope = 'col'; heading.append(cell); });
+  // Codex and Gemini never report cache writes, so the column appears only when it has something to say.
+  const cacheWrites = periods.some(period => period.totals.cacheWrite > 0);
+  ['Period / model', 'Model mix', 'Total', 'Input', 'Output', 'Cache read', ...(cacheWrites ? ['Cache write'] : []), 'Requests', 'API USD', `${quotaLabel} quota (est.)`].forEach((text, index) => { const cell = node('th', text, index >= 2 ? 'numeric' : ''); cell.scope = 'col'; heading.append(cell); });
   head.append(heading);
   const numbers = (line: HTMLElement, totals: TokenTotals, cost: ApiCost, models: ModelRow[]) => {
-    for (const [value, total] of [[totals.input], [totals.output], [totals.cacheRead], [totals.cacheWrite], [totals.total, true], [totals.requests]] as Array<[number, boolean?]>) {
+    for (const [value, total] of [[totals.total, true], [totals.input], [totals.output], [totals.cacheRead], ...(cacheWrites ? [[totals.cacheWrite]] : []), [totals.requests]] as Array<[number, boolean?]>) {
       const cell = node('td', compact(value), `numeric${total ? ' total-cell' : ''}`); cell.title = number(value); line.append(cell);
     }
-    line.append(node('td', costLabel(cost), 'numeric'), quotaCell(models, rates, quotaLabel));
+    const usd = node('td', costLabel(cost), 'numeric'); usd.title = `${cost.usd.toFixed(6)} USD`;
+    line.append(usd, quotaCell(models, rates, quotaLabel));
   };
   for (const [index, period] of periods.entries()) {
-    const expanded = periodExpanded(period.key), line = node('tr', undefined, 'period-row'), name = node('td', undefined, 'period-name');
+    const expanded = periodExpanded(period.key, periods.length), line = node('tr', undefined, 'period-row'), name = node('td', undefined, 'period-name');
     const toggle = node('button', undefined, 'period-toggle'); toggle.setAttribute('aria-expanded', String(expanded));
     const chevron = node('span', undefined, `codicon codicon-chevron-${expanded ? 'down' : 'right'}`); chevron.setAttribute('aria-hidden', 'true');
     toggle.append(chevron, node('span', period.key), node('small', `${period.models.length} ${period.models.length === 1 ? 'model' : 'models'}`, 'muted'));
     line.onclick = () => {
       const restoreFocus = document.activeElement === toggle;
-      if (collapsedPeriods.has(period.key)) collapsedPeriods.delete(period.key); else collapsedPeriods.add(period.key);
+      periodOverrides.set(period.key, !expanded);
       renderUsage();
       if (restoreFocus) root.querySelectorAll<HTMLButtonElement>('.period-toggle')[index]?.focus({ preventScroll: true });
     };
@@ -1538,7 +1569,6 @@ function renderPeriods(periods: UsageResult['periods'], rates: QuotaRates, windo
   }
   table.append(head, body); root.append(table);
 }
-el('period-toggle-all').onclick = () => { periodsCollapsed = !periodsCollapsed; collapsedPeriods.clear(); renderUsage(); };
 /** Every hour or day of a cycle, including those without usage, so the chart keeps its time scale. */
 function cyclePeriods(periods: ReturnType<typeof usageBreakdown>['periods'], window: NonNullable<UsageDashboardState['usageWindow']>) {
   const step = window.bucket === 'hour' ? 3600000 : 86400000, end = Math.min(window.to, Date.now()), keys: string[] = [];
@@ -1547,6 +1577,13 @@ function cyclePeriods(periods: ReturnType<typeof usageBreakdown>['periods'], win
   if (end > window.from && !keys.includes(key(end - 1))) keys.push(key(end - 1));
   const byKey = new Map(periods.map(row => [row.key, row]));
   return keys.map(at => byKey.get(at) ?? { key: at, totals: emptyTotals(), cost: emptyApiCost(), Codex: 0, Claude: 0, Antigravity: 0, models: [] });
+}
+const captionDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+/** The dates behind Week, Month and the other presets; All time and quota cycles have none to add. */
+function rangeCaption({ from, to }: { from?: string; to?: string }) {
+  const date = (day: string) => new Date(`${day}T12:00:00`);
+  if (from && to) return from > to ? '' : captionDate.formatRange(date(from), date(to));
+  return from ? `From ${captionDate.format(date(from))}` : to ? `Until ${captionDate.format(date(to))}` : '';
 }
 function renderUsage() {
   renderRangeChips();
@@ -1634,7 +1671,7 @@ function renderUsage() {
   const { cycle } = selectedCycle(), cycleData = cycleUsage();
   requestCycleUsage(cycle);
   const rangeSelect = el<HTMLSelectElement>('filter-range');
-  el('selection-caption').textContent = rangeSelect.value === 'today' ? new Date(Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : rangeSelect.selectedOptions[0]?.textContent ?? '';
+  el('selection-caption').textContent = window ? '' : rangeCaption(range);
   const invalidRange = !!range.from && !!range.to && range.from > range.to;
   el('dashboard-error').hidden = !state.error && !invalidRange;
   el('dashboard-error').textContent = invalidRange ? 'Choose an end date on or after the start date.' : state.error ?? '';
@@ -1642,31 +1679,17 @@ function renderUsage() {
   if (cycle && !cycleData) { renderLoading(); renderAccountGroups(filters); return; }
   const result = usageBreakdown(usageDays(), filters), t = result.totals;
   renderSummary(filters, result);
-  renderCost(result.cost);
-  el('totals').replaceChildren(metric('Total tokens', t.total, `${number(t.requests)} recorded requests`),
-    metric('Input tokens', t.input, `${compact(Math.max(0, t.input - t.cacheRead - t.cacheWrite))} uncached · ${compact(t.cacheWrite)} cache write`),
-    metric('Output tokens', t.output, `${compact(t.reasoning)} reasoning tokens included`),
-    metric('Cache read', t.cacheRead, `${t.input ? Math.round(t.cacheRead / t.input * 100) : 0}% of input served from cache`));
+  renderTotals(t, result.cost);
   modelSlots = modelColorSlots(state.data?.days ?? []);
   const chart = el('usage-chart'); chart.replaceChildren();
-  const periods = cycleData ? cyclePeriods(result.periods, cycleData) : result.periods.slice(-30), single = rangeSelect.value === 'today'; chart.dataset.single = String(single);
+  const periods = cycleData ? cyclePeriods(result.periods, cycleData) : result.periods.slice(-30), single = !cycleData && periods.length === 1; chart.dataset.single = String(single);
   const hasAntigravityUsage = !!state.desktopAccounts?.Antigravity || filters.provider === 'Antigravity' || (state.data?.days ?? []).some(row => row.provider === 'Antigravity');
   const activeProviders: UsageProvider[] = hasAntigravityUsage ? ['Codex', 'Claude', 'Antigravity'] : ['Codex', 'Claude'];
-  const max = Math.max(1, ...periods.map(row => single ? Math.max(row.Codex, row.Claude, row.Antigravity) : row.totals.total));
+  const max = Math.max(1, ...periods.map(row => row.totals.total));
   el('chart-max').textContent = compact(max); el('chart-mid').textContent = compact(max / 2);
-  el('activity-title').textContent = single ? "Today's usage" : cycleData ? 'Cycle activity' : 'Token activity';
+  el('activity-title').textContent = rangeSelect.value === 'today' ? "Today's usage" : cycleData ? 'Cycle activity' : 'Token activity';
   if (!periods.length) chart.append(node('p', state.status === 'loading' ? 'Reading local usage history…' : 'No recorded usage for this selection.', 'empty'));
-  if (single && periods.length) {
-    const row = periods[0]!;
-    for (const provider of activeProviders) {
-      if (filters.provider && filters.provider !== provider) continue;
-      const label = providerLabel(provider), column = node('div', undefined, 'chart-column'), models = row.models.filter(model => model.provider === provider);
-      column.title = `${row.key} · ${label}: ${number(row[provider])}\n${modelLines(models)}`; column.setAttribute('role', 'img'); column.setAttribute('aria-label', column.title);
-      const bar = modelStack(models); bar.style.height = `${row[provider] / max * 100}%`;
-      const value = node('span', compact(row[provider]), 'chart-value'); value.style.bottom = `${row[provider] / max * 100}%`;
-      column.append(value, bar, node('span', label, 'chart-date')); chart.append(column);
-    }
-  } else periods.forEach((row, index) => {
+  if (single) chart.append(...modelBars(result.models, t.total)); else periods.forEach((row, index) => {
     const column = node('div', undefined, 'chart-column'); column.title = `${row.key} · ${number(row.totals.total)} tokens\n${modelLines(row.models)}`;
     column.setAttribute('role', 'img'); column.setAttribute('aria-label', column.title);
     const stack = modelStack(row.models); stack.style.height = `${row.totals.total / max * 100}%`;
@@ -1674,22 +1697,27 @@ function renderUsage() {
     if (index === 0 || index === periods.length - 1 || index % Math.max(1, Math.ceil(periods.length / 5)) === 0) column.append(node('span', cycleData?.bucket === 'hour' ? row.key.slice(11) : filters.grouping === 'month' ? row.key : row.key.slice(5), 'chart-date'));
     chart.append(column);
   });
-  el('chart-caption').textContent = 'Local · ' + (single ? 'Tokens by provider and model · your local day' : cycleData ? `${cycleData.bucket === 'hour' ? 'Hours' : 'Days'} of this ${window} cycle · stacked by model` : result.periods.length > 30 ? `Latest 30 of ${result.periods.length} ${filters.grouping}s · stacked by model · full breakdown below` : `${result.periods.length} ${filters.grouping}${result.periods.length === 1 ? '' : 's'} · stacked by model`);
-  renderModelLegend(result.models, t.total);
-  const providersRoot = el('provider-breakdown'); providersRoot.replaceChildren();
-  for (const provider of activeProviders) {
-    if (filters.provider && filters.provider !== provider) continue;
-    const usage = result.providers.find(row => row.key === provider)?.totals ?? emptyTotals(), percent = t.total ? usage.total / t.total * 100 : 0;
-    const row = node('div', undefined, 'provider-row'); row.dataset.provider = provider;
-    const label = node('div', undefined, 'provider-row-heading'); label.append(providerIcon(provider), node('span', providerLabel(provider)), node('strong', `${compact(usage.total)} · ${Math.round(percent)}%`));
-    const meter = node('div', undefined, 'provider-meter'), fill = node('span'); fill.style.width = `${percent}%`; meter.append(fill);
-    const cost = result.providers.find(row => row.key === provider)?.cost;
-    row.append(label, meter, node('span', `${number(usage.requests)} requests · ${cost ? costLabel(cost) : money(0)} API equivalent`, 'muted')); providersRoot.append(row);
+  el('chart-caption').textContent = single || !periods.length ? '' : cycleData ? `By ${cycleData.bucket}` : result.periods.length > 30 ? `Latest 30 of ${result.periods.length} ${filters.grouping}s` : `${result.periods.length} ${filters.grouping}s`;
+  // A single period already names every model beside its bar.
+  if (single) el('chart-legend').replaceChildren(); else renderModelLegend(result.models, t.total);
+  // One provider's share is the total above, so the split appears only when there is one.
+  const providersRoot = el('provider-breakdown'), split = result.providers.filter(row => row.totals.total > 0); providersRoot.replaceChildren();
+  // Model bars that map one to one onto providers already say the same thing.
+  if (split.length > 1 && !(single && result.models.length === split.length)) for (const provider of activeProviders) {
+    const usage = split.find(row => row.key === provider); if (!usage) continue;
+    const row = node('div', undefined, 'provider-row'); row.dataset.provider = provider; row.title = `${number(usage.totals.total)} tokens · ${requests(usage.totals.requests)}`;
+    row.append(providerIcon(provider), node('span', providerLabel(provider)), node('strong', compact(usage.totals.total)), node('span', `${Math.round(usage.totals.total / t.total * 100)}% · ${costLabel(usage.cost)}`, 'muted')); providersRoot.append(row);
   }
-  table(el('account-breakdown'), ['Account', 'Provider', 'Input', 'Output', 'Cache read', 'Cache write', 'Total', 'Requests', 'API USD', 'Attribution'], result.accounts.map(row => [usageAccountLabel(row.account), providerName(row.provider), row.totals.input, row.totals.output, row.totals.cacheRead, row.totals.cacheWrite, row.totals.total, row.totals.requests, costLabel(row.cost), attributionCaption(usageDays(), { ...filters, provider: row.provider, accountId: row.account?.id ?? UNKNOWN_ACCOUNT }) || (row.account ? 'Native turn evidence' : 'Unknown')]), 2);
+  const accountRoot = el('account-breakdown'), accountCacheWrites = result.accounts.some(row => row.totals.cacheWrite > 0);
+  table(accountRoot, ['Account', 'Total', 'Input', 'Output', 'Cache read', ...(accountCacheWrites ? ['Cache write'] : []), 'Requests', 'API USD', 'Attribution'], result.accounts.map(row => [usageAccountLabel(row.account), row.totals.total, row.totals.input, row.totals.output, row.totals.cacheRead, ...(accountCacheWrites ? [row.totals.cacheWrite] : []), row.totals.requests, costLabel(row.cost), attributionCaption(usageDays(), { ...filters, provider: row.provider, accountId: row.account?.id ?? UNKNOWN_ACCOUNT }) || (row.account ? 'Native turn evidence' : 'Unknown')]));
+  accountRoot.querySelectorAll('tr').forEach((line, index) => {
+    line.lastElementChild!.className = 'muted'; if (!index) return;
+    const row = result.accounts[index - 1]!, label = node('div', undefined, 'model-label'); label.append(providerIcon(row.provider), node('span', usageAccountLabel(row.account))); label.title = providerName(row.provider);
+    line.cells[0]!.replaceChildren(label);
+  });
   const periodsDescending = result.periods.slice().reverse();
   el('period-title').textContent = `${cycleData?.bucket === 'hour' ? 'Hourly' : { day: 'Daily', week: 'Weekly', month: 'Monthly' }[filters.grouping]} breakdown by model`;
-  el('period-caption').textContent = cycleData ? `${cycleData.bucket === 'hour' ? 'Hours' : 'Days'} of the selected ${window} cycle in your local timezone · select a period to show or hide its models` : `${filters.grouping === 'week' ? 'Weeks start Monday' : `Calendar ${filters.grouping === 'day' ? 'days' : 'months'} in your local timezone`} · select a period to show or hide its models`;
+  el('period-caption').textContent = !cycleData && filters.grouping === 'week' ? 'Weeks start Monday' : '';
   const quotaRates: QuotaRates = new Map();
   for (const provider of activeProviders) if (!filters.provider || filters.provider === provider) { const trends = usableQuotaTrends(provider, usageDays(), filters); if (trends.length) quotaRates.set(provider, trends); }
   renderPeriods(periodsDescending.slice(0, periodLimit), quotaRates, window);
@@ -2349,7 +2377,8 @@ function render(value: UsageDashboardState) {
   el<HTMLButtonElement>('refresh').disabled = value.status === 'loading' && !value.data;
   el('dashboard').setAttribute('aria-busy', String(value.status === 'loading'));
   el('dashboard').dataset.loading = String(value.status === 'loading');
-  el('dashboard-status').textContent = value.status === 'loading' ? 'Reading local CLI history…' : value.data ? `Updated ${new Date(value.data.updatedAt).toLocaleString()} · ${value.data.timezone}` : 'Usage history has not been loaded.';
+  el('dashboard-status').textContent = value.status === 'loading' ? 'Reading local CLI history…' : value.data ? `Updated ${resetClock(value.data.updatedAt)}` : 'Usage history has not been loaded.';
+  el('dashboard-status').title = value.data ? `${new Date(value.data.updatedAt).toLocaleString()} · ${value.data.timezone}` : '';
   // Rebuilding the cards between press and release loses the click, so leave them alone when nothing in them changed.
   const accountsSignature = JSON.stringify([value.managedAccounts, value.accountsBusy, value.accountsRefreshing, value.accountsRenewing, value.accountsError, value.accountsNotice,
     value.accountSwitch, value.accountSwitchBlocked, value.accounts, value.quotaTicks, Math.floor(Date.now() / 60000)]);
