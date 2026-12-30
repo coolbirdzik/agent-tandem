@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { mkdir, writeFile, open } from 'node:fs/promises';
 import { runTests } from '@vscode/test-electron';
+import { isolateHostEnvironment, vscodeExecutable } from './vscode-host.mjs';
 import { providerTestHomes } from './provider-test-homes.mjs';
-delete process.env.ELECTRON_RUN_AS_NODE;
+isolateHostEnvironment();
 const root = process.cwd();
 const runtime = path.join(root, '.test-runtime', `review-live-${Date.now()}`);
 const workspace = path.join(runtime, 'workspace'), profile = path.join(runtime, 'profile');
@@ -24,7 +25,7 @@ if (large) {
 await writeFile(path.join(profile, 'User/settings.json'), JSON.stringify({ 'window.restoreWindows': 'none', 'files.hotExit': 'off', ...(process.env.AGENT_TANDEM_REVIEW_CODEX_EXECUTABLE ? { 'agentTandem.codexExecutable': process.env.AGENT_TANDEM_REVIEW_CODEX_EXECUTABLE } : {}) }));
 const providerHomes = await providerTestHomes(runtime);
 const options = {
-  vscodeExecutablePath: process.env.VSCODE_EXECUTABLE_PATH || path.join(process.env.LOCALAPPDATA, 'Programs/Microsoft VS Code/Code.exe'),
+  vscodeExecutablePath: vscodeExecutable(),
   extensionDevelopmentPath: root, extensionTestsPath: path.join(root, 'dist/review-live-tests.js'),
   extensionTestsEnv: { ...providerHomes, AGENT_TANDEM_REVIEW_REPORT: path.join(root, `artifacts/${largeFile ? 'review-large-file-test' : large ? 'review-large-test' : 'review-live-test'}.json`), AGENT_TANDEM_REVIEW_LARGE: large ? '1' : '0', AGENT_TANDEM_REVIEW_LARGE_FILE: largeFile ? '1' : '0' },
   launchArgs: [workspace, '--user-data-dir', profile, '--extensions-dir', path.join(runtime, 'extensions'), '--new-window', '--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust'],

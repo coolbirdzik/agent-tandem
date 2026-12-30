@@ -103,6 +103,7 @@ export class ReviewCodeEditor {
     });
     const syncTheme = () => {
       const styles = getComputedStyle(document.body);
+      // High contrast light bodies carry both classes.
       const highContrast = document.body.classList.contains('vscode-high-contrast');
       const highContrastLight = document.body.classList.contains('vscode-high-contrast-light');
       const light = document.body.classList.contains('vscode-light');
@@ -111,7 +112,7 @@ export class ReviewCodeEditor {
         const value = styles.getPropertyValue(`--vscode-${key.replaceAll('.', '-')}`).trim();
         if (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value)) colors[key] = value;
       }
-      monaco.editor.defineTheme('agent-tandem-review', { base: highContrast ? 'hc-black' : highContrastLight ? 'hc-light' : light ? 'vs' : 'vs-dark', inherit: true, rules: [], colors });
+      monaco.editor.defineTheme('agent-tandem-review', { base: highContrastLight ? 'hc-light' : highContrast ? 'hc-black' : light ? 'vs' : 'vs-dark', inherit: true, rules: [], colors });
       monaco.editor.setTheme('agent-tandem-review');
       this.editor.updateOptions({ fontFamily: styles.getPropertyValue('--vscode-editor-font-family').trim() || 'monospace', fontSize: parseFloat(styles.getPropertyValue('--vscode-editor-font-size')) || 14 });
     };

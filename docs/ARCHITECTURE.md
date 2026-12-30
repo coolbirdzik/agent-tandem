@@ -57,7 +57,7 @@ tests/
 docs/
 ```
 
-This is a proposed layout, not a list of implemented directories. The MVP needs neither a monorepo nor a cloud backend.
+This is a proposed layout, not a list of implemented directories. The implemented webview structure is described in [UI architecture](UI-ARCHITECTURE.md). The MVP needs neither a monorepo nor a cloud backend.
 
 ## Provider contract
 

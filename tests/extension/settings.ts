@@ -5,8 +5,6 @@ import { randomUUID } from 'node:crypto';
 import { zstdCompressSync } from 'node:zlib';
 import { HistoryStore } from '../../src/core/history';
 import { StorageManager } from '../../src/core/storage';
-import { ConversationCleanup } from '../../src/core/conversation-cleanup';
-import { pathToFileURL } from 'node:url';
 import { CheckpointStore } from '../../src/core/checkpoints';
 import path from 'node:path';
 import type { ExtensionAPI } from '../../src/extension';
@@ -203,17 +201,19 @@ export async function run() {
   assert.deepEqual(nativePlan.conversations.flatMap(row => row.files.map(file => file.path)), [nativeFile]);
   await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before: Date.now() + 86400000 })), /valid past cutoff/);
   assert.ok(await readFile(nativeFile), 'An invalid date cannot delete native history');
-  const before = Date.now() - 30 * 86400000;
-  await assert.rejects(Promise.resolve(vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before })), /refused to show dialog in tests.*Delete 1 conversation/);
-  assert.ok(await readFile(nativeFile), 'A refused dialog cannot delete history');
-  const nativeImport = new Function('url', 'return import(url)') as (url: string) => Promise<typeof import('../../src/providers/claude-history')>;
-  const sdk = await nativeImport(pathToFileURL(path.join(extension.extensionPath, 'dist/claude-history.mjs')).href);
-  const cleaner = new ConversationCleanup(async row => {
-    assert.equal(row.key, nativeKey); await sdk.deleteSession(row.id);
-  }, undefined, { Claude: nativeHome, Codex: codexHome });
-  const deleted = await cleaner.deleteSelected([nativeKey], before);
-  assert.deepEqual(deleted.result?.removed, [nativeKey]);
-  assert.deepEqual(deleted.result?.failures, []);
+  // VS Code refuses modal dialogs in test windows, so answer the confirmation here.
+  const deleteNative = async (answer: string | undefined) => {
+    const prompts: string[] = [], showWarningMessage = vscode.window.showWarningMessage;
+    vscode.window.showWarningMessage = (async (message: string) => { prompts.push(message); return answer; }) as typeof showWarningMessage;
+    try { await vscode.commands.executeCommand('agentTandem.deleteConversations', { keys: [nativeKey], before: Date.now() - 30 * 86400000 }); }
+    finally { vscode.window.showWarningMessage = showWarningMessage; }
+    assert.deepEqual(prompts, ['Delete 1 conversation permanently?']);
+  };
+  await deleteNative(undefined);
+  assert.ok(await readFile(nativeFile), 'Dismissing the confirmation keeps native history');
+  await deleteNative('Delete conversations');
+  assert.deepEqual(api.usageDashboard().conversationCleanup!.result?.removed, [nativeKey]);
+  assert.deepEqual(api.usageDashboard().conversationCleanup!.result?.failures, []);
   await assert.rejects(readFile(nativeFile), { code: 'ENOENT' });
   const report = { success: true, vscode: vscode.version, checks: ['Dashboard script and styles exist in the loaded extension', 'Activates automatically for the status bar without opening AgentTandem', 'Settings opens Dashboard in one reusable editor tab', 'Dashboard reads both providers across all projects including archived history', 'Duplicate Claude content blocks count once', 'API equivalent includes cache pricing and explicitly unpriced models', 'Recent usage exposes deduplicated timestamp/token metadata for quota estimates', 'Status bar visibility and dashboard grouping update persisted preferences'] };
   report.checks.push('Conversation usage preserves native IDs and deduplicated totals', 'Manage Accounts opens without importing or switching native sign-ins');

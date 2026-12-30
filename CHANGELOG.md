@@ -8,6 +8,12 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Fixed
+
+- The chat panel, dashboard and review editor now follow VS Code's **Reduce Motion** setting (`workbench.reduceMotion`), not only the system preference.
+- In high contrast light themes, the **Codex** icon is no longer white on a light background, native controls no longer use dark colors, and the review editor uses the light theme.
+- Images opened from **Source Control** open in AgentTandem's **Before / After** view again in recent VS Code versions, which no longer tell extensions which files an image diff compares. AgentTandem now finds the image by the tab's title, so the built-in diff stays open when several changed images share a name or VS Code's display language is not English.
+
 ## [0.1.73] - 2026-12-29
 
 ### Added
