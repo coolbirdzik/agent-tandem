@@ -46,7 +46,12 @@ const placeholderLabel = (label: string) => label === 'New account' || label ===
 const authFile = (provider: AccountProvider) => isKeyAccount(provider) ? 'api-key.json' : !isChatAccount(provider) ? 'sign-in.json' : provider === 'Codex' ? 'auth.json' : '.credentials.json';
 const defaultClaude = (home: string) => path.resolve(home) === path.resolve(path.join(os.homedir(), '.claude')) && !process.env.CLAUDE_CONFIG_DIR;
 export const claudeMetadata = (home: string) => defaultClaude(home) ? path.join(os.homedir(), '.claude.json') : path.join(home, '.claude.json');
-const claudeService = (home: string) => claudeKeychainService(defaultClaude(home) ? undefined : home);
+function claudeStorageLocation(home: string, native = false) {
+  const override = native ? process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR : undefined;
+  const directory = override === undefined ? home : override || path.join(os.homedir(), '.claude');
+  const unscoped = override === undefined ? defaultClaude(home) : !override;
+  return { file: path.join(directory.normalize('NFC'), authFile('Claude')), service: claudeKeychainService(unscoped ? undefined : directory) };
+}
 /** The account a Claude config dir is signed in to, from the CLI's own login metadata. */
 export function claudeMetadataIdentity(metadata?: string): AccountIdentity | undefined {
   if (!metadata) return;
@@ -67,6 +72,14 @@ function claudeGrant(content?: string): ClaudeGrant | undefined {
 }
 /** `ended`: the CLI blanked both tokens after Claude refused them. It keeps the deadline, which tells an expired sign-in from a revoked one. */
 export interface ClaudeGrantState { refreshMarker?: string; signInExpiresAt?: number; accessExpiresAt?: number; ended?: boolean }
+/** Sign-in storage details safe to send to the accounts UI. */
+export interface ClaudeSignInStorage {
+  source: 'keychain' | 'file' | 'none';
+  health: 'present' | 'renewal' | 'ended' | 'missing';
+  email?: string;
+  hasUnusedEntry: boolean;
+  canRemoveUnusedEntry: boolean;
+}
 /** The CLI renews an access token within five minutes of expiry; the margin covers a slow start. */
 const CLAUDE_RENEWAL_MARGIN = 10 * 60000;
 /** A one-way marker of the refresh token (never the token) and the fixed sign-in deadline. */
@@ -103,8 +116,13 @@ export class AccountProfiles {
   constructor(readonly root: string, private defaults: (provider: AccountProvider) => string | Promise<string> = nativeHome, readonly desktop = new DesktopAccounts(),
     private keychain: ClaudeKeychain | undefined = process.platform === 'darwin' ? macKeychain : undefined, readonly claudeDesktop = new ClaudeDesktopAccounts()) {}
   // The CLI reads its Keychain item before the plaintext fallback file, so mirror that order.
-  private async credentials(provider: AccountProvider, home: string) {
-    if (provider === 'Claude') { const item = await this.keychain?.read(claudeService(home)); if (item) return item.content; }
+  private async storedClaudeCredentials(home: string, native = false) {
+    const { service, file } = claudeStorageLocation(home, native);
+    const item = await this.keychain?.read(service);
+    return { service, file, item, content: item?.content ?? await optional(file) };
+  }
+  private async credentials(provider: AccountProvider, home: string, native = false) {
+    if (provider === 'Claude') return (await this.storedClaudeCredentials(home, native)).content;
     return optional(path.join(home, authFile(provider)));
   }
   home(id: string) { if (!validId(id)) throw new Error('Invalid account profile.'); return path.join(this.root, 'profiles', id); }
@@ -176,15 +194,40 @@ export class AccountProfiles {
   /** Read from disk, not from a status that may be stale in this window, after a switch elsewhere or a terminal login. */
   async nativeClaudeIdentity(): Promise<AccountIdentity | undefined> {
     const home = await this.defaults('Claude');
-    if (!await this.credentials('Claude', home)) return;
+    if (!await this.credentials('Claude', home, true)) return;
     return claudeMetadataIdentity(await optional(claudeMetadata(home)));
   }
   /** The native sign-in as it is on disk now. Throws if it cannot be read, so callers can tell that from signed out. */
   async nativeClaudeGrantState(): Promise<ClaudeGrantState> {
-    const home = await this.defaults('Claude'), state = claudeOAuthState(await this.credentials('Claude', home));
+    const home = await this.defaults('Claude'), state = claudeOAuthState(await this.credentials('Claude', home, true));
     // With a grant but no readable metadata, its owner is unknown, e.g. while another CLI rewrites the file.
     if (state.refreshMarker) json(await optional(claudeMetadata(home)) ?? '', 'Could not read the native Claude account.');
     return state;
+  }
+  get canInspectClaudeKeychain() { return !!this.keychain?.unusedEntry; }
+  private async inspectClaudeStorage(profile?: AccountProfile) {
+    if (profile && profile.provider !== 'Claude') throw new Error('Choose a Claude Code account.');
+    const home = profile ? this.home(profile.id) : await this.defaults('Claude');
+    const { service, item, content } = await this.storedClaudeCredentials(home, !profile);
+    const grant = claudeGrant(content), state = claudeOAuthState(content);
+    const account = claudeMetadataIdentity(await optional(claudeMetadata(home)));
+    const unused = await this.keychain?.unusedEntry?.(service), now = Date.now();
+    const health = state.ended || (state.signInExpiresAt ?? Infinity) <= now ? 'ended'
+      : grant?.accessToken && (grant.expiresAt ?? Infinity) > now ? 'present'
+        : grant?.refreshToken ? 'renewal' : grant?.accessToken ? 'ended' : 'missing';
+    const view: ClaudeSignInStorage = { source: item ? 'keychain' : content !== undefined ? 'file' : 'none', health, email: account?.email,
+      hasUnusedEntry: !!unused, canRemoveUnusedEntry: !!unused && !!item && health === 'present' && accountIdentityMatches(profile?.identity, account) };
+    return { view, service, unused };
+  }
+  async claudeSignInStorage(profile?: AccountProfile): Promise<ClaudeSignInStorage> {
+    return (await this.inspectClaudeStorage(profile)).view;
+  }
+  async removeUnusedClaudeKeychainEntry(profile?: AccountProfile) {
+    const { view, service, unused } = await this.inspectClaudeStorage(profile);
+    if (!unused) return false;
+    if (!view.canRemoveUnusedEntry) throw new Error('Sign in again before removing the alternate Keychain entry.');
+    await this.keychain!.remove(service, unused);
+    return true;
   }
   /**
    * Whether the CLI may renew this grant while reading the account. Such a read must run to the end:
@@ -192,7 +235,7 @@ export class AccountProfiles {
    */
   async claudeRenewalDue(profile?: AccountProfile, now = Date.now()): Promise<boolean> {
     try {
-      const { refreshMarker, accessExpiresAt } = profile ? await this.claudeGrantState(profile) : claudeOAuthState(await this.credentials('Claude', await this.defaults('Claude')));
+      const { refreshMarker, accessExpiresAt } = profile ? await this.claudeGrantState(profile) : claudeOAuthState(await this.credentials('Claude', await this.defaults('Claude'), true));
       return !!refreshMarker && (accessExpiresAt ?? 0) <= now + CLAUDE_RENEWAL_MARGIN;
     } catch { return true; }
   }
@@ -219,14 +262,13 @@ export class AccountProfiles {
    */
   async expireClaudeAccess(profile: AccountProfile): Promise<string> {
     if (profile.provider !== 'Claude') throw new Error('Only Claude sign-ins can be renewed here.');
-    const home = this.home(profile.id), item = await this.keychain?.read(claudeService(home));
-    const content = item?.content ?? await optional(path.join(home, authFile('Claude')));
+    const { service, file, item, content } = await this.storedClaudeCredentials(this.home(profile.id));
     const auth = content ? json(content) : undefined, oauth = auth?.claudeAiOauth as Record<string, unknown> | undefined;
     const marker = claudeOAuthState(content).refreshMarker;
     if (!auth || !oauth || typeof oauth !== 'object' || !marker) throw new Error('This saved sign-in cannot be renewed. Sign in again to this account.');
     oauth.expiresAt = Date.now() - 60000;
-    if (item) await this.keychain!.write(claudeService(home), item.account, JSON.stringify(auth));
-    else await atomic(path.join(home, authFile('Claude')), JSON.stringify(auth));
+    if (item) await this.keychain!.write(service, item.account, JSON.stringify(auth));
+    else await atomic(file, JSON.stringify(auth));
     return marker;
   }
   /** Before a terminal login, drop another account's grant so the login CLI cannot refresh or revoke it. */
@@ -234,9 +276,10 @@ export class AccountProfiles {
     if (await this.assertClaudeOwner(profile).then(() => true, () => false)) return;
     const home = this.home(profile.id), file = path.join(home, '.claude.json');
     await withStorageLock(home, async () => {
-      await unlink(path.join(home, authFile('Claude'))).catch(error => { if (!missing(error)) throw error; });
-      const item = await this.keychain?.read(claudeService(home));
-      if (item) await this.keychain!.remove(claudeService(home), item.account);
+      const storage = claudeStorageLocation(home);
+      await unlink(storage.file).catch(error => { if (!missing(error)) throw error; });
+      const item = await this.keychain?.read(storage.service);
+      if (item) await this.keychain!.remove(storage.service, item.account);
       const metadata = json(await optional(file) || '{}'); delete metadata.oauthAccount;
       await atomic(file, JSON.stringify(metadata));
     });
@@ -281,7 +324,7 @@ export class AccountProfiles {
       const snapshot = await this.desktop.snapshot(provider, home);
       return this.import(provider, JSON.stringify(snapshot), identity || await this.desktop.identity(snapshot));
     }
-    const content = await this.credentials(provider, home);
+    const content = await this.credentials(provider, home, true);
     if (!content) throw new Error('No native sign-in found. Use Add account to sign in.');
     if (provider === 'Codex') {
       const actual = codexAuthIdentity(json(content));
@@ -327,13 +370,14 @@ export class AccountProfiles {
     const profile = existing || await this.create(provider, identity?.email || 'New account');
     await withStorageLock(this.home(profile.id), async () => {
       // A profile signed in (or refreshed) by the macOS CLI lives in Keychain, which outranks the file.
-      const item = provider === 'Claude' ? await this.keychain?.read(claudeService(this.home(profile.id))) : undefined;
+      const storage = provider === 'Claude' ? claudeStorageLocation(this.home(profile.id)) : undefined;
+      const item = storage ? await this.keychain?.read(storage.service) : undefined;
       // Never replace a saved grant with an older copy of the same chain: its refresh token is already spent.
       if (keepNewer && provider === 'Claude') {
         const saved = item?.content ?? await optional(path.join(this.home(profile.id), authFile(provider)));
         if (!shouldAdoptClaudeGrant(saved, content) || (profile.needsActivation && olderClaudeSignIn(saved, content))) return;
       }
-      if (item) await this.keychain!.write(claudeService(this.home(profile.id)), item.account, JSON.stringify(auth));
+      if (item && storage) await this.keychain!.write(storage.service, item.account, JSON.stringify(auth));
       else await atomic(path.join(this.home(profile.id), authFile(provider)), JSON.stringify(auth));
       if (metadata && provider === 'Claude') {
         const value = json(metadata), clean = Object.fromEntries(['oauthAccount', 'hasCompletedOnboarding'].filter(key => value[key] !== undefined).map(key => [key, value[key]]));
@@ -354,9 +398,10 @@ export class AccountProfiles {
     if (!content) throw new Error('Finish signing in before switching.');
     json(content);
     const writes = new Map<string, string>();
-    const item = profile.provider === 'Claude' ? await this.keychain?.read(claudeService(home)) : undefined;
-    const keychain = item && { service: claudeService(home), account: item.account, old: item.content };
-    if (!keychain) writes.set(path.join(home, authFile(profile.provider)), content);
+    const storage = profile.provider === 'Claude' ? claudeStorageLocation(home, true) : undefined;
+    const item = storage ? await this.keychain?.read(storage.service) : undefined;
+    const keychain = storage && item && { service: storage.service, account: item.account, old: item.content };
+    if (!keychain) writes.set(storage?.file ?? path.join(home, authFile(profile.provider)), content);
     if (profile.provider === 'Claude') {
       const file = claudeMetadata(home), current = json(await optional(file) || '{}');
       const meta = json(await optional(path.join(this.home(id), '.claude.json')) || '{}');
@@ -390,8 +435,11 @@ export class AccountProfiles {
     await withStorageLock(this.root, async () => {
       const profile = await this.get(id);
       for (const file of [authFile(profile.provider), '.claude.json']) await unlink(path.join(this.home(id), file)).catch(error => { if (!missing(error)) throw error; });
-      const item = profile.provider === 'Claude' ? await this.keychain?.read(claudeService(this.home(id))) : undefined;
-      if (item) await this.keychain!.remove(claudeService(this.home(id)), item.account);
+      if (profile.provider === 'Claude') {
+        const { service } = claudeStorageLocation(this.home(id));
+        const item = await this.keychain?.read(service);
+        if (item) await this.keychain!.remove(service, item.account);
+      }
       if (profile.provider === 'Claude Desktop') await rm(this.claudeDesktop.snapshotDir(this.home(id)), { recursive: true, force: true });
       const data = await this.read(); data.profiles = data.profiles.filter(row => row.id !== id); await this.save(data);
     });

@@ -45,7 +45,7 @@ export function settingsHtml(resources: PanelResources) {
   <section id="usage-attribution" aria-labelledby="attribution-entry-title"><div class="section-heading"><div><h2 id="attribution-entry-title">History assignments</h2><p id="attribution-entry-summary" class="muted"></p></div><button id="attribution-open" class="quiet">Assign history…</button></div></section>
   <footer id="usage-coverage" class="usage-coverage"></footer></div></section>
   <section id="managed-accounts" hidden>
-    <div class="page-heading"><div><h1>Accounts</h1><p class="description">One place for your CLI and editor sign-ins.</p></div><div class="actions"><button id="accounts-refresh" class="quiet" title="Renew every saved sign-in now and refresh available quota"><span class="codicon codicon-refresh" aria-hidden="true"></span>Refresh all</button><button id="account-connect" aria-expanded="false" aria-controls="account-connection"><span class="codicon codicon-add" aria-hidden="true"></span>Add account</button></div></div>
+    <div class="page-heading"><div><h1>Accounts</h1><p class="description">One place for your CLI and editor sign-ins.</p></div><div class="actions"><button id="claude-storage-default" class="quiet" aria-haspopup="dialog" hidden>Claude Code storage</button><button id="accounts-refresh" class="quiet" title="Renew every saved sign-in now and refresh available quota"><span class="codicon codicon-refresh" aria-hidden="true"></span>Refresh all</button><button id="account-connect" aria-expanded="false" aria-controls="account-connection"><span class="codicon codicon-add" aria-hidden="true"></span>Add account</button></div></div>
     <nav id="account-platforms" class="account-platforms settings-subnav tandem-segments" aria-label="Filter accounts by app"></nav>
     <div id="accounts-notice" role="status" aria-live="polite" class="dashboard-status"></div><div id="accounts-error" role="alert" class="dashboard-error" hidden></div><button id="account-switch-view" class="quiet" hidden>View switch log</button>
     <div class="account-list-tools"><h2>Saved accounts <span id="account-count" class="muted"></span></h2><label class="settings-search"><span class="codicon codicon-search" aria-hidden="true"></span><input id="account-search" type="search" placeholder="Find an account" aria-label="Find an account"></label></div>
@@ -240,6 +240,14 @@ export function settingsHtml(resources: PanelResources) {
     <p id="account-connection-detail" class="muted"></p>
     <div class="account-toolbar"><label>App<select id="account-provider" aria-label="App"><option>Codex</option><option value="Claude">Claude Code</option><option>Claude Desktop</option><option>Cursor</option><option>Antigravity</option><option>Kimi Code</option><option>Kimi Platform</option></select></label><button id="account-add">Sign in</button><button id="account-save" class="quiet">Save current sign-in</button><button id="account-import" class="quiet">Import JSON</button></div>
     <div id="account-connection-status" class="dashboard-status" role="status" aria-live="polite"></div><div id="account-connection-error" class="dashboard-error" role="alert" hidden></div>
+  </dialog>
+  <dialog id="claude-storage-dialog" class="account-switch-dialog claude-storage-dialog" aria-labelledby="claude-storage-title" aria-describedby="claude-storage-scope">
+    <div class="account-switch-heading"><span class="codicon codicon-lock" aria-hidden="true"></span><div><p id="claude-storage-scope" class="muted"></p><h2 id="claude-storage-title">Claude Code sign-in storage</h2></div></div>
+    <p id="claude-storage-status" class="dashboard-status" role="status" aria-live="polite"></p>
+    <p id="claude-storage-error" class="dashboard-error" role="alert" hidden></p>
+    <dl id="claude-storage-details" hidden></dl>
+    <p id="claude-storage-alternate" class="muted" hidden></p>
+    <div class="account-switch-actions"><button id="claude-storage-recover" hidden>Restore saved sign-in</button><button id="claude-storage-login" hidden>Sign in</button><button id="claude-storage-remove" class="quiet" hidden>Remove alternate entry…</button><button id="claude-storage-check" class="quiet">Check again</button><button id="claude-storage-close" class="quiet" autofocus>Close</button></div>
   </dialog>
   <dialog id="account-switch-dialog" class="account-switch-dialog" aria-labelledby="account-switch-title" aria-describedby="account-switch-result">
     <div class="account-switch-heading"><span id="account-switch-icon" class="codicon codicon-loading account-switch-spinner" aria-hidden="true"></span><div><p id="account-switch-target" class="muted"></p><h2 id="account-switch-title">Switching account</h2></div></div>

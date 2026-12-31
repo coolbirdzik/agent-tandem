@@ -1,15 +1,22 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { userInfo } from 'node:os';
 
 /** Claude Code on macOS keeps OAuth in the login Keychain; `.credentials.json` is only its fallback. */
 export interface ClaudeKeychain {
   read(service: string): Promise<{ account: string; content: string } | undefined>;
+  unusedEntry?(service: string): Promise<string | undefined>;
   write(service: string, account: string, content: string): Promise<void>;
   remove(service: string, account: string): Promise<void>;
 }
 // Mirrors the CLI: the default config dir uses the bare name, any CLAUDE_CONFIG_DIR a hash suffix.
 export const claudeKeychainService = (configDir?: string) => `Claude Code-credentials${configDir ? `-${createHash('sha256').update(configDir.normalize('NFC')).digest('hex').slice(0, 8)}` : ''}`;
-const NOT_FOUND = 44, TIMEOUT = 10_000, STDIN_LIMIT = 4000, CURRENT_ACCOUNT = 'claude-code-user';
+const NOT_FOUND = 44, TIMEOUT = 10_000, STDIN_LIMIT = 4000, FALLBACK_ACCOUNT = 'claude-code-user';
+function claudeKeychainAccount() {
+  let account: string;
+  try { account = process.env.USER || userInfo().username; } catch { return FALLBACK_ACCOUNT; }
+  return /^[a-zA-Z0-9._-]+$/.test(account) ? account : FALLBACK_ACCOUNT;
+}
 function security(args: string[], input?: string) {
   return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
     const child = execFile('security', args, { encoding: 'utf8', timeout: TIMEOUT, windowsHide: true }, (error, stdout) => {
@@ -23,15 +30,20 @@ function security(args: string[], input?: string) {
 const decode = (value: string) => { try { JSON.parse(value); return value; } catch { return /^(?:[0-9a-f]{2})+$/i.test(value) ? Buffer.from(value, 'hex').toString('utf8') : value; } };
 export const macKeychain: ClaudeKeychain = {
   async read(service) {
-    // Current CLIs read only `claude-code-user`; older ones used the login name, which may linger as a stale item.
-    let item = await security(['find-generic-password', '-a', CURRENT_ACCOUNT, '-s', service]);
-    if (item.code === NOT_FOUND) item = await security(['find-generic-password', '-s', service]);
-    if (item.code === NOT_FOUND) return undefined;
-    if (item.code !== 0) throw new Error(`Could not read the Claude sign-in from macOS Keychain (security exited ${item.code}).`);
-    const account = /"acct"<blob>="((?:[^"\\]|\\.)*)"/.exec(item.stdout)?.[1];
-    const secret = await security(['find-generic-password', ...(account ? ['-a', account] : []), '-s', service, '-w']);
+    // The CLI uses the runtime username. Other items with the same service can hold spent grants.
+    const account = claudeKeychainAccount();
+    const secret = await security(['find-generic-password', '-a', account, '-s', service, '-w']);
+    if (secret.code === NOT_FOUND) return undefined;
     if (secret.code !== 0) throw new Error(`Could not read the Claude sign-in from macOS Keychain (security exited ${secret.code}).`);
-    return { account: account || CURRENT_ACCOUNT, content: decode(secret.stdout.trim()) };
+    return { account, content: decode(secret.stdout.trim()) };
+  },
+  async unusedEntry(service) {
+    if (claudeKeychainAccount() === FALLBACK_ACCOUNT) return undefined;
+    // Inspect attributes only. The alternate password is never read.
+    const { code } = await security(['find-generic-password', '-a', FALLBACK_ACCOUNT, '-s', service]);
+    if (code === NOT_FOUND) return undefined;
+    if (code !== 0) throw new Error(`Could not inspect the alternate Claude Keychain entry (security exited ${code}).`);
+    return FALLBACK_ACCOUNT;
   },
   async write(service, account, content) {
     const hex = Buffer.from(content, 'utf8').toString('hex'), line = `add-generic-password -U -a "${account}" -s "${service}" -X "${hex}"\n`;

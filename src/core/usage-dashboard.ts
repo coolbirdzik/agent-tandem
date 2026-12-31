@@ -52,6 +52,8 @@ export interface UsageDashboardState {
   accountsBusy?: boolean; accountsRefreshing?: boolean; /** A refresh the user asked for: every account, or one profile id. */ accountsRenewing?: 'all' | string; accountsError?: string; accountsNotice?: string;
   accountSwitch?: import('./account-switch').AccountSwitchOperation;
   accountSwitchBlocked?: string;
+  claudeKeychainAvailable?: boolean;
+  claudeStorage?: { profileId?: string; busy?: boolean; storage?: import('./account-profiles').ClaudeSignInStorage; recover?: { id: string; label: string }; reauthProfileId?: string; error?: string; notice?: string };
   attributionBusy?: boolean; attributionError?: string; attributionNotice?: string;
   conversationTitles?: Record<string, string>;
   quotaHistory?: import('./quota-estimate').QuotaObservation[]; quotaHistoryError?: string;

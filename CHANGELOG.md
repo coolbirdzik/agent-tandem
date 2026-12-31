@@ -8,6 +8,14 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- **Accounts** on macOS shows where Claude Code stores the default sign-in and each saved account. Check for an alternate Keychain entry, remove it with confirmation, or restore a matching saved sign-in when the default one has ended.
+
+### Fixed
+
+- Switching **Claude Code** accounts on macOS uses the same Keychain entry as Claude Code, so an older entry cannot replace a fresh sign-in. If Claude rejects the selected sign-in during verification, AgentTandem restores the previous account.
+
 ## [0.1.74] - 2026-12-31
 
 ### Added

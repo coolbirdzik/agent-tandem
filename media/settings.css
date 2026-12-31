@@ -666,6 +666,11 @@ tbody tr:hover { background: var(--vscode-list-hoverBackground); }
 .native-cleanup-details [data-kind=failures] li { color: var(--vscode-errorForeground); }
 .account-switch-heading p { font-size: 11px; margin: 0 0 4px; overflow-wrap: anywhere; }
 .account-switch-heading h2 { font-size: 20px; margin: 0; letter-spacing: -.3px; font-weight: 600; }
+.claude-storage-dialog dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 8px 14px; padding: 12px; border: 1px solid var(--line); border-radius: 5px; font-size: 12px; }
+.claude-storage-dialog dt { color: var(--muted); }
+.claude-storage-dialog dd { margin: 0; overflow-wrap: anywhere; }
+.claude-storage-dialog .account-switch-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 16px; }
+#claude-storage-status:empty { display: none; }
 #account-switch-result { font-size: 12px; margin: 18px 0; line-height: 1.6; }
 .account-switch-log { list-style: none; padding: 12px; margin: 0; max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
 .account-switch-log li { display: grid; grid-template-columns: 58px 14px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 6px 0; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }

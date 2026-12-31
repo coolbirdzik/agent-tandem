@@ -395,6 +395,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   }
   const accountManager = new AccountManager(accountProfiles, {
     busy: () => !!chatAbort || reviewing || conversationCleanupState.status === 'cleaning',
+    localClaudeKeychain: !vscode.env.remoteName,
     project: () => state.project,
     current: provider => isChatAccount(provider) ? state.accounts?.[provider] : undefined,
     shared: sharedReads,

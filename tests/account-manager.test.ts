@@ -2,10 +2,11 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-const ui = vi.hoisted(() => ({ terminal: vi.fn(), show: vi.fn(), closeListeners: new Set<(terminal: unknown) => void>(), terminals: [] as unknown[] }));
+const ui = vi.hoisted(() => ({ terminal: vi.fn(), show: vi.fn(), warning: vi.fn(), closeListeners: new Set<(terminal: unknown) => void>(), terminals: [] as unknown[] }));
 vi.mock('vscode', () => ({ window: {
   createTerminal: (options: unknown) => { ui.terminal(options); const terminal = { show: ui.show }; ui.terminals.push(terminal); return terminal; },
   onDidCloseTerminal: (listener: (terminal: unknown) => void) => { ui.closeListeners.add(listener); return { dispose: () => ui.closeListeners.delete(listener) }; },
+  showWarningMessage: ui.warning,
 } }));
 import { AccountManager } from '../src/host/account-manager';
 import { AccountProfiles, type AccountProfile } from '../src/core/account-profiles';
@@ -477,6 +478,78 @@ describe('Account switching controller', () => {
       const card = manager.state.managedAccounts?.find(row => row.id === next.id);
       expect(card?.status).toMatchObject({ status: 'error', error: expect.stringContaining(reason) }); expect(card?.signInExpiresAt).toBeUndefined();
     } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('restores the previous Claude sign-in when verification revokes the selected grant but still reports its identity', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-rejected-native-')), home = path.join(root, 'native'); await mkdir(home);
+    try {
+      const store = new AccountProfiles(path.join(root, 'accounts'), () => home);
+      const account = (email: string) => ({ signedIn: true, method: 'Claude account', email });
+      const metadata = (email: string) => JSON.stringify({ oauthAccount: { emailAddress: email } });
+      const credentials = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token, refreshToken: token ? `${token}-refresh` : '' } });
+      const nativeFile = path.join(home, '.credentials.json'), nativeMetadata = path.join(home, '.claude.json');
+      await writeFile(nativeFile, credentials('previous')); await writeFile(nativeMetadata, metadata('previous@test'));
+      const next = await store.import('Claude', credentials('selected'), account('selected@test'), metadata('selected@test'));
+      const read = async (profile: AccountProfile | ConversationProvider): Promise<ProviderAccountStatus> => {
+        if (typeof profile !== 'string') return { status: 'ready', account: account('selected@test') };
+        if (await readFile(nativeFile, 'utf8') === credentials('previous')) return { status: 'ready', account: account('previous@test') };
+        await writeFile(nativeFile, credentials(''));
+        return { status: 'ready', account: account('selected@test') };
+      };
+      const changed = vi.fn(), manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => undefined, read, executable: vi.fn(), changed, update: vi.fn() });
+
+      await manager.action({ action: 'switch', id: next.id });
+
+      expect(manager.state.accountSwitch).toMatchObject({ status: 'error', outcome: 'restored', signInNeeded: true });
+      expect(await readFile(nativeFile, 'utf8')).toBe(credentials('previous'));
+      expect(await readFile(nativeMetadata, 'utf8')).toBe(metadata('previous@test'));
+      expect(changed).not.toHaveBeenCalled();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('previews the matching saved recovery and declines to restore it if the default account changed', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-claude-storage-')), home = path.join(root, 'native'); await mkdir(home);
+    try {
+      const store = new AccountProfiles(path.join(root, 'accounts'), () => home);
+      vi.spyOn(store, 'canInspectClaudeKeychain', 'get').mockReturnValue(true);
+      const identity = { signedIn: true, method: 'Claude account', email: 'work@test' };
+      const metadata = (email: string) => JSON.stringify({ oauthAccount: { emailAddress: email } });
+      const auth = (accessToken: string) => JSON.stringify({ claudeAiOauth: { accessToken, refreshToken: accessToken && 'private-refresh' } });
+      const profile = await store.import('Claude', auth('private-access'), identity, metadata(identity.email));
+      const nativeFile = path.join(home, '.credentials.json'), nativeMetadata = path.join(home, '.claude.json');
+      await writeFile(nativeFile, auth('')); await writeFile(nativeMetadata, metadata(identity.email));
+      const read = vi.fn(async () => ({ status: 'ready' as const, account: identity }));
+      const manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => undefined, read, executable: vi.fn(), changed: vi.fn(), update: vi.fn() });
+
+      await manager.action({ action: 'inspectClaudeStorage' });
+      expect(manager.state.claudeStorage).toMatchObject({ storage: { health: 'ended' }, recover: { id: profile.id } });
+      expect(JSON.stringify(manager.state.claudeStorage)).not.toContain('private-');
+      await writeFile(nativeMetadata, metadata('other@test'));
+      await manager.action({ action: 'switch', id: profile.id, restoreClaudeStorage: true });
+      expect(manager.state.accountSwitch).toMatchObject({ status: 'error', outcome: 'notChanged' });
+      expect(read).not.toHaveBeenCalled();
+
+      await writeFile(nativeMetadata, metadata(identity.email));
+      await manager.action({ action: 'switch', id: profile.id, restoreClaudeStorage: true });
+      expect(manager.state.accountSwitch).toMatchObject({ status: 'success', outcome: 'switched' });
+      expect(await readFile(nativeFile, 'utf8')).toBe(auth('private-access'));
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('removes the alternate Claude Keychain entry only after confirmation', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-claude-keychain-clean-'));
+    try {
+      const store = new AccountProfiles(root, () => root);
+      vi.spyOn(store, 'canInspectClaudeKeychain', 'get').mockReturnValue(true);
+      vi.spyOn(store, 'claudeSignInStorage').mockResolvedValue({ source: 'keychain', health: 'present', hasUnusedEntry: true, canRemoveUnusedEntry: true });
+      const remove = vi.spyOn(store, 'removeUnusedClaudeKeychainEntry').mockResolvedValue(true);
+      const manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => undefined, read: vi.fn(), executable: vi.fn(), changed: vi.fn(), update: vi.fn() });
+
+      ui.warning.mockResolvedValueOnce(undefined).mockResolvedValueOnce('Remove entry');
+      await manager.action({ action: 'removeClaudeUnusedEntry' });
+      expect(remove).not.toHaveBeenCalled();
+      await manager.action({ action: 'removeClaudeUnusedEntry' });
+      expect(ui.warning).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ modal: true }), 'Remove entry');
+      expect(remove).toHaveBeenCalledOnce();
+      expect(manager.state.claudeStorage?.notice).toBe('Alternate Keychain entry removed.');
+    } finally { ui.warning.mockReset(); await rm(root, { recursive: true, force: true }); }
   });
   it('blocks a switch during an active turn and uses isolated homes for native interactive login', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-account-login-'));

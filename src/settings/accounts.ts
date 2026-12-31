@@ -9,6 +9,7 @@ import { formatNumber as number } from '../ui/foundation/format';
 import { setModalOpen } from '../ui/foundation/modal';
 import { bankedResetPopover } from '../ui/molecules/banked-reset-popover';
 import { accountAppIcon, claudeResetControls, codexResetControls, renderAccountHeading } from './account-status';
+import { openClaudeStorage } from './claude-storage';
 import { dropdowns, el, send, shared } from './context';
 
 let observedSwitchId: string | undefined;
@@ -46,6 +47,9 @@ function renderAccountConnection() {
 export function renderManagedAccounts() {
   const root = el('managed-account-list'); root.replaceChildren();
   const busy = !!shared.state?.accountsBusy;
+  const storage = el<HTMLButtonElement>('claude-storage-default');
+  storage.hidden = !shared.state?.claudeKeychainAvailable || (!!shared.accountPlatform && shared.accountPlatform !== 'Claude');
+  storage.disabled = busy;
   el('account-connection').setAttribute('aria-busy', String(busy));
   el('account-connection-status').textContent = busy ? 'Updating accounts…' : '';
   for (const id of ['accounts-refresh', 'account-add', 'account-save', 'account-import', 'account-provider', 'account-connect']) el<HTMLButtonElement>(id).disabled = busy;
@@ -110,6 +114,12 @@ export function renderManagedAccounts() {
       if (action === 'switch') button.title = shared.state?.accountSwitchBlocked || (keyed ? 'Show this API key in the status bar' : isChatAccount(profile.provider) ? 'Updates the default native CLI sign-in' : profile.provider === 'Claude Desktop' ? 'Quit Claude Desktop (including its tray icon), switch, then reopen' : profile.provider === 'Antigravity' ? 'Close all Antigravity windows and CLI sessions, switch, then reopen' : 'Close all app windows, switch, then reopen');
       if (action === 'remove') button.classList.add('account-remove');
       actions.append(button);
+    }
+    if (profile.provider === 'Claude' && shared.state?.claudeKeychainAvailable) {
+      const storage = node('button', 'Sign-in storage', 'quiet'); storage.disabled = busy;
+      storage.dataset.claudeStorageProfile = profile.id; storage.setAttribute('aria-haspopup', 'dialog');
+      storage.onclick = () => openClaudeStorage(profile.id, profile.label);
+      actions.insertBefore(storage, actions.querySelector('.account-remove'));
     }
     item.append(actions); const footer = node('small', profile.status?.updatedAt ? `${profile.status.quotaCached ? 'Cached quota' : 'Checked'} ${new Date(profile.status.updatedAt).toLocaleString()}` : accountProviderDetail(profile.provider), 'account-checked muted'); item.append(footer); root.append(item);
   }

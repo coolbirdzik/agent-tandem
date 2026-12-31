@@ -169,6 +169,36 @@ describe('Native account profiles', () => {
     expect(claudeKeychainService()).toBe('Claude Code-credentials');
     expect(claudeKeychainService('/Users/me/profile')).toMatch(/^Claude Code-credentials-[0-9a-f]{8}$/);
   });
+  it('manages only the alternate entry in the correct Claude storage scope, including a native override', async () => {
+    const { root, home } = await setup();
+    const override = path.join(root, 'separate-keychain'), nativeService = claudeKeychainService(override);
+    vi.stubEnv('CLAUDE_SECURESTORAGE_CONFIG_DIR', override);
+    const content = grant('private-access', 'private-refresh', Date.now() + 3600000);
+    const read = vi.fn(async (service: string) => service === nativeService ? { account: 'desktop-user', content } : undefined);
+    const remove = vi.fn(async () => {});
+    const keychain = { read, remove, write: vi.fn(), unusedEntry: vi.fn(async () => 'claude-code-user') };
+    const store = new AccountProfiles(path.join(root, 'accounts'), () => home, undefined, keychain);
+    const profile = await store.import('Claude', content);
+
+    expect(await store.claudeSignInStorage()).toEqual({ source: 'keychain', health: 'present', email: undefined, hasUnusedEntry: true, canRemoveUnusedEntry: true });
+    expect(await store.removeUnusedClaudeKeychainEntry()).toBe(true);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(nativeService, 'claude-code-user');
+    expect(keychain.write).not.toHaveBeenCalled();
+
+    expect(await store.claudeSignInStorage(profile)).toMatchObject({ source: 'file', health: 'present', hasUnusedEntry: true, canRemoveUnusedEntry: false });
+    expect(read).toHaveBeenLastCalledWith(claudeKeychainService(store.home(profile.id)));
+    await expect(store.removeUnusedClaudeKeychainEntry(profile)).rejects.toThrow('Sign in again');
+    expect(remove).toHaveBeenCalledOnce();
+
+    read.mockResolvedValue(undefined); await mkdir(override);
+    const file = path.join(override, '.credentials.json'), native = grant('native-access', 'native-refresh', Date.now() + 3600000);
+    await writeFile(file, native);
+    expect(await store.claudeSignInStorage()).toMatchObject({ source: 'file', health: 'present', canRemoveUnusedEntry: false });
+    const rollback = await store.apply(profile.id);
+    expect(await readFile(file, 'utf8')).toBe(content);
+    await rollback();
+    expect(await readFile(file, 'utf8')).toBe(native);
+  });
   it('clears environment auth overrides for isolated quota reads and validates profile IDs', async () => {
     const { store } = await setup(); vi.stubEnv('OPENAI_API_KEY', 'secret'); vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'secret'); vi.stubEnv('CLAUDE_SECURESTORAGE_CONFIG_DIR', '/elsewhere');
     const a = await store.create('Codex'), b = await store.create('Claude');

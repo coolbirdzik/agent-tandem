@@ -981,6 +981,32 @@ describe('Settings usage dashboard', () => {
     expect(ending).toMatchObject({ level: 'low', text: expect.stringContaining(`can end any time now, by ${ending.last}`) });
     expect(expired).toMatchObject({ level: 'expired', text: expect.stringContaining(`Sign-in expired ${expired.last}`) });
   });
+  it('inspects default and saved Claude storage, and routes alternate removal and sign-in recovery', () => {
+    const button = (id: string) => document.querySelector<HTMLButtonElement>(`#${id}`)!;
+    const profile = { id: 'claude-profile', provider: 'Claude' as const, label: 'Work', createdAt: 1 };
+    const state = { ...value, claudeKeychainAvailable: true, managedAccounts: [profile] };
+    render(value);
+    expect(button('claude-storage-default').hidden).toBe(true);
+
+    render(state); button('claude-storage-default').click();
+    const dialog = document.querySelector<HTMLDialogElement>('#claude-storage-dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'inspectClaudeStorage' } });
+    render({ ...state, claudeStorage: { storage: { source: 'keychain', health: 'ended', email: 'work@test', hasUnusedEntry: true, canRemoveUnusedEntry: false }, recover: { id: profile.id, label: profile.label } } });
+    expect(dialog.textContent).toContain('macOS Keychain');
+    expect(dialog.textContent).toContain('Sign-in ended');
+    expect(button('claude-storage-remove').hidden).toBe(true);
+    button('claude-storage-recover').click();
+    expect(dialog.open).toBe(false);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'switch', id: profile.id, restoreClaudeStorage: true } });
+
+    document.querySelector<HTMLButtonElement>('[data-claude-storage-profile]')!.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'inspectClaudeStorage', id: profile.id } });
+    render({ ...state, claudeStorage: { profileId: profile.id, storage: { source: 'keychain', health: 'present', hasUnusedEntry: true, canRemoveUnusedEntry: true } } });
+    expect(button('claude-storage-recover').hidden).toBe(true);
+    button('claude-storage-remove').click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'removeClaudeUnusedEntry', id: profile.id } });
+  });
   it('reopens banked reset details on focus and hover after Escape, including when opened without a click', () => {
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 1, credits: [{ title: 'Earned reset', expiresAt: Date.now() + 3600000 }] } } };
     render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });

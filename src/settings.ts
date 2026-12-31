@@ -8,6 +8,7 @@ import { formatNumber as number } from './ui/foundation/format';
 import { accountConnection, bindAccounts, renderAccountSwitch, renderManagedAccounts } from './settings/accounts';
 import { bindAttribution, renderAttribution } from './settings/attribution';
 import { bindClis } from './settings/clis';
+import { bindClaudeStorage, renderClaudeStorage } from './settings/claude-storage';
 import { el, send, shared } from './settings/context';
 import { bindConversationCleanup, renderNativeHistory, renderNativeProgress } from './settings/conversation-cleanup';
 import { bindConversations } from './settings/conversations';
@@ -25,6 +26,7 @@ bindNavigation();
 bindFilters();
 bindStorage();
 bindAccounts();
+bindClaudeStorage();
 bindConversations();
 bindAttribution();
 bindStorageOverview();
@@ -70,9 +72,9 @@ function render(value: UsageDashboardState) {
   el('dashboard-status').title = value.data ? `${new Date(value.data.updatedAt).toLocaleString()} · ${value.data.timezone}` : '';
   // Rebuilding the cards between press and release loses the click, so leave them alone when nothing in them changed.
   const accountsSignature = JSON.stringify([value.managedAccounts, value.accountsBusy, value.accountsRefreshing, value.accountsRenewing, value.accountsError, value.accountsNotice,
-    value.accountSwitch, value.accountSwitchBlocked, value.accounts, value.quotaTicks, Math.floor(Date.now() / 60000)]);
+    value.accountSwitch, value.accountSwitchBlocked, value.claudeKeychainAvailable, value.accounts, value.quotaTicks, Math.floor(Date.now() / 60000)]);
   if (accountsSignature !== accountsRenderSignature) { accountsRenderSignature = accountsSignature; renderManagedAccounts(); }
-  renderAccountSwitch(); renderAttribution();
+  renderAccountSwitch(); renderClaudeStorage(); renderAttribution();
   if (connectionProcessed) {
     shared.accountConnectionPending = false;
     if (value.accountsError) {

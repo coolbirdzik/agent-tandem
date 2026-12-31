@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { AccountProfiles, profileIdentityKey, type AccountProfile } from '../core/account-profiles';
+import { AccountProfiles, profileIdentityKey, type AccountProfile, type ClaudeSignInStorage } from '../core/account-profiles';
 import { ACCOUNT_PROVIDERS, accountProviderName, isAccountProvider, isChatAccount, isKeyAccount, type AccountProvider, type AppAccountProvider, type KeyAccountProvider } from '../core/account-providers';
 import type { AccountIdentity, AccountReadOptions, ProviderAccountStatus } from '../providers/account-status';
 import type { UsageDashboardState } from '../core/usage-dashboard';
@@ -24,6 +24,7 @@ interface Dependencies {
   readKey?(provider: KeyAccountProvider, key: KimiKey): Promise<ProviderAccountStatus>;
   /** Automatically save currently signed-in native accounts during refresh, skipping duplicates. */
   autoScan?: boolean;
+  localClaudeKeychain?: boolean;
   watchedDesktopProviders?(): AccountProvider[];
   observed?(statuses: ProviderAccountStatus[]): Promise<void>;
   resetUsage?(account: AccountIdentity): Promise<string>;
@@ -31,7 +32,7 @@ interface Dependencies {
   switched?(provider: 'Codex' | 'Claude', account: AccountIdentity): Promise<void> | void;
 }
 export class AccountManager {
-  state: Pick<UsageDashboardState, 'managedAccounts' | 'accountsBusy' | 'accountsRefreshing' | 'accountsRenewing' | 'accountsError' | 'accountsNotice' | 'accountSwitch'> = { managedAccounts: [] };
+  state: Pick<UsageDashboardState, 'managedAccounts' | 'accountsBusy' | 'accountsRefreshing' | 'accountsRenewing' | 'accountsError' | 'accountsNotice' | 'accountSwitch' | 'claudeKeychainAvailable' | 'claudeStorage'> = { managedAccounts: [] };
   private switchLog(message: string, level: AccountSwitchLog['level'] = 'info') {
     this.state.accountSwitch?.logs.push({ at: Date.now(), level, message }); this.deps.update();
   }
@@ -52,7 +53,10 @@ export class AccountManager {
   private dismissedAutoScan: Array<{ provider: AccountProvider; identity: AccountIdentity }> = [];
   private logins = new Map<string, { revision?: string; timer?: NodeJS.Timeout; closed: vscode.Disposable; checking: boolean; ended: boolean }>();
   private disposed = false;
-  constructor(readonly store: AccountProfiles, private deps: Dependencies) { this.quotaCache = new AccountQuotaCache(store.root); }
+  constructor(readonly store: AccountProfiles, private deps: Dependencies) {
+    this.quotaCache = new AccountQuotaCache(store.root);
+    this.state.claudeKeychainAvailable = deps.localClaudeKeychain !== false && store.canInspectClaudeKeychain;
+  }
   dispose() {
     this.disposed = true; this.refreshAbort?.abort();
     for (const id of this.logins.keys()) this.stopLogin(id);
@@ -327,11 +331,53 @@ export class AccountManager {
     this.statuses.set(row.id, await this.rememberQuota(provider, status)); this.authRevisions.set(row.id, await this.store.authRevision(row));
     this.state.accountsNotice = `${row.label} saved.`;
   }
+  private canRestoreClaude(storage: ClaudeSignInStorage, profile: AccountProfile) {
+    return (storage.health === 'missing' || storage.health === 'ended') && !!storage.email
+      && profile.provider === 'Claude' && profile.identity?.email?.toLowerCase() === storage.email.toLowerCase();
+  }
+  private async manageClaudeStorage(profileId: string | undefined, remove: boolean) {
+    if (!this.state.claudeKeychainAvailable) throw new Error('Keychain management is available in a local macOS window.');
+    this.state.accountsBusy = true;
+    this.state.claudeStorage = { profileId, busy: true }; this.deps.update();
+    try {
+      const profile = profileId ? await this.store.get(profileId) : undefined;
+      if (profile && profile.provider !== 'Claude') throw new Error('Choose a Claude Code account.');
+      let notice: string | undefined;
+      if (remove) {
+        const preview = await this.store.claudeSignInStorage(profile);
+        if (!preview.canRemoveUnusedEntry) throw new Error('Check sign-in storage again before removing the alternate Keychain entry.');
+        const label = profile?.label ?? 'the default Claude Code sign-in';
+        const choice = await vscode.window.showWarningMessage(`Remove the alternate Keychain entry for ${label}?`, {
+          modal: true, detail: 'This deletes the entry named claude-code-user. The current macOS username entry will still be available to Claude Code.',
+        }, 'Remove entry');
+        if (choice === 'Remove entry' && !this.disposed) {
+          const removed = await withStorageLock(this.store.root, () => profile
+            ? withStorageLock(this.store.home(profile.id), () => this.store.removeUnusedClaudeKeychainEntry(profile))
+            : this.store.removeUnusedClaudeKeychainEntry());
+          notice = removed ? 'Alternate Keychain entry removed.' : 'The alternate Keychain entry is already gone.';
+        }
+      }
+      const storage = await this.store.claudeSignInStorage(profile);
+      const candidate = !profile && storage.email ? (await this.store.read()).profiles.find(row => this.canRestoreClaude(storage, row)) : undefined;
+      const saved = candidate ? await this.store.claudeSignInStorage(candidate).catch(() => undefined) : undefined;
+      const recover = candidate && saved && saved.email?.toLowerCase() === storage.email?.toLowerCase() && (saved.health === 'present' || saved.health === 'renewal')
+        ? { id: candidate.id, label: candidate.label } : undefined;
+      this.state.claudeStorage = { profileId, storage, recover, reauthProfileId: candidate?.id, notice };
+    } catch (error) {
+      this.state.claudeStorage = { profileId, error: error instanceof Error ? error.message : 'Could not check Claude Code sign-in storage.' };
+    } finally {
+      this.state.accountsBusy = false; this.deps.update();
+    }
+  }
   async action(value: unknown) {
     if (!value || typeof value !== 'object') throw new Error('Invalid account action.');
-    const request = value as { action?: string; provider?: AccountProvider; id?: string; label?: string; force?: boolean };
-    if (!['refresh', 'refreshAccount', 'importCurrent', 'importFile', 'add', 'login', 'open', 'switch', 'rename', 'remove', 'resetUsage'].includes(request.action || '')) throw new Error('Unsupported account action.');
+    const request = value as { action?: string; provider?: AccountProvider; id?: string; label?: string; force?: boolean; restoreClaudeStorage?: boolean };
+    if (!['refresh', 'refreshAccount', 'importCurrent', 'importFile', 'add', 'login', 'open', 'switch', 'rename', 'remove', 'resetUsage', 'inspectClaudeStorage', 'removeClaudeUnusedEntry'].includes(request.action || '')) throw new Error('Unsupported account action.');
     if (this.state.accountsBusy) throw new Error('Account operation is still running.');
+    if (request.action === 'inspectClaudeStorage' || request.action === 'removeClaudeUnusedEntry') {
+      if (request.id !== undefined && typeof request.id !== 'string') throw new Error('Choose a Claude Code account.');
+      await this.manageClaudeStorage(request.id, request.action === 'removeClaudeUnusedEntry'); return;
+    }
     if (request.action === 'refresh') { this.state.accountsError = undefined; await this.refresh(undefined, false, undefined, request.force === true ? 'all' : undefined); return; }
     if (request.action === 'refreshAccount') {
       if (typeof request.id !== 'string') throw new Error('Choose an account to refresh.');
@@ -413,12 +459,15 @@ export class AccountManager {
         const row = await this.store.get(request.id!);
         this.state.accountSwitch!.label = row.label;
         const switchedAccount = await withStorageLock(this.store.root, async () => {
+          if (request.restoreClaudeStorage && (!this.state.claudeKeychainAvailable || !this.canRestoreClaude(await this.store.claudeSignInStorage(), row))) {
+            throw new Error('The default Claude Code sign-in changed. Check sign-in storage again.');
+          }
           // Save rotated credentials for the outgoing native account before replacing them.
           this.switchLog('Reading the current native sign-in.');
           const current = await this.deps.read(provider);
           if (!isChatAccount(provider)) this.desktopCurrent.set(provider, current);
           if (row.needsActivation && sameAccountIdentity(row.identity, current.account)) this.switchLog('Keeping the new sign-in for this account.');
-          else if (current.account?.signedIn) { this.switchLog('Backing up the current sign-in.'); const outgoing = await this.store.importCurrent(provider, current.account); this.statuses.set(outgoing.id, await this.rememberQuota(provider, current)); }
+          else if (current.account?.signedIn && !await this.claudeEnded(row, true)) { this.switchLog('Backing up the current sign-in.'); const outgoing = await this.store.importCurrent(provider, current.account); this.statuses.set(outgoing.id, await this.rememberQuota(provider, current)); }
           else this.switchLog('No outgoing sign-in to back up.');
           this.switchLog('Checking the selected sign-in.');
           // The outgoing backup just copied the native grant. Never rotate that
@@ -450,6 +499,8 @@ export class AccountManager {
           try {
             this.switchLog('Verifying the new native sign-in.');
             const actual = await this.deps.read(provider), target = profileIdentityKey(provider, expected.account);
+            const ended = await this.claudeEnded(row, true);
+            if (ended) { this.state.accountSwitch!.signInNeeded = true; throw new AccountIdentityMismatchError(ended); }
             if (!actual.account?.signedIn || (target && profileIdentityKey(provider, actual.account) !== target)) throw new Error(`Native CLI did not verify the selected sign-in: it reported ${actual.account?.signedIn ? actual.account.email || 'another account' : 'no sign-in'} instead of ${row.label}.`);
             // Native verification/quota queries can rotate tokens too. Keep the
             // saved copy current so a later switch never reuses a spent grant.
