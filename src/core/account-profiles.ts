@@ -65,7 +65,8 @@ function claudeGrant(content?: string): ClaudeGrant | undefined {
     return { accessToken: text(oauth.accessToken), refreshToken: text(oauth.refreshToken), expiresAt: Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : undefined };
   } catch { return; }
 }
-export interface ClaudeGrantState { refreshMarker?: string; signInExpiresAt?: number; accessExpiresAt?: number }
+/** `ended`: the CLI blanked both tokens after Claude refused them. It keeps the deadline, which tells an expired sign-in from a revoked one. */
+export interface ClaudeGrantState { refreshMarker?: string; signInExpiresAt?: number; accessExpiresAt?: number; ended?: boolean }
 /** The CLI renews an access token within five minutes of expiry; the margin covers a slow start. */
 const CLAUDE_RENEWAL_MARGIN = 10 * 60000;
 /** A one-way marker of the refresh token (never the token) and the fixed sign-in deadline. */
@@ -75,7 +76,7 @@ function claudeOAuthState(content?: string): ClaudeGrantState {
   if (!oauth || typeof oauth !== 'object') return {};
   const refresh = typeof oauth.refreshToken === 'string' && oauth.refreshToken ? oauth.refreshToken : undefined;
   const deadline = Number.isFinite(oauth.refreshTokenExpiresAt) && (oauth.refreshTokenExpiresAt as number) > 0 ? oauth.refreshTokenExpiresAt as number : undefined;
-  return { ...(refresh ? { refreshMarker: createHash('sha256').update(refresh).digest('hex') } : {}), ...(deadline ? { signInExpiresAt: deadline } : {}),
+  return { ...(oauth.accessToken === '' && oauth.refreshToken === '' ? { ended: true } : {}), ...(refresh ? { refreshMarker: createHash('sha256').update(refresh).digest('hex') } : {}), ...(deadline ? { signInExpiresAt: deadline } : {}),
     ...(Number.isFinite(oauth.expiresAt) ? { accessExpiresAt: oauth.expiresAt as number } : {}) };
 }
 /** A new terminal sign-in has a later deadline than the native grant it replaces, whichever access token lasts longer. */

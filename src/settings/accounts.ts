@@ -1,5 +1,6 @@
 // Saved accounts, connecting an account and the switch log.
 import { ACCOUNT_PROVIDERS, type AccountProvider, accountProviderDetail, accountProviderName, isChatAccount, isKeyAccount } from '../core/account-providers';
+import { claudeSignInWindow } from '../core/claude-sign-in-window';
 import { quotaPace, quotaTicks } from '../core/quota-pace';
 import { quotaWindowText } from '../core/quota-windows';
 import type { UsageProvider } from '../core/usage-dashboard';
@@ -113,13 +114,15 @@ export function renderManagedAccounts() {
     item.append(actions); const footer = node('small', profile.status?.updatedAt ? `${profile.status.quotaCached ? 'Cached quota' : 'Checked'} ${new Date(profile.status.updatedAt).toLocaleString()}` : accountProviderDetail(profile.provider), 'account-checked muted'); item.append(footer); root.append(item);
   }
 }
-/** Claude's refresh token expires on a fixed date set at sign-in; renewing tokens does not move it. */
 function signInDeadline(expiresAt?: number) {
   if (!expiresAt) return;
-  const days = (expiresAt - Date.now()) / 86400000, date = new Date(expiresAt).toLocaleDateString();
-  const line = node('small', days <= 0 ? `Sign-in expired ${date}. Sign in again to keep this account.` : `Sign-in valid until ${date} · ${days < 1 ? 'less than a day' : `${Math.floor(days)} day${Math.floor(days) === 1 ? '' : 's'}`} left`, 'account-deadline muted');
-  line.dataset.level = days <= 0 ? 'expired' : days <= 3 ? 'low' : 'ok';
-  line.title = 'Set when you signed in. Refreshing renews the access token but cannot extend this date; Sign in again before it passes.';
+  const { stage, earliest, latest } = claudeSignInWindow(expiresAt), days = Math.floor((earliest - Date.now()) / 86400000);
+  const first = new Date(earliest).toLocaleDateString(), date = new Date(latest).toLocaleDateString();
+  const line = node('small', stage === 'expired' ? `Sign-in expired ${date}. Sign in again to keep this account.`
+    : stage === 'ending' ? `Sign-in can end any time now, by ${date}. Sign in again to keep this account.`
+      : `Sign-in ends between ${first} and ${date} · ${days < 1 ? 'less than a day' : `${days} day${days === 1 ? '' : 's'}`} left`, 'account-deadline muted');
+  line.dataset.level = stage === 'expired' ? 'expired' : stage === 'ok' ? 'ok' : 'low';
+  line.title = 'Set when you signed in. Refreshing renews the access token but cannot extend it; Sign in again before the first date. Each computer needs its own sign-in.';
   return line;
 }
 export function renderAccountSwitch() {
@@ -143,6 +146,7 @@ export function renderAccountSwitch() {
   if (wasAtBottom) log.scrollTop = log.scrollHeight;
   el('account-switch-duration').textContent = operation.finishedAt ? `Finished in ${Math.max(0.1, (operation.finishedAt - operation.startedAt) / 1000).toFixed(1)}s` : 'You can hide this window while the switch continues.';
   el('account-switch-close').textContent = running ? 'Hide' : 'Close';
+  el('account-switch-login').hidden = !(operation.status === 'error' && operation.signInNeeded);
   // A chat-provider switch only reaches the editor extension after it restarts.
   el('account-switch-reload').hidden = !(operation.status === 'success' && operation.provider && isChatAccount(operation.provider));
   if (operation.id !== observedSwitchId) { observedSwitchId = operation.id; if (running) showSwitchDialog(); }
@@ -153,6 +157,7 @@ export function bindAccounts() {
   el('accounts-refresh').onclick = () => send('accountAction', { action: 'refresh', force: true });
   el('account-switch-view').onclick = showSwitchDialog;
   el('account-switch-close').onclick = hideSwitchDialog;
+  el('account-switch-login').onclick = () => { const id = shared.state?.accountSwitch?.profileId; hideSwitchDialog(); if (id) send('accountAction', { action: 'login', id }); };
   el('account-switch-reload').onclick = () => { hideSwitchDialog(); send('reloadAfterSwitch'); };
   el('account-switch-dialog').addEventListener('cancel', event => { event.preventDefault(); hideSwitchDialog(); });
   el('account-connect').onclick = () => accountConnection(true);

@@ -28,6 +28,14 @@ function fixture() {
   const popup = new QuickAccounts(deps); return { state, deps, popup, picker: () => host.pickers.at(-1)! };
 }
 describe('Quick quota/account popup', () => {
+  it('offers to sign in again only when a switch failed because the sign-in ended', async () => {
+    const signIn = vi.fn(async () => {}), f = fixture(), popup = new QuickAccounts({ ...f.deps, signIn });
+    f.state.accountSwitch = { id: 'op', profileId: 'second', provider: 'Claude', label: 'Work', status: 'error', outcome: 'notChanged', startedAt: 1, finishedAt: 2, error: 'The sign-in ended.', logs: [] };
+    await popup.show(); const picker = f.picker(), offered = () => picker.items.some((item: any) => item.label.includes('Sign in again'));
+    expect(offered()).toBe(false);
+    f.state.accountSwitch.signInNeeded = true; popup.update(); expect(offered()).toBe(true);
+    picker.accept('Sign in again'); expect(signIn).toHaveBeenCalledExactlyOnceWith('second'); expect(picker.dispose).toHaveBeenCalled();
+  });
   it.each(['Codex', 'Claude'] as const)('shows each %s account email once when it is the label', async provider => {
     const f = fixture();
     f.state.accounts![provider] = f.state.accounts!.Codex;

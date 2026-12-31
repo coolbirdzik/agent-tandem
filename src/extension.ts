@@ -82,6 +82,7 @@ import { QuickAccounts } from './host/quick-accounts';
 import { claudeLimitResetsUrl } from './core/claude-limit-resets';
 import { resetCodexUsage } from './providers/codex-usage-reset';
 import { isAccountProvider, isChatAccount, isKeyAccount } from './core/account-providers';
+import { signInNoticeDue, signInNoticeText, type SignInNotice } from './core/claude-sign-in-window';
 import { readKimiAccount } from './providers/kimi-quota';
 import { DesktopAccounts, desktopExecutable, linuxAntigravityCredential, macosAntigravityCredential, windowsAntigravityCredential } from './core/desktop-accounts';
 import { claudeDesktopLaunch } from './core/claude-desktop-accounts';
@@ -508,6 +509,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     resetUsage: () => accountManager.action({ action: 'resetUsage', provider: 'Codex' }),
     openClaudeLimitResets: async () => { await vscode.commands.executeCommand('agentTandem.openClaudeLimitResets'); },
     reload: restartExtensionHost,
+    signIn: id => accountManager.action({ action: 'login', id }),
     open: async page => { await vscode.commands.executeCommand(page === 'dashboard' ? 'agentTandem.openSettings' : 'agentTandem.manageAccounts'); }, report });
   context.subscriptions.push(quickAccounts, accountManager);
   function update() {
@@ -806,6 +808,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     await refreshUsageDashboard();
     await accountManager.publish();
     if (!accountManager.state.accountsBusy) await accountManager.refresh(undefined, true);
+    await remindEndingSignIns();
+  }
+  /** Nothing can extend a Claude sign-in, so say when one is ending instead of letting the account stop working. */
+  async function remindEndingSignIns() {
+    // Every window polls; only the one in use asks.
+    if (disposed || !vscode.window.state.focused || accountManager.state.accountsBusy) return;
+    const key = 'agentTandem.claudeSignInNotices';
+    for (const { id, label, window } of accountManager.endingSignIns()) {
+      const seen = context.globalState.get<Record<string, SignInNotice>>(key, {}), notice = { deadline: window.latest, stage: window.stage };
+      if (!signInNoticeDue(seen[id], notice)) continue;
+      await context.globalState.update(key, { ...seen, [id]: notice });
+      // Not awaited: an open notification must not hold up the next poll.
+      void vscode.window.showWarningMessage(signInNoticeText(label, window), 'Sign in', 'Later').then(async choice => {
+        if (choice !== 'Sign in' || disposed) return;
+        settings.open('accounts'); await accountManager.action({ action: 'login', id });
+      }).then(undefined, report);
+    }
   }
   function resetAccounts() {
     for (const job of accountJobs.values()) job.abort.abort(); accountJobs.clear(); state.accounts = {}; refreshAccounts();

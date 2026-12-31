@@ -436,7 +436,7 @@ describe('Account switching controller', () => {
       };
       const changed = vi.fn(), switched = vi.fn(), manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => ({ status: 'ready', account: identity('old@test') }), read, executable: async () => 'codex.exe', changed, update: vi.fn(), switched });
       mismatch = true; await manager.action({ action: 'switch', id: selected.id });
-      expect(manager.state.accountsError).toContain('did not verify'); expect(changed).not.toHaveBeenCalled(); expect(switched).not.toHaveBeenCalled();
+      expect(manager.state.accountsError).toContain('did not verify the selected sign-in: it reported wrong@test instead of new@test'); expect(manager.state.accountSwitch?.signInNeeded).toBeUndefined(); expect(changed).not.toHaveBeenCalled(); expect(switched).not.toHaveBeenCalled();
       expect(manager.state.accountSwitch?.status).toBe('error'); expect(manager.state.accountSwitch?.outcome).toBe('restored');
       expect(manager.state.accountSwitch?.logs.map(row => row.message)).toContain('Previous sign-in restored.');
       expect(manager.state.accountSwitch?.finishedAt).toBeGreaterThanOrEqual(manager.state.accountSwitch!.startedAt);
@@ -449,6 +449,33 @@ describe('Account switching controller', () => {
       expect(manager.state.accountSwitch?.status).toBe('success'); expect(manager.state.accountSwitch?.outcome).toBe('switched');
       expect(manager.state.accountSwitch?.logs.map(row => row.message)).toEqual(expect.arrayContaining(['Backing up the current sign-in.', 'Checking the selected sign-in.', 'Verifying the new native sign-in.', 'Refreshing account, models and usage.', 'Account switch complete.']));
       expect(JSON.stringify(manager.state.accountSwitch?.logs)).not.toContain('access_token');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it.each([[10, 'Claude rejected the sign-in for next@test'], [-1, 'reached its time limit']])('explains an ended Claude sign-in (%i days left) and never replaces the native one with its blank tokens', async (days, reason) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tandem-ended-switch-')), home = path.join(root, 'native'); await mkdir(home);
+    try {
+      const store = new AccountProfiles(path.join(root, 'accounts'), () => home), claude = (email: string) => ({ signedIn: true, method: 'Claude account', email });
+      const deadline = Date.now() + days * 86400000, meta = (email: string) => JSON.stringify({ oauthAccount: { emailAddress: email } });
+      const grant = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token, refreshToken: token && `${token}-rt`, expiresAt: token ? Date.now() + 3600000 : 0, refreshTokenExpiresAt: deadline } });
+      const nativeFile = path.join(home, '.credentials.json'); await writeFile(nativeFile, grant('native')); await writeFile(path.join(home, '.claude.json'), meta('now@test'));
+      const next = await store.import('Claude', grant('next'), claude('next@test'), meta('next@test'));
+      const written: string[] = [];
+      const read = vi.fn(async (profile: AccountProfile | ConversationProvider): Promise<ProviderAccountStatus> => {
+        written.push(await readFile(nativeFile, 'utf8'));
+        if (typeof profile === 'string') return { status: 'ready', account: claude('now@test'), updatedAt: Date.now() };
+        // Claude refuses the token during this read: the CLI blanks it but still names the account.
+        await writeFile(path.join(store.home(profile.id), '.credentials.json'), grant(''));
+        return { status: 'ready', account: claude('next@test'), updatedAt: Date.now() };
+      });
+      const manager = new AccountManager(store, { busy: () => false, project: () => root, current: () => ({ status: 'ready', account: claude('now@test'), updatedAt: 1 }), read, executable: vi.fn(), changed: vi.fn(), update: vi.fn() });
+      await manager.action({ action: 'switch', id: next.id });
+      expect(manager.state.accountSwitch).toMatchObject({ status: 'error', outcome: 'notChanged', signInNeeded: true, error: expect.stringContaining(reason) });
+      expect(manager.state.accountsError).toContain('Sign in again');
+      expect(new Set([...written, await readFile(nativeFile, 'utf8')]).size).toBe(1);
+      // The card gives the same reason, and no longer counts down to a date the sign-in did not reach.
+      await manager.action({ action: 'refreshAccount', id: next.id });
+      const card = manager.state.managedAccounts?.find(row => row.id === next.id);
+      expect(card?.status).toMatchObject({ status: 'error', error: expect.stringContaining(reason) }); expect(card?.signInExpiresAt).toBeUndefined();
     } finally { await rm(root, { recursive: true, force: true }); }
   });
   it('blocks a switch during an active turn and uses isolated homes for native interactive login', async () => {
@@ -486,6 +513,9 @@ describe('Account switching controller', () => {
       expect(read).toHaveBeenCalledTimes(3);
       expect(manager.state.managedAccounts?.find(row => row.id === a.id)).toMatchObject({ signInExpiresAt: deadline });
       expect(manager.state.managedAccounts?.find(row => row.id === active.id)).toMatchObject({ active: true });
+      // Only Claude sign-ins have an end date, and renewing them just now did not move it.
+      expect(manager.endingSignIns(deadline - 10 * 86400000)).toEqual([]);
+      expect(manager.endingSignIns(deadline - 86400000).map(row => [row.id, row.window.stage])).toEqual([[a.id, 'ending'], [b.id, 'ending']]);
       expect(JSON.stringify(manager.state)).not.toMatch(/-refresh|-access/);
       read.mockClear(); read.mockRejectedValueOnce(new Error('Claude Code could not renew this saved sign-in. Sign in again to this account.'));
       await manager.action({ action: 'refreshAccount', id: b.id });

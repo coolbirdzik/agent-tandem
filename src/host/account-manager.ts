@@ -6,6 +6,7 @@ import type { UsageDashboardState } from '../core/usage-dashboard';
 import { KIMI_ENDPOINTS, validateKimiKey, type KimiKey, type KimiRegion } from '../providers/kimi-quota';
 import { withStorageLock } from '../core/storage-lock';
 import { randomUUID } from 'node:crypto';
+import { claudeSignInEndText, claudeSignInWindow, type SignInWindow } from '../core/claude-sign-in-window';
 import type { AccountSwitchLog } from '../core/account-switch';
 import { AccountQuotaCache } from '../core/account-quota-cache';
 import { QuotaRefreshPolicy, quotaRetryAfter, SAVED_QUOTA_REFRESH_MS } from '../core/quota-refresh-policy';
@@ -114,7 +115,23 @@ export class AccountManager {
   private signInDeadlines = new Map<string, number | undefined>();
   private async rememberDeadline(row: AccountProfile) {
     if (row.provider !== 'Claude') return;
-    this.signInDeadlines.set(row.id, (await this.store.claudeGrantState(row).catch(() => ({ signInExpiresAt: undefined }))).signInExpiresAt);
+    const state = await this.store.claudeGrantState(row).catch(() => undefined);
+    // An ended sign-in keeps its date on disk; showing it would say the account still has days left.
+    this.signInDeadlines.set(row.id, state?.ended ? undefined : state?.signInExpiresAt);
+  }
+  /** Read from disk: while Claude is refusing a sign-in, the CLI can still report the account as signed in. */
+  private async claudeEnded(row: AccountProfile, native = false) {
+    if (row.provider !== 'Claude') return;
+    const state = await (native ? this.store.nativeClaudeGrantState() : this.store.claudeGrantState(row)).catch(() => undefined);
+    return state && claudeSignInEndText(row.label, state);
+  }
+  /** Saved Claude accounts whose sign-in is about to end or has ended. An account already being signed in again is left out. */
+  endingSignIns(now = Date.now()): Array<{ id: string; label: string; window: SignInWindow }> {
+    return (this.state.managedAccounts ?? []).flatMap(row => {
+      if (row.provider !== 'Claude' || !row.signInExpiresAt || this.logins.has(row.id)) return [];
+      const window = claudeSignInWindow(row.signInExpiresAt, now);
+      return window.stage === 'ok' ? [] : [{ id: row.id, label: row.label, window }];
+    });
   }
   /**
    * `force` reads now, ignoring the refresh interval: 'all' or one profile id. Saved (inactive) accounts
@@ -234,6 +251,8 @@ export class AccountManager {
             // older SDK process is still reading. Verify the new snapshot next.
             this.authRevisions.set(row.id, revision); continue;
           }
+          const ended = await this.claudeEnded(row, active || mirrored);
+          if (ended) throw new AccountIdentityMismatchError(ended);
           // The default CLI owns token rotation while this account is active.
           // Mirror its latest auth instead of independently refreshing the same grant in a copy.
           // A mismatch means native changed account since this status was read; skip the copy, never mislabel it.
@@ -252,7 +271,7 @@ export class AccountManager {
           this.authRevisions.set(row.id, revision);
           if (!active) this.quotaRefresh.complete(refreshKey, true, quotaRetryAfter(error));
           // A forced renewal names its failure; a background one keeps the generic message. API key reads word every failure themselves.
-          const message = error instanceof AccountIdentityMismatchError || ((forceRow || isKeyAccount(row.provider)) && error instanceof Error) ? (error as Error).message : 'Could not refresh this sign-in.';
+          const message = await this.claudeEnded(row, active || mirrored) ?? (error instanceof AccountIdentityMismatchError || ((forceRow || isKeyAccount(row.provider)) && error instanceof Error) ? (error as Error).message : 'Could not refresh this sign-in.');
           this.statuses.set(row.id, this.quotaCache.restore(row.provider, { status: 'error', account: row.identity, error: message }));
           if (forceRow) failed.push(row.label);
         } }
@@ -406,10 +425,21 @@ export class AccountManager {
           // same active grant independently in the profile copy.
           const activeCodex = provider === 'Codex' && !row.needsActivation && sameAccountIdentity(row.identity, current.account);
           if (provider === 'Codex' && !activeCodex) this.switchLog('Refreshing the selected Codex sign-in.');
-          const expected = activeCodex ? current : provider === 'Codex'
-            ? await this.deps.read(row, undefined, { refreshToken: true }) : await this.deps.read(row);
-          assertAccountIdentity(row.identity, expected.account);
-          if (!expected.account?.signedIn) throw new Error('Sign in to this account before switching.');
+          let expected: ProviderAccountStatus;
+          try {
+            expected = activeCodex ? current : provider === 'Codex'
+              ? await this.deps.read(row, undefined, { refreshToken: true }) : await this.deps.read(row);
+            // Checked before the default sign-in changes: an ended one would replace it with blank tokens.
+            const ended = await this.claudeEnded(row);
+            if (ended) throw new AccountIdentityMismatchError(ended);
+            assertAccountIdentity(row.identity, expected.account);
+            if (!expected.account?.signedIn) throw new AccountIdentityMismatchError('Sign in to this account before switching.');
+          } catch (error) {
+            if (isChatAccount(provider) && error instanceof AccountIdentityMismatchError) this.state.accountSwitch!.signInNeeded = true;
+            throw error;
+          }
+          const grant = provider === 'Claude' ? await this.store.claudeGrantState(row).catch(() => undefined) : undefined;
+          if (grant?.refreshMarker && (grant.accessExpiresAt ?? Infinity) <= Date.now()) this.switchLog('This sign-in could not be renewed yet, for example while offline. Claude Code tries again when you use it.');
           this.switchLog(isChatAccount(provider) ? 'Updating the default CLI sign-in.' : 'Checking app windows and updating native sign-in.');
           this.state.accountSwitch!.outcome = 'unknown';
           const rollback = await this.store.apply(row.id, status => {
@@ -420,7 +450,7 @@ export class AccountManager {
           try {
             this.switchLog('Verifying the new native sign-in.');
             const actual = await this.deps.read(provider), target = profileIdentityKey(provider, expected.account);
-            if (!actual.account?.signedIn || (target && profileIdentityKey(provider, actual.account) !== target)) throw new Error('Native CLI did not verify the selected sign-in.');
+            if (!actual.account?.signedIn || (target && profileIdentityKey(provider, actual.account) !== target)) throw new Error(`Native CLI did not verify the selected sign-in: it reported ${actual.account?.signedIn ? actual.account.email || 'another account' : 'no sign-in'} instead of ${row.label}.`);
             // Native verification/quota queries can rotate tokens too. Keep the
             // saved copy current so a later switch never reuses a spent grant.
             if (isChatAccount(provider)) await this.store.importCurrent(provider, actual.account);

@@ -8,11 +8,11 @@ import { uniqueQuotaWindows } from '../core/quota-windows';
 import { uniqueAccountProfiles, accountProfileStatus } from '../core/account-display';
 import { canOpenClaudeLimitResets, claudeLimitResetsHint, claudeLimitResetsLabel } from '../core/claude-limit-resets';
 
-interface Item extends vscode.QuickPickItem { action?: 'switch' | 'all' | 'reset' | 'claudeResets' | 'log' | 'dashboard' | 'reload'; id?: string }
+interface Item extends vscode.QuickPickItem { action?: 'switch' | 'all' | 'reset' | 'claudeResets' | 'log' | 'dashboard' | 'reload' | 'login'; id?: string }
 interface Dependencies {
   state(): UsageDashboardState; publish(): Promise<void>; refresh(signal: AbortSignal): Promise<void>;
   switch(id: string): Promise<void>; open(page: 'dashboard' | 'accounts'): Promise<void>; report(error: unknown): void;
-  resetUsage(): Promise<void>; openClaudeLimitResets(): Promise<void>; reload?(): Promise<void>;
+  resetUsage(): Promise<void>; openClaudeLimitResets(): Promise<void>; reload?(): Promise<void>; signIn?(id: string): Promise<void>;
 }
 export function quickQuota(status?: ProviderAccountStatus) {
   const windows = uniqueQuotaWindows(status?.quota?.windows);
@@ -55,6 +55,7 @@ export class QuickAccounts implements vscode.Disposable {
         if (item.action === 'dashboard') { this.dispose(); void this.deps.open('dashboard').catch(this.deps.report); }
         else if (item.action === 'claudeResets') { this.dispose(); void this.deps.openClaudeLimitResets().catch(this.deps.report); }
         else if (item.action === 'reload') { this.dispose(); void Promise.resolve(this.deps.reload?.()).catch(this.deps.report); }
+        else if (item.action === 'login') { this.dispose(); void Promise.resolve(this.deps.signIn?.(item.id!)).catch(this.deps.report); }
         else if (item.action === 'all') { this.provider = undefined; picker.value = ''; this.update(); }
         else if (item.action === 'log') { this.logOpen = !this.logOpen; this.update(); }
         else if (this.working || this.deps.state().accountsBusy) return;
@@ -124,6 +125,8 @@ export class QuickAccounts implements vscode.Disposable {
       items.push({ label: 'Switch activity', kind: vscode.QuickPickItemKind.Separator });
       items.push({ label: `$(${switching ? 'loading~spin' : operation.status === 'success' ? 'check' : 'error'}) ${switching ? 'Switching…' : operation.status === 'success' ? 'Account switched' : operation.outcome === 'switched' ? 'Switched · refresh failed' : 'Switch failed'}`,
         description: operation.label, detail: operation.error || operation.notice || operation.logs.at(-1)?.message, action: switching ? undefined : 'log' });
+      if (operation.status === 'error' && operation.signInNeeded && this.deps.signIn)
+        items.push({ id: operation.profileId, label: '$(sign-in) Sign in again', description: operation.label, detail: 'Opens the sign-in in a terminal. Switch to the account afterwards.', action: 'login', alwaysShow: true });
       // A chat-provider switch only reaches the editor extension after it restarts.
       if (operation.status === 'success' && operation.provider && isChatAccount(operation.provider) && this.deps.reload)
         items.push({ label: '$(refresh) Reload now', description: 'Restart the extension host', detail: `So the ${accountProviderName(operation.provider)} extension uses the new sign-in`, action: 'reload', alwaysShow: true });

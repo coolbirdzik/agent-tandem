@@ -968,6 +968,19 @@ describe('Settings usage dashboard', () => {
     render({ ...value, accounts: { Claude: status }, managedAccounts: [{ ...profile, active: false }] });
     expect(document.querySelector('[data-claude-limit-resets]')).toBeNull();
   });
+  it('shows both dates between which a Claude sign-in can end, and warns from the earlier one', () => {
+    const DAY = 86400000, line = (left: number) => {
+      const signInExpiresAt = Date.now() + left * DAY + 60000;
+      render({ ...value, managedAccounts: [{ id: 'claude-profile', provider: 'Claude', label: 'Work', createdAt: 1, signInExpiresAt }] });
+      const row = document.querySelector<HTMLElement>('#managed-accounts .account-deadline')!;
+      return { text: row.textContent, level: row.dataset.level, first: new Date(signInExpiresAt - 3 * DAY).toLocaleDateString(), last: new Date(signInExpiresAt).toLocaleDateString() };
+    };
+    const ok = line(14), soon = line(5), ending = line(2), expired = line(-1);
+    expect(ok).toMatchObject({ level: 'ok', text: `Sign-in ends between ${ok.first} and ${ok.last} · 11 days left` });
+    expect(soon).toMatchObject({ level: 'low', text: expect.stringContaining('2 days left') });
+    expect(ending).toMatchObject({ level: 'low', text: expect.stringContaining(`can end any time now, by ${ending.last}`) });
+    expect(expired).toMatchObject({ level: 'expired', text: expect.stringContaining(`Sign-in expired ${expired.last}`) });
+  });
   it('reopens banked reset details on focus and hover after Escape, including when opened without a click', () => {
     const status = { status: 'ready' as const, account: { signedIn: true, email: 'codex@test', method: 'ChatGPT' }, quota: { status: 'available' as const, windows: [], bankedResets: { availableCount: 1, credits: [{ title: 'Earned reset', expiresAt: Date.now() + 3600000 }] } } };
     render({ ...value, accounts: { Codex: status }, managedAccounts: [{ id: 'codex-profile', provider: 'Codex', label: 'Work', createdAt: 1, status, active: true }] });
@@ -998,7 +1011,13 @@ describe('Settings usage dashboard', () => {
     expect(document.querySelector('#account-switch-close')?.textContent).toBe('Close');
     const reload = document.querySelector<HTMLButtonElement>('#account-switch-reload')!;
     expect(reload.hidden).toBe(true);
+    const signIn = document.querySelector<HTMLButtonElement>('#account-switch-login')!; expect(signIn.hidden).toBe(true);
+    render({ ...value, accountSwitch: { ...operation, status: 'error', outcome: 'notChanged', signInNeeded: true, error: 'The sign-in ended.', finishedAt: Date.now() } });
+    expect(signIn.hidden).toBe(false); signIn.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'accountAction', value: { action: 'login', id: 'selected' } }); expect(dialog.open).toBe(false);
+    document.querySelector<HTMLButtonElement>('#account-switch-view')!.click();
     render({ ...value, accountSwitch: { ...operation, status: 'success', outcome: 'switched', finishedAt: Date.now() } });
+    expect(signIn.hidden).toBe(true);
     expect(reload.hidden).toBe(false);
     reload.click(); expect(postMessage).toHaveBeenLastCalledWith({ type: 'reloadAfterSwitch', value: undefined }); expect(dialog.open).toBe(false);
     render({ ...value, accountSwitch: { ...operation, provider: 'Cursor', status: 'success', outcome: 'switched', finishedAt: Date.now() } });

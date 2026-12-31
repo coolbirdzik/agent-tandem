@@ -8,8 +8,14 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+### Added
+
+- AgentTandem reminds you before a saved **Claude Code** sign-in ends, with a **Sign in** button. Claude sets the end date when you sign in, and neither using nor refreshing the account extends it.
+
 ### Fixed
 
+- **Claude Code** account cards show both dates between which a sign-in can end. They used to show only the later one, although Claude can end a sign-in up to three days earlier.
+- Switching to a **Claude Code** account whose sign-in has ended now says why: it reached its time limit, or Claude rejected it early. The error has a **Sign in** button, also in **Quick Accounts**, and your current sign-in is no longer replaced and restored along the way.
 - The chat panel, dashboard and review editor now follow VS Code's **Reduce Motion** setting (`workbench.reduceMotion`), not only the system preference.
 - In high contrast light themes, the **Codex** icon is no longer white on a light background, native controls no longer use dark colors, and the review editor uses the light theme.
 - Images opened from **Source Control** open in AgentTandem's **Before / After** view again in recent VS Code versions, which no longer tell extensions which files an image diff compares. AgentTandem now finds the image by the tab's title, so the built-in diff stays open when several changed images share a name or VS Code's display language is not English.
