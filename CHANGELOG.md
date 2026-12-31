@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.75] - 2027-01-01
+
 ### Added
 
 - **Accounts** on macOS shows where Claude Code stores the default sign-in and each saved account. Check for an alternate Keychain entry, remove it with confirmation, or restore a matching saved sign-in when the default one has ended.
@@ -791,7 +793,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.74...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.75...HEAD
+[0.1.75]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.74...v0.1.75
 [0.1.74]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.73...v0.1.74
 [0.1.73]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.72...v0.1.73
 [0.1.72]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.71...v0.1.72
