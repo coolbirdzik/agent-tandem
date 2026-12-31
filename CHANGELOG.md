@@ -8,6 +8,8 @@ Historical release dates and boundaries are reconstructed from package version c
 
 ## [Unreleased]
 
+## [0.1.74] - 2026-12-31
+
 ### Added
 
 - AgentTandem reminds you before a saved **Claude Code** sign-in ends, with a **Sign in** button. Claude sets the end date when you sign in, and neither using nor refreshing the account extends it.
@@ -781,7 +783,8 @@ Historical release dates and boundaries are reconstructed from package version c
 - Fixed Enter/send failing in projects over 20,000 files: removed workspace file-count/total-size limits, bounded capture concurrency and reuse of unchanged/identical blobs.
 - Resolve unavailable ChatGPT Codex models from the app-server catalog without changing CLI configuration.
 
-[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.73...HEAD
+[Unreleased]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.74...HEAD
+[0.1.74]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.73...v0.1.74
 [0.1.73]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.72...v0.1.73
 [0.1.72]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.71...v0.1.72
 [0.1.71]: https://github.com/coolbirdzik/agent-tandem/compare/v0.1.70...v0.1.71
